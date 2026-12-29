@@ -1,5 +1,5 @@
 import {
-  DEFAULT_CANDLE_APPEARANCE,
+  defaultCandleAppearance,
   type CandleAppearance,
   type CandlePartAppearance,
 } from '../engine/bars/candleAppearance';
@@ -11,8 +11,8 @@ const BODY_KEY = 'body';
 const BORDERS_KEY = 'borders';
 const WICK_KEY = 'wick';
 
-function readColorByPreviousClose(raw: unknown): boolean {
-  return typeof raw === 'boolean' ? raw : DEFAULT_CANDLE_APPEARANCE.colorByPreviousClose;
+function readColorByPreviousClose(raw: unknown, fallback: boolean): boolean {
+  return typeof raw === 'boolean' ? raw : fallback;
 }
 
 /** One candle part as stored, or the default part when the stored value does not hold its three fields. */
@@ -29,10 +29,11 @@ function readCandlePart(raw: unknown, fallback: CandlePartAppearance): CandlePar
 
 /** The candles a bar style's settings draw, each unreadable part falling back to the default one. */
 export function candleAppearanceOf(values: BarStyleSettingValues): CandleAppearance {
+  const defaults = defaultCandleAppearance();
   return {
-    colorByPreviousClose: readColorByPreviousClose(values[COLOR_BY_PREVIOUS_CLOSE_KEY]),
-    body: readCandlePart(values[BODY_KEY], DEFAULT_CANDLE_APPEARANCE.body),
-    borders: readCandlePart(values[BORDERS_KEY], DEFAULT_CANDLE_APPEARANCE.borders),
-    wick: readCandlePart(values[WICK_KEY], DEFAULT_CANDLE_APPEARANCE.wick),
+    colorByPreviousClose: readColorByPreviousClose(values[COLOR_BY_PREVIOUS_CLOSE_KEY], defaults.colorByPreviousClose),
+    body: readCandlePart(values[BODY_KEY], defaults.body),
+    borders: readCandlePart(values[BORDERS_KEY], defaults.borders),
+    wick: readCandlePart(values[WICK_KEY], defaults.wick),
   };
 }

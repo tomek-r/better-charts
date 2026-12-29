@@ -29,12 +29,6 @@ const BUY_TOTAL_COLOR = '#089981';
 /** The colour of a bar's delta when it traded more on the buy side, and when it traded more on the sell side. */
 const DELTA_RISING_COLOR = '#089981';
 const DELTA_FALLING_COLOR = '#F23645';
-/** The colour of a delta that points nowhere, and of the volume total under it. */
-const DELTA_FLAT_COLOR = palette.textTertiary;
-const TOTAL_TEXT_COLOR = palette.textSecondary;
-/** The fill and the outline of the box the two summary lines sit in. */
-const SUMMARY_BOX_FILL = palette.panel;
-const SUMMARY_BOX_BORDER = palette.borderStrong;
 /** The labels the two lines start with, which the box's label column holds. */
 const DELTA_LABEL = 'Delta';
 const TOTAL_LABEL = 'Total';
@@ -138,7 +132,7 @@ function deltaColorOf(delta: number): string {
   if (delta < 0) {
     return DELTA_FALLING_COLOR;
   }
-  return DELTA_FLAT_COLOR;
+  return palette.textTertiary;
 }
 
 /** The delta of the sides, the buy one less the sell one, and what they traded in all. */
@@ -276,7 +270,7 @@ function buyTotalText({ buy }: FootprintBarSides): string {
 function singleColumnTotalRuns(sides: FootprintBarSides): FootprintTotalRun[] {
   return [
     { text: sellTotalText(sides), color: SELL_TOTAL_COLOR },
-    { text: TOTALS_SEPARATOR, color: TOTAL_TEXT_COLOR },
+    { text: TOTALS_SEPARATOR, color: palette.textSecondary },
     { text: buyTotalText(sides), color: BUY_TOTAL_COLOR },
   ];
 }
@@ -431,7 +425,7 @@ function blockLeft(box: FootprintSummaryBox, width: number, style: FootprintText
 function summaryLines(lines: FootprintSummaryLines): FootprintSummaryLine[] {
   return [
     { label: DELTA_LABEL, value: { text: lines.deltaText, color: lines.deltaColor } },
-    { label: TOTAL_LABEL, value: { text: lines.totalText, color: TOTAL_TEXT_COLOR } },
+    { label: TOTAL_LABEL, value: { text: lines.totalText, color: palette.textSecondary } },
   ];
 }
 
@@ -535,10 +529,10 @@ function summaryBoxPath(context: CanvasRenderingContext2D, box: FootprintSummary
 /** Paints the box's outline and the fill inside it, both in device pixels. */
 export function paintFootprintSummaryBox(context: CanvasRenderingContext2D, box: FootprintSummaryBox): void {
   context.save();
-  context.fillStyle = SUMMARY_BOX_BORDER;
+  context.fillStyle = palette.borderStrong;
   summaryBoxPath(context, box);
   context.fill();
-  context.fillStyle = SUMMARY_BOX_FILL;
+  context.fillStyle = palette.panel;
   summaryBoxPath(context, insetSummaryBox(box));
   context.fill();
   context.restore();

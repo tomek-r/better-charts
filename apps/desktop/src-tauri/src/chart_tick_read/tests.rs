@@ -2573,3 +2573,250 @@ fn a_live_tick_after_a_session_opening_closes_the_forming_bar() {
     );
     assert_eq!(joined.bars[0].volume, JOINED_BAR_VOLUME);
 }
+
+/// The page bound of the weekend-gap cases: small enough that hitting the dense prior session
+/// truncates the page immediately.
+const GAP_PAGE_BOUND: u32 = 100;
+
+/// How far before [`NOW_MS`] the prior dense session ended: past the 12 empty doubling windows
+/// (~68.25 h) so window 13 is the first window to cross into it.
+const GAP_SESSION_CLOSE_OFFSET_MS: i64 = 250_000_000;
+
+/// Spacing between ticks inside the dense prior session of the weekend-gap cases.
+const GAP_SESSION_SPACING_MS: i64 = 10;
+
+/// Drives `read` against a dense session ending at `session_close_ms` (ticks every `spacing_ms`)
+/// until it draws or hits [`MAX_ANSWERED_PAGES`].
+fn drive_across_gap(
+    read: &mut ChartTickRead,
+    mut step: ReadStep,
+    session_close_ms: i64,
+    spacing_ms: i64,
+    page_bound: u32,
+) -> (usize, ReadStep) {
+    let limit = usize::try_from(page_bound).unwrap_or(usize::MAX);
+    let mut answered_pages = 0;
+    while step.draw.is_none() && answered_pages < MAX_ANSWERED_PAGES {
+        let Some(window) = step.next else {
+            break;
+        };
+        let effective_end_ms = window.to_ms.min(session_close_ms.saturating_add(1));
+        let (ticks, complete) = if effective_end_ms <= window.from_ms {
+            (Vec::new(), true)
+        } else {
+            let offset = (window.from_ms - session_close_ms).rem_euclid(spacing_ms);
+            let first_ms = if offset == 0 {
+                window.from_ms
+            } else {
+                window.from_ms + (spacing_ms - offset)
+            };
+            let span = effective_end_ms - first_ms;
+            if span <= 0 {
+                (Vec::new(), true)
+            } else {
+                let total = usize::try_from((span - 1) / spacing_ms + 1).unwrap_or(usize::MAX);
+                let taken = total.min(limit);
+                let ticks = (0..taken)
+                    .map(|idx| {
+                        let shift = i64::try_from(idx).unwrap_or(0).saturating_mul(spacing_ms);
+                        feed_tick(first_ms + shift)
+                    })
+                    .collect();
+                (ticks, total <= limit)
+            }
+        };
+        step = read.accept_page(
+            window.from_ms,
+            window.to_ms,
+            complete,
+            ticks.len(),
+            &ticks,
+            page_bound,
+        );
+        answered_pages += 1;
+    }
+    (answered_pages, step)
+}
+
+#[test]
+fn an_opening_read_crossing_a_weekend_gap_into_a_dense_truncated_session_draws_bars() {
+    let session_close_ms = NOW_MS - GAP_SESSION_CLOSE_OFFSET_MS;
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(10),
+        QuoteSchedule::default(),
+        NOW_MS,
+        GAP_PAGE_BOUND,
+        5,
+    );
+
+    let (pages, step) = drive_across_gap(
+        &mut read,
+        step,
+        session_close_ms,
+        GAP_SESSION_SPACING_MS,
+        GAP_PAGE_BOUND,
+    );
+
+    let draw = step
+        .draw
+        .expect("the opening read draws after crossing the gap");
+    assert_eq!(draw.phase, DrawPhase::Opening);
+    assert!(
+        !draw.bars.is_empty(),
+        "expected bars from the prior session after {pages} pages"
+    );
+    let session_close_s = session_close_ms / MILLISECONDS_PER_SECOND;
+    let bar_count_s = i64::try_from(draw.bars.len()).unwrap_or(0);
+    // Multiple N-tick bars formed in the same second get bumped by 1s each by `bar_time_after`.
+    assert!(
+        draw.bars[0].time_s <= session_close_s
+            && draw
+                .bars
+                .iter()
+                .all(|bar| bar.time_s <= session_close_s + bar_count_s),
+        "every drawn bar comes from the prior session"
+    );
+    assert!(
+        read.oldest_tick_ms <= session_close_ms,
+        "the oldest tick read is from the prior session"
+    );
+}
+
+#[test]
+fn an_older_read_crossing_a_weekend_gap_into_a_dense_truncated_session_draws_bars() {
+    let session_close_ms = NOW_MS - GAP_SESSION_CLOSE_OFFSET_MS;
+    let (mut read, opening_step) = ChartTickRead::start(
+        TickGrouping::Ticks(10),
+        QuoteSchedule::default(),
+        NOW_MS,
+        GAP_PAGE_BOUND,
+        1,
+    );
+    let opening_window = opening_step
+        .next
+        .expect("the opening read asks for its first window");
+    let single_tick = [feed_tick(NOW_MS)];
+    let opened = read.accept_page(
+        opening_window.from_ms,
+        opening_window.to_ms,
+        true,
+        single_tick.len(),
+        &single_tick,
+        GAP_PAGE_BOUND,
+    );
+    assert!(opened.draw.is_some(), "single tick opens the chart");
+
+    let older_step = read.request_older(5, GAP_PAGE_BOUND);
+    let (pages, step) = drive_across_gap(
+        &mut read,
+        older_step,
+        session_close_ms,
+        GAP_SESSION_SPACING_MS,
+        GAP_PAGE_BOUND,
+    );
+
+    let draw = step
+        .draw
+        .expect("the older read draws after crossing the gap");
+    assert_eq!(draw.phase, DrawPhase::Older);
+    assert!(
+        !draw.bars.is_empty(),
+        "expected older bars from the prior session after {pages} pages"
+    );
+}
+
+#[test]
+fn dense_truncated_ticks_within_the_narrowest_window_across_a_gap_end_the_read() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(1),
+        QuoteSchedule::default(),
+        NOW_MS,
+        GAP_PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
+    let first_window = step.next.expect("the read asks for its first window");
+    let mut step = read.accept_page(
+        first_window.from_ms,
+        first_window.to_ms,
+        true,
+        0,
+        &[],
+        GAP_PAGE_BOUND,
+    );
+    let limit = usize::try_from(GAP_PAGE_BOUND).unwrap_or(usize::MAX);
+    let mut answered_pages = 1;
+    while step.draw.is_none() && answered_pages < MAX_ANSWERED_PAGES {
+        let Some(window) = step.next else {
+            break;
+        };
+        let ticks = spaced_ticks(window.from_ms, 1, limit);
+        step = read.accept_page(
+            window.from_ms,
+            window.to_ms,
+            false,
+            ticks.len(),
+            &ticks,
+            GAP_PAGE_BOUND,
+        );
+        answered_pages += 1;
+    }
+
+    assert!(
+        step.draw.is_some(),
+        "the read terminates within {answered_pages} pages"
+    );
+    assert!(
+        step.next.is_none(),
+        "no further window is requested after ending"
+    );
+}
+
+#[test]
+fn gap_binary_search_halves_span_and_clears_floor_when_anchor_reaches_it() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Ticks(10),
+        QuoteSchedule::default(),
+        NOW_MS,
+        GAP_PAGE_BOUND,
+        5,
+    );
+    let first_window = step.next.expect("first window");
+    let step = read.accept_page(
+        first_window.from_ms,
+        first_window.to_ms,
+        true,
+        0,
+        &[],
+        GAP_PAGE_BOUND,
+    );
+    let second_window = step.next.expect("second window");
+    let anchor0 = second_window.to_ms;
+    assert_eq!(second_window.span_ms(), 120_000);
+
+    let floor_ms = anchor0 - 64_000;
+    let truncated_count = usize::try_from(GAP_PAGE_BOUND).unwrap_or(usize::MAX);
+    let truncated_ticks = [feed_tick(second_window.from_ms), feed_tick(floor_ms)];
+    let step = read.accept_page(
+        second_window.from_ms,
+        second_window.to_ms,
+        false,
+        truncated_count,
+        &truncated_ticks,
+        GAP_PAGE_BOUND,
+    );
+    let mut window = step.next.expect("first narrowed window");
+    assert_eq!(window.to_ms, anchor0);
+    assert_eq!(window.span_ms(), 32_000);
+
+    for expected_span in [16_000, 8_000, 4_000, 2_000, 1_000, 1_000] {
+        let step = read.accept_page(window.from_ms, window.to_ms, true, 0, &[], GAP_PAGE_BOUND);
+        window = step.next.expect("next binary-search window");
+        assert_eq!(window.span_ms(), expected_span);
+    }
+
+    assert_eq!(window.from_ms, floor_ms);
+    let step = read.accept_page(window.from_ms, window.to_ms, true, 0, &[], GAP_PAGE_BOUND);
+    let after_floor = step.next.expect("window after clearing gap floor");
+    assert_eq!(after_floor.to_ms, floor_ms);
+    assert_eq!(after_floor.span_ms(), 2_000);
+}

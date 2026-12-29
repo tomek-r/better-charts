@@ -179,6 +179,19 @@ export interface DevTestApi {
 
 type DevWindow = { __chartTest?: DevTestApi; __chartTests?: DevTestApi[]; __viewportLog?: () => void };
 
+/** Controls the visibility and removal of one chart controller's dev test hook. */
+export interface DevTestApiHandle {
+  remove(): void;
+  setVisible(visible: boolean): void;
+}
+
+interface InstalledDevApi {
+  readonly api: DevTestApi;
+  visible: boolean;
+}
+
+const installedDevApis: InstalledDevApi[] = [];
+
 function describeChange({ caller, atMs, before, after }: ViewportChangeRecord) {
   const edge = (range: ViewportChangeRecord['before']['range']) => (range ? `${range.from}..${range.to}` : 'none');
   return {
@@ -328,7 +341,7 @@ export function installChartDevTestApi(
   pane: DevTestPaneMargins,
   readings: DevTestReadings,
   barStyle: DevTestBarStyle,
-): () => void {
+): DevTestApiHandle {
   const api: DevTestApi = {
     data: () => readings.getData().map((bar) => ({ ...bar })),
     candles: () => readCandleSeriesState(candles),
@@ -380,11 +393,19 @@ export function installChartDevTestApi(
     priceScale: () => readPriceScale(chart),
     candleUpdateCount: () => readings.candleUpdateCount(),
   };
-  const devWindow = window as unknown as DevWindow;
-  devWindow.__chartTests = [...(devWindow.__chartTests ?? []), api];
-  devWindow.__chartTest = api;
-  installViewportLog(api);
-  return () => removeDevTestApi(api);
+  const entry: InstalledDevApi = { api, visible: true };
+  installedDevApis.push(entry);
+  publishVisibleDevApis();
+  return {
+    remove: () => removeDevTestApi(entry),
+    setVisible: (visible: boolean) => {
+      if (entry.visible === visible) {
+        return;
+      }
+      entry.visible = visible;
+      publishVisibleDevApis();
+    },
+  };
 }
 
 /** Console helper for diagnosing a view that moved on its own: __viewportLog(). */
@@ -392,21 +413,26 @@ function installViewportLog(api: DevTestApi): void {
   (window as unknown as DevWindow).__viewportLog = () => console.table(api.viewportChanges().map(describeChange));
 }
 
-/**
- * Takes one chart's own API out of the dev hooks: `__chartTest` stays on the newest chart still
- * alive, and goes with the list when none is left.
- */
-function removeDevTestApi(api: DevTestApi): void {
+function publishVisibleDevApis(): void {
   const devWindow = window as unknown as DevWindow;
-  const live = (devWindow.__chartTests ?? []).filter((installed) => installed !== api);
-  const newest = live[live.length - 1];
+  const visible = installedDevApis.filter((installed) => installed.visible).map((installed) => installed.api);
+  const newest = visible[visible.length - 1];
   if (newest === undefined) {
     delete devWindow.__chartTests;
     delete devWindow.__chartTest;
     delete devWindow.__viewportLog;
     return;
   }
-  devWindow.__chartTests = live;
+  devWindow.__chartTests = visible;
   devWindow.__chartTest = newest;
   installViewportLog(newest);
+}
+
+/** Takes one chart's own API out of the dev hooks and republishes the remaining visible charts. */
+function removeDevTestApi(entry: InstalledDevApi): void {
+  const index = installedDevApis.indexOf(entry);
+  if (index >= 0) {
+    installedDevApis.splice(index, 1);
+  }
+  publishVisibleDevApis();
 }

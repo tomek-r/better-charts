@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { useSavedBarsShown } from '../bridge/bridgeSelectors';
 import { useChartDrawn } from '../chart/useChartDrawn';
 import { useSideDrawerActions, useSideDrawerOpen, type SideDrawerId } from './SideDrawerProvider';
 import { ObjectTreeIcon, TradePanelIcon } from './sideDrawerIcons';
@@ -41,10 +42,17 @@ function SideDrawerStripButton({ drawer, label, Icon }: SideDrawerButtonSpec) {
  */
 export function SideDrawerStrip() {
   const chartDrawn = useChartDrawn();
+  const savedBarsShown = useSavedBarsShown();
+  const stripWaiting = !chartDrawn && !savedBarsShown;
+  const stripInert = !chartDrawn && savedBarsShown;
   // The applied width lives on the document root, so it needs exactly one writer: this strip is mounted once.
   useAppliedSideDrawerWidth();
   return (
-    <nav className={`side-drawer-strip${chartDrawn ? '' : ' side-drawer-strip-waiting'}`} aria-label="Side panels">
+    <nav
+      className={`side-drawer-strip${stripWaiting ? ' side-drawer-strip-waiting' : ''}`}
+      aria-label="Side panels"
+      inert={stripInert}
+    >
       {SIDE_DRAWER_BUTTONS.map(({ drawer, label, Icon }) => (
         <SideDrawerStripButton key={drawer} drawer={drawer} label={label} Icon={Icon} />
       ))}

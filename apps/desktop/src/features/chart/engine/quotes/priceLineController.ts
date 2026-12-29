@@ -5,7 +5,7 @@ import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../trading/tradingDisplayOption
 import { TRADING_COLORS } from '../trading/tradingOverlayDrawing';
 import { orderExitPrices } from '../trading/positionDragPreview';
 import {
-  DEFAULT_CHART_SCALES_APPEARANCE,
+  defaultChartScalesAppearance,
   drawsBidAskLabels,
   drawsBidAskLines,
   sameBidAskAppearance,
@@ -38,7 +38,7 @@ const BID_QUOTE_LINE_ID = 'bid-ask:bid';
  */
 export class PriceLineController {
   private readonly nativePriceLines = new Map<string, IPriceLine>();
-  private bidAsk: ChartBidAskAppearance = DEFAULT_CHART_SCALES_APPEARANCE.bidAsk;
+  private bidAsk: ChartBidAskAppearance = defaultChartScalesAppearance().bidAsk;
   /** The newest Heikin Ashi close while the price axis shows it, which the pair is drawn on; else undefined. */
   private drawnClose: number | undefined;
 
@@ -188,6 +188,7 @@ export class PriceLineController {
           options.price !== price ||
           options.color !== color ||
           options.axisLabelColor !== color ||
+          options.axisLabelTextColor !== palette.text ||
           options.axisLabelVisible !== label ||
           options.lineVisible !== lineVisible
         ) {

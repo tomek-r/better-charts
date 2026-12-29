@@ -9,6 +9,7 @@ import type { AppSettingsData, DetectedSettingsField } from './appSettingsData';
 import { saveAppSettings } from './appSettingsCommands';
 import { bridgeSettingsIssue } from './bridgeSettingsValidation';
 import { OneClickTradingSection } from './OneClickTradingSection';
+import { AppearanceSettingsSection } from './AppearanceSettingsSection';
 import { SettingsCheckboxField, SettingsTextField } from './SettingsTextField';
 import { StoredTicksSection } from './StoredTicksSection';
 import { AboutSettingsPanel } from './about/AboutSettingsPanel';
@@ -25,9 +26,20 @@ function TradingGlyph() {
   return <span className="settings-trading-glyph">⌁</span>;
 }
 
+/** The glyph the nav shows beside appearance: a half-filled contrast circle matching the 18px stroke icons. */
+function AppearanceGlyph() {
+  return (
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <circle cx="12" cy="12" r="9.25" />
+      <path d="M12 2.75a9.25 9.25 0 0 0 0 18.5Z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 const APP_SETTINGS_TABS = [
   { id: 'mt5Setup', title: 'MT5 setup', Icon: BridgeGlyph },
   { id: 'trading', title: 'Trading', Icon: TradingGlyph },
+  { id: 'appearance', title: 'Appearance', Icon: AppearanceGlyph },
   { id: 'about', title: 'About', Icon: InfoIcon },
 ] as const satisfies readonly SettingsNavTab[];
 
@@ -283,6 +295,7 @@ export function AppSettingsDialog({
               </>
             )}
             {category === 'trading' && <OneClickTradingSection />}
+            {category === 'appearance' && <AppearanceSettingsSection />}
             {category === 'about' && <AboutSettingsPanel />}
             {draft && category === 'mt5Setup' && (
               <>

@@ -45,13 +45,14 @@ export function useChartLoadingMarketData(): boolean {
   const savedBarsShown = useSavedBarsShown();
   const savedChartNamed = useSavedChartNamed();
   const hasCandles = useHasCandles();
+  const chartError = useBridgeMarketSelector((market) => market.chartError);
   // The opaque screen would cover the symbol search, so it leaves while the notice names the saved chart: the
   // user can then reach another symbol, whether its restore keeps asking or its timeframe is not offered.
   // Saved bars are a picture, so a chart that shows them waits for no live data.
   if (savedChartNamed || savedBarsShown) {
     return false;
   }
-  return symbolLoading || (tauriAvailable && connected && !hasCandles);
+  return symbolLoading || (tauriAvailable && connected && !hasCandles && chartError === undefined);
 }
 
 /** Whether one chart still waits for its market data, read from that chart's own market state. */
@@ -61,7 +62,7 @@ function marketWaitsForData(market: ChartMarketState, connectedBridge: boolean):
   if (market.savedBarsShown || market.retriedSavedSymbol !== undefined || market.unservedSavedChart !== undefined) {
     return false;
   }
-  return market.symbolLoading || (connectedBridge && !marketHasCandles(market));
+  return market.symbolLoading || (connectedBridge && !marketHasCandles(market) && market.chartError === undefined);
 }
 
 /**

@@ -18,7 +18,7 @@ import { ChartZoom } from '../viewport/chartZoom';
 import { ChartZoomViewport } from '../viewport/chartZoomViewport';
 import { SyncedView } from '../viewport/syncedView';
 import type { ViewportController } from '../viewport/viewportController';
-import type { ChartSizedLineAppearance } from './chartAppearance';
+import { defaultChartAppearance, type ChartSizedLineAppearance } from './chartAppearance';
 import { ChartAppearanceController } from './chartAppearanceController';
 import { ChartHistory } from './chartHistory';
 import type { createChartIndicators } from './chartIndicatorWiring';
@@ -97,6 +97,7 @@ export interface ChartPresentation extends ChartToolLayer {
   readonly zoom: ChartZoom;
   /** The slots this chart shows and the slot the user clicked, as another chart's view reads them. */
   readonly syncedView: SyncedView;
+  readonly refreshTheme: () => void;
 }
 
 /**
@@ -106,7 +107,11 @@ export interface ChartPresentation extends ChartToolLayer {
  * what each of them reads at construction.
  */
 export function createChartPresentation(input: ChartPresentationInput): ChartPresentation {
-  const readouts = createReadouts(input);
+  const appearanceRef: { current?: ChartAppearanceController } = {};
+  const readouts = createReadouts(
+    input,
+    () => appearanceRef.current?.backgroundColor() ?? defaultChartAppearance().background.color,
+  );
   // The one framing of the time scale the zoom and the synced view both read and write through.
   const frames = new ChartZoomViewport(input.view, input.data);
   const syncedView = createSyncedView(input, frames, () => history);
@@ -117,9 +122,29 @@ export function createChartPresentation(input: ChartPresentationInput): ChartPre
   );
   const scales = createScales(input, readouts, scaleControls);
   const appearance = new ChartAppearanceController(input.chart, input.view, scaleControls);
+  appearanceRef.current = appearance;
   const liveBars = createLiveBars(input, syncedView);
   const zoom = createZoom(input, frames, scaleControls);
-  return { ...toolLayer, history, readouts, scaleControls, scales, appearance, liveBars, zoom, syncedView };
+  const refreshTheme = (): void => {
+    appearance.refreshMask();
+    readouts.refresh();
+    input.pointer.labels.refreshLabels();
+    input.priceTags.applyOptions({});
+    scales.syncCountdown();
+    input.repaint();
+  };
+  return {
+    ...toolLayer,
+    history,
+    readouts,
+    scaleControls,
+    scales,
+    appearance,
+    liveBars,
+    zoom,
+    syncedView,
+    refreshTheme,
+  };
 }
 
 /**
@@ -188,7 +213,7 @@ function createHistory(input: ChartPresentationInput, readouts: ChartReadouts, s
 }
 
 /** The legend's lines, the footprint notice and the countdown tag, painted on the chart's own canvases. */
-function createReadouts(input: ChartPresentationInput): ChartReadouts {
+function createReadouts(input: ChartPresentationInput, canvasBackground: () => string): ChartReadouts {
   return new ChartReadouts({
     host: input.host,
     chart: input.chart,
@@ -201,6 +226,7 @@ function createReadouts(input: ChartPresentationInput): ChartReadouts {
     chartTypeBars: () => input.chartTypeBars,
     pane: input.view,
     isRemoved: input.isRemoved,
+    canvasBackground,
   });
 }
 

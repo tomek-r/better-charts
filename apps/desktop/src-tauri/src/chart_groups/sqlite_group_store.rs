@@ -143,6 +143,10 @@ impl ChartGroupStore for SqliteGroupStore {
         self.write(|connection| group_tabs::close_group(connection, group_id))
     }
 
+    fn close_chart(&self, group_id: &str, chart_id: &str) -> Result<(), ChartGroupError> {
+        self.write(|connection| group_tabs::close_chart(connection, group_id, chart_id))
+    }
+
     fn save_group(&self, update: &ChartGroupUpdate) -> Result<(), ChartGroupError> {
         let layout_sizes = validate_group_update(update)?;
         self.write(|connection| write_group(connection, update, layout_sizes.as_deref()))

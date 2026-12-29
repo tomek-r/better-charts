@@ -7,8 +7,8 @@ import {
   type ISeriesApi,
 } from 'lightweight-charts';
 import { DEFAULT_BAR_SPACING } from '../timeScale/futureTimePoints';
-import { candleSeriesColors, DEFAULT_CANDLE_APPEARANCE } from '../bars/candleAppearance';
-import { chartLayoutOptions, DEFAULT_CHART_APPEARANCE, priceScaleMargins } from './chartAppearance';
+import { candleSeriesColors, defaultCandleAppearance } from '../bars/candleAppearance';
+import { chartLayoutOptions, defaultChartAppearance, priceScaleMargins } from './chartAppearance';
 
 interface ChartSurface {
   chart: IChartApi;
@@ -46,14 +46,15 @@ function chartLocale(): string {
  * the price fit.
  *
  * The chart's own paint — background, grids, scale text and borders, margins —
- * comes from `DEFAULT_CHART_APPEARANCE` through the mappers, which is the same
+ * comes from `defaultChartAppearance()` through the mappers, which is the same
  * appearance the settings apply, so the first paint and every later setting agree.
  *
  * The controller keeps the handles and owns their lifecycle: attachment,
  * detachment and disposal.
  */
 export function createChartSurface(host: HTMLElement): ChartSurface {
-  const { layout, grid, rightPriceScale, timeScale } = chartLayoutOptions(DEFAULT_CHART_APPEARANCE);
+  const defaultAppearance = defaultChartAppearance();
+  const { layout, grid, rightPriceScale, timeScale } = chartLayoutOptions(defaultAppearance);
   const chart = createChart(host, {
     autoSize: false,
     // A hovered series keeps its place in the stack: a line under the bars must not lift over them.
@@ -78,7 +79,7 @@ export function createChartSurface(host: HTMLElement): ChartSurface {
     rightPriceScale: {
       ...rightPriceScale,
       minimumWidth: 70,
-      scaleMargins: priceScaleMargins(DEFAULT_CHART_APPEARANCE),
+      scaleMargins: priceScaleMargins(defaultAppearance),
       // Auto scale stays off: the range is fitted once per loaded series (see
       // fitPriceScale) and then holds, so a tick cannot rescale
       // the pane under the pointer. `A`, a double-click on the axis and dragging
@@ -98,7 +99,7 @@ export function createChartSurface(host: HTMLElement): ChartSurface {
       timeVisible: true,
       secondsVisible: false,
       barSpacing: DEFAULT_BAR_SPACING,
-      rightOffset: DEFAULT_CHART_APPEARANCE.rightMarginBars,
+      rightOffset: defaultAppearance.rightMarginBars,
       lockVisibleTimeRangeOnResize: false,
       shiftVisibleRangeOnNewBar: false,
       allowShiftVisibleRangeOnWhitespaceReplacement: false,
@@ -109,7 +110,7 @@ export function createChartSurface(host: HTMLElement): ChartSurface {
   const candles = chart.addSeries(CandlestickSeries, {
     // The anchor is drawn with the same appearance the settings start from, so the first
     // paint and every later setting agree on what a candle looks like.
-    ...candleSeriesColors(DEFAULT_CANDLE_APPEARANCE),
+    ...candleSeriesColors(defaultCandleAppearance()),
     priceLineVisible: false,
     lastValueVisible: false,
   });

@@ -48,8 +48,6 @@ export interface PaneExtent {
 /** The card's own colours, which are TradingView's info-line panel: a near-black blue over the bars. */
 const CARD_BACKGROUND = 'rgba(30, 34, 45, 0.92)';
 const CARD_BORDER = 'rgba(255, 255, 255, 0.12)';
-const CARD_TEXT_COLOR = palette.text;
-const CARD_ICON_COLOR = palette.mutedStrong;
 
 /** The card's box: its corner radius, its border, its padding and the height and glyph size of one row. */
 const CARD_RADIUS = 6;
@@ -164,7 +162,7 @@ function paintCardRows(paint: CanvasRenderingContext2D, box: LineCardBox, rows: 
   paint.save();
   paint.font = CARD_FONT;
   paint.textBaseline = 'middle';
-  paint.fillStyle = CARD_TEXT_COLOR;
+  paint.fillStyle = palette.text;
   rows.forEach((row, index) => {
     const top = box.y + CARD_PADDING + index * CARD_ROW_HEIGHT;
     paintCardIcon(paint, row.icon, { x: box.x + CARD_PADDING, y: top + (CARD_ROW_HEIGHT - CARD_ICON_SIZE) / 2 });
@@ -177,7 +175,7 @@ function paintCardRows(paint: CanvasRenderingContext2D, box: LineCardBox, rows: 
 function paintCardIcon(paint: CanvasRenderingContext2D, icon: LineCardIcon, at: PanePoint): void {
   paint.save();
   paint.translate(at.x, at.y);
-  paint.strokeStyle = CARD_ICON_COLOR;
+  paint.strokeStyle = palette.mutedStrong;
   paint.lineWidth = CARD_ICON_STROKE;
   paint.lineCap = 'round';
   paint.lineJoin = 'round';

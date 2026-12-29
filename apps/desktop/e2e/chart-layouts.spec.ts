@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { CHART_LAYOUTS, DEFAULT_CHART_LAYOUT, findChartLayout } from '../src/features/chart/layout/chartLayouts';
+import {
+  CHART_LAYOUTS,
+  DEFAULT_CHART_LAYOUT,
+  type ChartLayout,
+  findChartLayout,
+  layoutAfterRemovingPane,
+} from '../src/features/chart/layout/chartLayouts';
 import {
   evenLayoutSizes,
   layoutPaneRects,
@@ -268,4 +274,72 @@ test('saved values that are negative, zero, non-finite, text or not unit sums fa
   expectFallbackToEven({ groups, panes: [['0.25', '0.75'], [1]] });
   expectFallbackToEven({ groups: [0.4, 0.5], panes });
   expectFallbackToEven({ groups, panes: [[0.4, 0.5], [1]] });
+});
+
+test('layoutAfterRemovingPane reduces every multi-pane layout by one pane and keeps single unchanged', () => {
+  expect(layoutAfterRemovingPane(DEFAULT_CHART_LAYOUT, 0)).toBe(DEFAULT_CHART_LAYOUT);
+  for (const layout of CHART_LAYOUTS) {
+    if (layout.paneCount <= 1) {
+      continue;
+    }
+    for (let paneIndex = 0; paneIndex < layout.paneCount; paneIndex += 1) {
+      const next = layoutAfterRemovingPane(layout, paneIndex);
+      expect(next.paneCount).toBe(layout.paneCount - 1);
+    }
+  }
+});
+
+test('layoutAfterRemovingPane picks natural layouts when collapsing specific panes', () => {
+  expect(layoutAfterRemovingPane(layoutOf('columns-1-1'), 0).id).toBe('single');
+  expect(layoutAfterRemovingPane(layoutOf('rows-1-1'), 1).id).toBe('single');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1'), 0).id).toBe('rows-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1'), 2).id).toBe('columns-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('columns-1-2'), 0).id).toBe('rows-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-2'), 3).id).toBe('rows-2-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-3-3'), 0).paneCount).toBe(5);
+  expect(layoutAfterRemovingPane(layoutOf('rows-4-4'), 0).paneCount).toBe(7);
+});
+
+test('layoutAfterRemovingPane clamps a pane index outside the layout into it', () => {
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1'), -1).id).toBe('rows-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1'), 99).id).toBe('columns-1-1');
+});
+
+test('layoutAfterRemovingPane counts the pane index from the groups it belongs to', () => {
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1'), 1).id).toBe('rows-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1'), 2).id).toBe('columns-1-1');
+});
+
+test('layoutAfterRemovingPane turns a lone group into the opposite direction strip of single panes', () => {
+  expect(layoutAfterRemovingPane(layoutOf('rows-1-3'), 0).id).toBe('columns-1-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('columns-1-3'), 0).id).toBe('rows-1-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-1-4'), 0).id).toBe('columns-1-1-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('columns-1-4'), 0).id).toBe('rows-1-1-1-1');
+});
+
+test('layoutAfterRemovingPane keeps the reduced group shape when a layout holds it', () => {
+  expect(layoutAfterRemovingPane(layoutOf('rows-3-3'), 0).id).toBe('rows-2-3');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-3'), 0).id).toBe('rows-1-3');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-3'), 2).id).toBe('rows-2-2');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1-1'), 0).id).toBe('rows-1-1-1');
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-1-1'), 2).id).toBe('rows-2-1');
+});
+
+test('layoutAfterRemovingPane falls back to a same-direction layout of the reduced pane count', () => {
+  expect(layoutAfterRemovingPane(layoutOf('rows-2-2-2'), 0).id).toBe('rows-1-4');
+  expect(layoutAfterRemovingPane(layoutOf('rows-4-4'), 0).id).toBe('columns-1-1-1-1-1-1-1');
+});
+
+test('layoutAfterRemovingPane falls back to the default for a layout it cannot reduce', () => {
+  const noPanes: ChartLayout = { id: 'empty', direction: 'rows', groups: [], paneCount: 0, iconNumber: undefined };
+  const oversize: ChartLayout = {
+    id: 'oversize',
+    direction: 'rows',
+    groups: [5, 5],
+    paneCount: 10,
+    iconNumber: undefined,
+  };
+
+  expect(layoutAfterRemovingPane(noPanes, 0)).toBe(DEFAULT_CHART_LAYOUT);
+  expect(layoutAfterRemovingPane(oversize, 0)).toBe(DEFAULT_CHART_LAYOUT);
 });

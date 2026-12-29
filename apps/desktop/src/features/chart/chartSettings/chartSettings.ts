@@ -1,6 +1,7 @@
 import { BAR_STYLES, DEFAULT_BAR_STYLE, isBarStyle, type BarStyle } from '../engine/barStyle/barStyles';
+import { resolveStatusLineBackgroundColor } from '../engine/legend/statusLineAppearance';
 import { EXCHANGE_TIME_ZONE, isKnownChartTimeZone } from '../timeZone/chartTimeZones';
-import { BAR_STYLE_SETTINGS } from './barStyleSettings';
+import { barStyleSettingsByStyle } from './barStyleSettings';
 import { canvasFields } from './canvasSettings';
 import { DEFAULT_CHART_PRICE, isChartPrice, type ChartPrice } from './chartPrice';
 import { readSavedIndicators, sameSavedIndicators, type SavedIndicator } from './savedIndicators';
@@ -74,6 +75,8 @@ interface SettingsGroup {
   readonly fields: readonly ChartSettingField[];
   /** Whether a stored layer may keep the values it read, the group's defaults merged in. */
   readonly keeps?: (values: SettingValues) => boolean;
+  /** Adapts resolved group values for the active theme after layers are merged. */
+  readonly normalize?: (values: SettingValues) => SettingValues;
 }
 
 /** The two margins that share the chart's height, and the most they may take of it together. */
@@ -117,25 +120,37 @@ function marginsLeaveNoHeight(canvas: SettingValues): boolean {
   return top + bottom >= MARGIN_PERCENT_LIMIT;
 }
 
-const CANVAS_GROUP: SettingsGroup = {
-  key: 'canvas',
-  fields: canvasFields(),
-  keeps: (canvas) => !marginsLeaveNoHeight(canvas),
-};
-
-const SCALES_GROUP: SettingsGroup = { key: 'scales', fields: scalesFields() };
-
-const STATUS_LINE_GROUP: SettingsGroup = { key: 'statusLine', fields: statusLineFields() };
+/** Adapts a stored theme status-line background color to the active theme palette while keeping custom colors. */
+function normalizeStatusLineValues(values: SettingValues): SettingValues {
+  const background: unknown = values.background;
+  if (
+    !isSettingsRecord(background) ||
+    typeof background.visible !== 'boolean' ||
+    typeof background.color !== 'string'
+  ) {
+    return values;
+  }
+  const color = resolveStatusLineBackgroundColor(background.color);
+  if (color === background.color) {
+    return values;
+  }
+  return { ...values, background: { visible: background.visible, color } };
+}
 
 const TRADING_GROUP: SettingsGroup = { key: 'trading', fields: tradingFields() };
 
-/** Every group the chart resolves and stores, in one table so each is read, merged and diffed the same way. */
-const SETTINGS_GROUPS: readonly SettingsGroup[] = [CANVAS_GROUP, SCALES_GROUP, STATUS_LINE_GROUP, TRADING_GROUP];
+function settingsGroups(): readonly SettingsGroup[] {
+  return [
+    { key: 'canvas', fields: canvasFields(), keeps: (canvas) => !marginsLeaveNoHeight(canvas) },
+    { key: 'scales', fields: scalesFields() },
+    { key: 'statusLine', fields: statusLineFields(), normalize: normalizeStatusLineValues },
+    TRADING_GROUP,
+  ];
+}
 
-/** Every group's defaults, keyed by the group that names them. */
-const GROUP_DEFAULTS = Object.fromEntries(
-  SETTINGS_GROUPS.map((group) => [group.key, defaultValues(group.fields)]),
-) as GroupValues;
+function groupDefaults(): GroupValues {
+  return Object.fromEntries(settingsGroups().map((group) => [group.key, defaultValues(group.fields)])) as GroupValues;
+}
 
 function isSettingsRecord(raw: unknown): raw is Readonly<Record<string, unknown>> {
   return typeof raw === 'object' && raw !== null && !Array.isArray(raw);
@@ -175,9 +190,10 @@ function readSparseBarStyles(raw: unknown): SparseBarStyles | undefined {
   if (!isSettingsRecord(raw)) {
     return undefined;
   }
+  const sections = barStyleSettingsByStyle();
   const barStyles: Partial<Record<BarStyle, BarStyleSettingValues>> = {};
   for (const style of BAR_STYLES) {
-    const values = readSettingValues(BAR_STYLE_SETTINGS[style].fields, raw[style]);
+    const values = readSettingValues(sections[style].fields, raw[style]);
     if (values !== undefined) {
       barStyles[style] = values;
     }
@@ -191,7 +207,7 @@ function readGroupValues(group: SettingsGroup, raw: unknown): SettingValues | un
   if (values === undefined) {
     return undefined;
   }
-  const defaults = GROUP_DEFAULTS[group.key];
+  const defaults = defaultValues(group.fields);
   const usable = group.keeps === undefined || group.keeps(mergedValues(defaults, values));
   return usable ? values : undefined;
 }
@@ -199,7 +215,7 @@ function readGroupValues(group: SettingsGroup, raw: unknown): SettingValues | un
 /** One value per group that has one, keyed by the group that names it; a group without values is left out. */
 function groupsOf(valuesFor: (group: SettingsGroup) => SettingValues | undefined): SparseGroupValues {
   const groups: MutableGroupValues = {};
-  for (const group of SETTINGS_GROUPS) {
+  for (const group of settingsGroups()) {
     const values = valuesFor(group);
     if (values !== undefined) {
       groups[group.key] = values;
@@ -227,7 +243,10 @@ function chartSettingsLayer(parts: ChartSettingsLayer, groups: SparseGroupValues
 
 /** Each group's values with a layer's over them, every group merged by the same rule. */
 function mergedGroups(settings: ChartSettings, layer: ChartSettingsLayer): GroupValues {
-  return groupsOf((group) => mergedValues(settings[group.key], layer[group.key])) as GroupValues;
+  return groupsOf((group) => {
+    const merged = mergedValues(settings[group.key], layer[group.key]);
+    return group.normalize === undefined ? merged : group.normalize(merged);
+  }) as GroupValues;
 }
 
 function withLayer(settings: ChartSettings, layer: ChartSettingsLayer): ChartSettings {
@@ -271,15 +290,21 @@ function changedGroups(base: ChartSettings, edited: ChartSettings): SparseGroupV
   return groupsOf((group) => changedValues(base[group.key], edited[group.key]));
 }
 
-export const DEFAULT_CHART_SETTINGS: ChartSettings = {
-  barStyle: DEFAULT_BAR_STYLE,
-  timeZone: EXCHANGE_TIME_ZONE,
-  priceBarsHidden: false,
-  chartPrice: DEFAULT_CHART_PRICE,
-  barStyles: everyBarStyle((style) => defaultValues(BAR_STYLE_SETTINGS[style].fields)),
-  ...GROUP_DEFAULTS,
-  indicators: [],
-};
+/** Returns default chart settings resolved against the active theme palette. */
+export function defaultChartSettings(): ChartSettings {
+  const sections = barStyleSettingsByStyle();
+  return {
+    barStyle: DEFAULT_BAR_STYLE,
+    timeZone: EXCHANGE_TIME_ZONE,
+    priceBarsHidden: false,
+    chartPrice: DEFAULT_CHART_PRICE,
+    barStyles: everyBarStyle((style) => defaultValues(sections[style].fields)),
+    ...groupDefaults(),
+    indicators: [],
+  };
+}
+
+export const DEFAULT_CHART_SETTINGS: ChartSettings = defaultChartSettings();
 
 /** The stored layer, keeping the fields that fit and dropping everything this build cannot show. */
 export function readChartSettingsLayer(raw: unknown): ChartSettingsLayer {
@@ -301,7 +326,7 @@ export function readChartSettingsLayer(raw: unknown): ChartSettingsLayer {
 
 /** The default template with every layer applied in order; a later layer wins per field. */
 export function resolveChartSettings(layers: readonly ChartSettingsLayer[]): ChartSettings {
-  return layers.reduce(withLayer, DEFAULT_CHART_SETTINGS);
+  return layers.reduce(withLayer, defaultChartSettings());
 }
 
 /** Only what `edited` changes of `base`, as a layer a chart can store. */

@@ -58,14 +58,10 @@ export type TextHorizontalAlign = (typeof TEXT_HORIZONTAL_ALIGNMENTS)[number];
 
 /** What a `line` style reads as when a stored key is absent or invalid: the narrowest solid line. */
 const FALLBACK_LINE_WIDTH = SETTING_STYLE_LINE_WIDTHS[0];
-const FALLBACK_LINE_COLOR = palette.text;
 const FALLBACK_LINE_STYLE: LineDashKind = 'solid';
 
 const LINE_WIDTHS: ReadonlySet<number> = new Set<number>(SETTING_STYLE_LINE_WIDTHS);
 const LINE_STYLES: ReadonlySet<string> = new Set<string>(SETTING_STYLE_LINE_STYLES);
-
-/** The fill a `color` style paints when its stored colour is unreadable: nothing at all, the safe answer. */
-const FALLBACK_FILL_COLOR = withOpacityPercent(palette.text, 0);
 
 /** A line row: a checkbox, a colour, and a width and dash pattern to choose from. */
 export function lineStyleDef(id: string, title: string, defaults: LineDrawStyle): SettingStyleLine {
@@ -190,7 +186,7 @@ export function readLineStyle(settings: SettingValues, id: string): LineDrawStyl
   const style = settings[settingStyleKey(id, 'style')];
   return {
     visible: typeof visible === 'boolean' ? visible : false,
-    color: isColorText(color) ? color : FALLBACK_LINE_COLOR,
+    color: isColorText(color) ? color : palette.text,
     width: isLineWidth(width) ? width : FALLBACK_LINE_WIDTH,
     style: isLineStyle(style) ? style : FALLBACK_LINE_STYLE,
   };
@@ -207,7 +203,7 @@ export function readFillStyle(settings: SettingValues, id: string): FillDrawStyl
   const color = settings[settingStyleKey(id, 'color')];
   return {
     visible: typeof visible === 'boolean' ? visible : true,
-    color: isColorText(color) ? color : FALLBACK_FILL_COLOR,
+    color: isColorText(color) ? color : withOpacityPercent(palette.text, 0),
   };
 }
 

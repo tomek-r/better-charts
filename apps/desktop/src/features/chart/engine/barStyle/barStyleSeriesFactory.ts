@@ -28,22 +28,19 @@ import {
 } from './barStyleAppearance';
 import { chartTypeDrawsWicks } from './chartTypeAppearance';
 import { CustomBarPaneView } from './customBarPaneView';
-import { HIGH_LOW_DEFAULT_OPTIONS, type HighLowOptions } from './highLow/highLowOptions';
+import { defaultHighLowOptions, type HighLowOptions } from './highLow/highLowOptions';
 import { HighLowRenderer } from './highLow/highLowRenderer';
 import type { HighLowPoint } from './highLow/highLowPoint';
-import { KAGI_DEFAULT_OPTIONS, type KagiOptions } from './kagi/kagiOptions';
+import { defaultKagiOptions, type KagiOptions } from './kagi/kagiOptions';
 import { KagiRenderer } from './kagi/kagiRenderer';
 import type { KagiPoint } from './kagi/kagiPoint';
-import { POINT_FIGURE_DEFAULT_OPTIONS, type PointFigureOptions } from './pointFigure/pointFigureOptions';
+import { defaultPointFigureOptions, type PointFigureOptions } from './pointFigure/pointFigureOptions';
 import { PointFigureRenderer } from './pointFigure/pointFigureRenderer';
 import type { PointFigurePoint } from './pointFigure/pointFigurePoint';
-import { VOLUME_CANDLES_DEFAULT_OPTIONS, type VolumeCandlesOptions } from './volumeCandles/volumeCandlesOptions';
+import { defaultVolumeCandlesOptions, type VolumeCandlesOptions } from './volumeCandles/volumeCandlesOptions';
 import { VolumeCandlesRenderer } from './volumeCandles/volumeCandlesRenderer';
 import type { VolumeCandlePoint } from './volumeCandles/volumeCandlePoint';
-import {
-  VOLUME_FOOTPRINT_DEFAULT_OPTIONS,
-  type VolumeFootprintOptions,
-} from './volumeFootprint/volumeFootprintOptions';
+import { defaultVolumeFootprintOptions, type VolumeFootprintOptions } from './volumeFootprint/volumeFootprintOptions';
 import { VolumeFootprintRenderer } from './volumeFootprint/volumeFootprintRenderer';
 import type { VolumeFootprintPoint } from './volumeFootprint/volumeFootprintPoint';
 
@@ -160,7 +157,7 @@ function definitionOptionsOf(appearance: LibraryBarStyleAppearance, digits: numb
 /** The options a volume candle series draws `appearance` with: the chart's candle colours, series-wide. */
 function volumeCandlesOptionsOf(appearance: VolumeCandlesAppearance, digits: number): VolumeCandlesOptions {
   return {
-    ...VOLUME_CANDLES_DEFAULT_OPTIONS,
+    ...defaultVolumeCandlesOptions(),
     ...barStyleCommonOptions(digits),
     ...candleSeriesColors(appearance.candles),
     widthSensitivity: appearance.widthSensitivity,
@@ -170,7 +167,7 @@ function volumeCandlesOptionsOf(appearance: VolumeCandlesAppearance, digits: num
 /** The options a volume footprint series draws `appearance` with: its candle colours and what its cells say. */
 function volumeFootprintOptionsOf(appearance: VolumeFootprintAppearance, digits: number): VolumeFootprintOptions {
   return {
-    ...VOLUME_FOOTPRINT_DEFAULT_OPTIONS,
+    ...defaultVolumeFootprintOptions(),
     ...barStyleCommonOptions(digits),
     ...candleSeriesColors(appearance.candles),
     gradient: appearance.gradient,
@@ -190,7 +187,7 @@ function volumeFootprintOptionsOf(appearance: VolumeFootprintAppearance, digits:
 /** The options a high-low series draws `appearance` with, labelling prices at the anchor's precision. */
 function highLowOptionsOf(appearance: HighLowAppearance, digits: number): HighLowOptions {
   return {
-    ...HIGH_LOW_DEFAULT_OPTIONS,
+    ...defaultHighLowOptions(),
     ...barStyleCommonOptions(digits),
     body: appearance.body,
     borders: appearance.borders,
@@ -202,7 +199,7 @@ function highLowOptionsOf(appearance: HighLowAppearance, digits: number): HighLo
 /** The options a Kagi series draws `appearance` with: the colour and thickness of each of the line's styles. */
 function kagiOptionsOf(appearance: KagiAppearance, digits: number): KagiOptions {
   return {
-    ...KAGI_DEFAULT_OPTIONS,
+    ...defaultKagiOptions(),
     ...barStyleCommonOptions(digits),
     yangColor: appearance.yangColor,
     yangLineWidth: appearance.yangLineWidth,
@@ -214,7 +211,7 @@ function kagiOptionsOf(appearance: KagiAppearance, digits: number): KagiOptions 
 /** The options a Point & figure series draws `appearance` with: the colour of each of the two marks. */
 function pointFigureOptionsOf(appearance: PointFigureAppearance, digits: number): PointFigureOptions {
   return {
-    ...POINT_FIGURE_DEFAULT_OPTIONS,
+    ...defaultPointFigureOptions(),
     ...barStyleCommonOptions(digits),
     upColor: appearance.upColor,
     downColor: appearance.downColor,
@@ -224,7 +221,7 @@ function pointFigureOptionsOf(appearance: PointFigureAppearance, digits: number)
 /** One chart's high-low bars as the library's custom series: its data, its options and its renderer. */
 class HighLowPaneView extends CustomBarPaneView<HighLowPoint, HighLowOptions, HighLowRenderer> {
   constructor() {
-    super(new HighLowRenderer(), HIGH_LOW_DEFAULT_OPTIONS);
+    super(new HighLowRenderer(), defaultHighLowOptions());
   }
 
   /** The prices the price scale fits to each bar: its range, and its high as the bar's current value. */
@@ -243,7 +240,7 @@ class HighLowPaneView extends CustomBarPaneView<HighLowPoint, HighLowOptions, Hi
 /** One chart's volume candles as the library's custom series: its data, its options and its renderer. */
 class VolumeCandlesPaneView extends CustomBarPaneView<VolumeCandlePoint, VolumeCandlesOptions, VolumeCandlesRenderer> {
   constructor() {
-    super(new VolumeCandlesRenderer(), VOLUME_CANDLES_DEFAULT_OPTIONS);
+    super(new VolumeCandlesRenderer(), defaultVolumeCandlesOptions());
   }
 
   /** The prices the price scale fits to each bar: its range, and its close as the bar's current value. */
@@ -259,7 +256,7 @@ class VolumeFootprintPaneView extends CustomBarPaneView<
   VolumeFootprintRenderer
 > {
   constructor() {
-    super(new VolumeFootprintRenderer(), VOLUME_FOOTPRINT_DEFAULT_OPTIONS);
+    super(new VolumeFootprintRenderer(), defaultVolumeFootprintOptions());
   }
 
   /** The prices the price scale fits to each bar: the candle's own low and high, which the columns never widen. */
@@ -271,7 +268,7 @@ class VolumeFootprintPaneView extends CustomBarPaneView<
 /** One chart's Kagi line as the library's custom series: its data, its options and its renderer. */
 class KagiPaneView extends CustomBarPaneView<KagiPoint, KagiOptions, KagiRenderer> {
   constructor() {
-    super(new KagiRenderer(), KAGI_DEFAULT_OPTIONS);
+    super(new KagiRenderer(), defaultKagiOptions());
   }
 
   /** The prices the price scale fits to each stroke: its low, its high, and its close as the line's value. */
@@ -283,7 +280,7 @@ class KagiPaneView extends CustomBarPaneView<KagiPoint, KagiOptions, KagiRendere
 /** One chart's Point & figure columns as the library's custom series: its data, its options and its renderer. */
 class PointFigurePaneView extends CustomBarPaneView<PointFigurePoint, PointFigureOptions, PointFigureRenderer> {
   constructor() {
-    super(new PointFigureRenderer(), POINT_FIGURE_DEFAULT_OPTIONS);
+    super(new PointFigureRenderer(), defaultPointFigureOptions());
   }
 
   /** The prices the price scale fits to each column: its low end, its high end, and its close as the value. */

@@ -1,10 +1,21 @@
-import { createContext, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { useStore } from 'zustand';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
 import { errorText } from '../../shared/errorText';
 import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
 import { BridgeSessionScope } from '../bridge/BridgeSessionProvider';
+import { accountIdentityKey, restorableSelection } from '../bridge/lastChartSelection/lastChartSelection';
+import { loadSavedBarsForWindow } from '../bridge/savedBars/savedBarsPicture';
 import { useSharedBridge } from '../bridge/SharedBridgeProvider';
 import type { ChartGroup, ChartSync, SavedChart } from '../chart-groups/chartGroups';
 import { createTauriChartGroupsBackend, type ChartGroupsBackend } from '../chart-groups/chartGroupsBackend';
@@ -19,8 +30,11 @@ import type { OpenChart } from './openChart';
 import { createOpenChartActions, type OpenChartActions } from './openChartActions';
 import {
   activeChartOf,
+  allLiveChartsOf,
   createOpenChartsStore,
+  hiddenTabsOf,
   openSavedChart,
+  type HiddenTabCache,
   type OpenChartsFields,
   type OpenChartsStore,
 } from './openChartsStore';
@@ -35,6 +49,7 @@ interface OpenChartsValue {
   readonly tabActions: ChartTabActions;
   readonly activateChart: (key: string) => void;
   readonly changeLayout: (layout: ChartLayout) => void;
+  readonly closeChart: (key: string) => void;
   readonly resizeLayout: (layoutId: string, sizes: ChartLayoutSizes) => void;
   readonly saveLayoutSizes: () => void;
   readonly setSync: (sync: ChartSync) => void;
@@ -55,6 +70,7 @@ const NO_ACTIONS: Omit<OpenChartsValue, 'store'> = {
   },
   activateChart: noAction,
   changeLayout: noAction,
+  closeChart: noAction,
   resizeLayout: noAction,
   saveLayoutSizes: noAction,
   setSync: noAction,
@@ -102,8 +118,36 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
       /** Opens one saved chart of `groups`, which the charts a tab move opens come from. */
       const openChart = (groups: readonly ChartGroup[], chart: SavedChart): OpenChart =>
         openSavedChart(shared, { groups, backend, onSaveFailed: reportFailure }, chart);
+      const preloadSavedBars = async (charts: readonly OpenChart[]): Promise<void> => {
+        const status = shared.stores.connection.getState().status;
+        const account = shared.stores.account.getState().account;
+        const accountKey = accountIdentityKey(account?.accountLogin, account?.brokerServer);
+        if (status.state !== 'connected' || accountKey === undefined) {
+          return;
+        }
+        await Promise.all(
+          charts.map(async (chart) => {
+            const saved = restorableSelection(chart.session.selection.load(accountKey), status.supportedTimeframes);
+            if (saved === undefined) {
+              return;
+            }
+            const bars = await loadSavedBarsForWindow(chart.workspace.chartBridge, accountKey, saved);
+            if (bars !== undefined && bars.length > 0) {
+              chart.session.preloadedSavedBarsRef.current = { accountKey, selection: saved, bars };
+              chart.session.setSavedBarsShown(true);
+            }
+          }),
+        );
+      };
       const actions = createOpenChartActions({ store, backend, openChart, onFailed: reportFailure, sends });
-      const tabActions = createChartTabActions({ store, backend, openChart, onFailed: reportFailure, sends });
+      const tabActions = createChartTabActions({
+        store,
+        backend,
+        openChart,
+        preloadSavedBars,
+        onFailed: reportFailure,
+        sends,
+      });
       // The window's key listeners are effects, so the charts must be mounted and those effects attached
       // in one synchronous step; without flushSync the window is on screen before its listeners listen and
       // a key pressed in between is lost.
@@ -113,6 +157,7 @@ export function OpenChartsProvider({ children }: { children: ReactNode }) {
           tabActions,
           activateChart: actions.activateChart,
           changeLayout: actions.changeLayout,
+          closeChart: actions.closeChart,
           resizeLayout: actions.resizeLayout,
           saveLayoutSizes: actions.saveLayoutSizes,
           setSync: actions.setSync,
@@ -185,14 +230,15 @@ export function OpenChartsScope({
   tabActions = NO_ACTIONS.tabActions,
   activateChart = NO_ACTIONS.activateChart,
   changeLayout = NO_ACTIONS.changeLayout,
+  closeChart = NO_ACTIONS.closeChart,
   resizeLayout = NO_ACTIONS.resizeLayout,
   saveLayoutSizes = NO_ACTIONS.saveLayoutSizes,
   setSync = NO_ACTIONS.setSync,
   children,
 }: { store: OpenChartsStore; children: ReactNode } & Partial<Omit<OpenChartsValue, 'store'>>) {
   const value = useMemo<OpenChartsValue>(
-    () => ({ store, tabActions, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync }),
-    [store, tabActions, activateChart, changeLayout, resizeLayout, saveLayoutSizes, setSync],
+    () => ({ store, tabActions, activateChart, changeLayout, closeChart, resizeLayout, saveLayoutSizes, setSync }),
+    [store, tabActions, activateChart, changeLayout, closeChart, resizeLayout, saveLayoutSizes, setSync],
   );
   return <OpenChartsContext value={value}>{children}</OpenChartsContext>;
 }
@@ -210,9 +256,59 @@ function useOpenChartsState<Selected>(selector: (state: OpenChartsFields) => Sel
   return useStore(useOpenChartsStore(), selector);
 }
 
-/** Every chart the window has open, the active one among them. */
+/** Every chart the window has open on the visible tab, the active one among them. */
 export function useOpenCharts(): readonly OpenChart[] {
   return useOpenChartsState((state) => state.charts);
+}
+
+/** Visited tabs kept mounted and live behind the visible tab, most-recently-used first. */
+export function useHiddenTabs(): readonly HiddenTabCache[] {
+  return useOpenChartsState(hiddenTabsOf);
+}
+
+function allLiveChartsReader(store: OpenChartsStore): () => readonly OpenChart[] {
+  let lastCharts: readonly OpenChart[] | undefined;
+  let lastHidden: readonly HiddenTabCache[] | undefined;
+  let lastGroups: readonly ChartGroup[] | undefined;
+  let lastGroup: ChartGroup | undefined;
+  let cached!: readonly OpenChart[];
+  return () => {
+    const state = store.getState();
+    if (
+      state.charts !== lastCharts ||
+      state.hiddenTabs !== lastHidden ||
+      state.groups !== lastGroups ||
+      state.group !== lastGroup
+    ) {
+      lastCharts = state.charts;
+      lastHidden = state.hiddenTabs;
+      lastGroups = state.groups;
+      lastGroup = state.group;
+      cached = allLiveChartsOf(state);
+    }
+    return cached;
+  };
+}
+
+/** Every live chart across the visible tab and cached hidden tabs, in stable tab order. */
+export function useAllLiveCharts(): readonly OpenChart[] {
+  const store = useOpenChartsStore();
+  const subscribe = useCallback((onChange: () => void) => store.subscribe(onChange), [store]);
+  const readCharts = useMemo(() => allLiveChartsReader(store), [store]);
+  return useSyncExternalStore(subscribe, readCharts);
+}
+
+const NOOP_SUBSCRIBE = (): (() => void) => () => undefined;
+
+/** The active tab's group id when inside `OpenChartsProvider`, else undefined. */
+export function useOptionalShownTabId(): string | undefined {
+  const context = useContext(OpenChartsContext);
+  const subscribe = useCallback(
+    (onChange: () => void) => (context === null ? NOOP_SUBSCRIBE() : context.store.subscribe(onChange)),
+    [context],
+  );
+  const getSnapshot = useCallback(() => context?.store.getState().group?.groupId, [context]);
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
 
 export function useActiveChart(): OpenChart {
@@ -231,6 +327,11 @@ export function useActivateChart(): (key: string) => void {
 /** Changes the layout the window draws its charts in, creating or hiding charts as that layout needs. */
 export function useChangeLayout(): (layout: ChartLayout) => void {
   return useOpenChartsValue().changeLayout;
+}
+
+/** Closes one chart from a multi-chart layout and adjusts the layout to the remaining charts. */
+export function useCloseChart(): (key: string) => void {
+  return useOpenChartsValue().closeChart;
 }
 
 /** Both halves of a divider's move: the store change at once, and the one save when the divider is let go. */

@@ -2,9 +2,10 @@ import { createContext, useCallback, useMemo, useState, type ReactNode } from 'r
 import { useRequiredContext } from '../../../shared/context/useRequiredContext';
 import { errorText } from '../../../shared/errorText';
 import { useFieldSetterSelector, useStoreField } from '../../../shared/store/fieldStore';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { chartScopeKey, useChartScope } from '../useChartScope';
-import { chartSettingsOverrides, DEFAULT_CHART_SETTINGS, withTimeZone, type ChartSettings } from './chartSettings';
+import { chartSettingsOverrides, defaultChartSettings, withTimeZone, type ChartSettings } from './chartSettings';
 import { ChartSettingsEffects } from './ChartSettingsEffects';
 import {
   createChartSettingsRecord,
@@ -12,6 +13,7 @@ import {
   type ChartSettingsRecord,
   type SettingsState,
 } from './chartSettingsRecord';
+import type { StoredChartSettings } from './chartSettingsStore';
 
 /** What the settings of the chart on screen offer: what it shows, and the ways to change it. */
 interface ChartSettingsChoice {
@@ -48,12 +50,17 @@ function useChartSettingsChoice(
   const scope = useChartScope();
   const scopeKey = chartScopeKey(scope);
   const notifyError = useNotifyError();
+  const { resolved: resolvedTheme } = useAppTheme();
   const setState = useFieldSetterSelector(fieldStore, ({ setState: writeState }) => writeState);
 
+  const defaults = useMemo(() => {
+    void resolvedTheme;
+    return defaultChartSettings();
+  }, [resolvedTheme]);
   const loaded = state !== undefined && state.scopeKey === scopeKey ? state : undefined;
-  const kept = loaded?.kept ?? DEFAULT_CHART_SETTINGS;
+  const kept = loaded?.kept ?? defaults;
   const settings = loaded?.preview ?? kept;
-  const templateSettings = loaded?.template ?? DEFAULT_CHART_SETTINGS;
+  const templateSettings = loaded?.template ?? defaults;
 
   const preview = useCallback(
     (next: ChartSettings) => {
@@ -66,18 +73,26 @@ function useChartSettingsChoice(
   // the notice: what the chart shows stays what was chosen.
   const keep = useCallback(
     (next: ChartSettings) => {
-      setState((current) => ({
-        ...scopeSettings(current, scopeKey),
-        kept: next,
-        preview: undefined,
-        chosenByUser: true,
-      }));
+      const overrides = chartSettingsOverrides(templateSettings, next);
+      setState((current) => {
+        const base = scopeSettings(current, scopeKey);
+        const stored: StoredChartSettings = {
+          templateId: base.stored?.templateId ?? '',
+          template: base.stored?.template ?? {},
+          overrides: chartSettingsOverrides(base.template, next),
+        };
+        return {
+          ...base,
+          stored,
+          kept: next,
+          preview: undefined,
+          chosenByUser: true,
+        };
+      });
       if (!scope) {
         return;
       }
-      settingsStore
-        .saveOverrides(scope, chartSettingsOverrides(templateSettings, next))
-        .catch((error: unknown) => notifyError(errorText(error)));
+      settingsStore.saveOverrides(scope, overrides).catch((error: unknown) => notifyError(errorText(error)));
     },
     [notifyError, scope, scopeKey, setState, settingsStore, templateSettings],
   );

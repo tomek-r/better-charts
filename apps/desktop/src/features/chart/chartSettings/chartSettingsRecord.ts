@@ -1,11 +1,13 @@
 import { createFieldStore, type FieldStore } from '../../../shared/store/fieldStore';
-import { resolveChartSettings, type ChartSettings } from './chartSettings';
+import { chartSettingsOverrides, resolveChartSettings, type ChartSettings } from './chartSettings';
 import { createTauriChartSettingsStore, type ChartSettingsStore, type StoredChartSettings } from './chartSettingsStore';
 
 /** The settings the chart holds for the scope on screen, and the preview the dialog is trying. */
 export interface SettingsState {
   /** The scope the settings were loaded for; undefined while the chart had none to load. */
   readonly scopeKey: string | undefined;
+  /** The raw layers from which `template` and `kept` were resolved, kept so theme switches re-apply defaults. */
+  readonly stored?: StoredChartSettings;
   readonly template: ChartSettings;
   readonly kept: ChartSettings;
   readonly preview: ChartSettings | undefined;
@@ -35,7 +37,24 @@ export interface ChartSettingsRecord {
 export function settingsState(scopeKey: string | undefined, stored: StoredChartSettings | undefined): SettingsState {
   const template = stored === undefined ? resolveChartSettings([]) : resolveChartSettings([stored.template]);
   const kept = stored === undefined ? template : resolveChartSettings([stored.template, stored.overrides]);
-  return { scopeKey, template, kept, preview: undefined, chosenByUser: false };
+  return { scopeKey, stored, template, kept, preview: undefined, chosenByUser: false };
+}
+
+/** Re-resolves `template` and `kept` against the active theme while preserving explicit user overrides. */
+export function rethemeSettings(current: SettingsState | undefined): SettingsState | undefined {
+  if (current === undefined) {
+    return undefined;
+  }
+  const { stored } = current;
+  if (stored !== undefined) {
+    const template = resolveChartSettings([stored.template]);
+    const kept = resolveChartSettings([stored.template, stored.overrides]);
+    return { ...current, template, kept };
+  }
+  const overrides = chartSettingsOverrides(current.template, current.kept);
+  const template = resolveChartSettings([]);
+  const kept = resolveChartSettings([overrides]);
+  return { ...current, template, kept };
 }
 
 /** The state a load answers with, unless the user already chose settings for this same scope. */

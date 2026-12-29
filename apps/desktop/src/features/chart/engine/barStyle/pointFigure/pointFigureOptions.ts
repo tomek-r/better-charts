@@ -13,9 +13,14 @@ export interface PointFigureOptions extends CustomSeriesOptions {
   readonly downColor: string;
 }
 
+/** Returns default Point & figure options resolved against the active theme palette. */
+export function defaultPointFigureOptions(): PointFigureOptions {
+  return {
+    ...customSeriesDefaultOptions,
+    upColor: palette.up,
+    downColor: MARK_DOWN_COLOR,
+  };
+}
+
 /** The columns as a Point & figure chart starts on, which is TradingView's up teal over down red. */
-export const POINT_FIGURE_DEFAULT_OPTIONS: PointFigureOptions = {
-  ...customSeriesDefaultOptions,
-  upColor: palette.up,
-  downColor: MARK_DOWN_COLOR,
-};
+export const POINT_FIGURE_DEFAULT_OPTIONS: PointFigureOptions = defaultPointFigureOptions();

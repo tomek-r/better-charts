@@ -13,6 +13,7 @@ import type { ChartTickBars } from './market/chartTickBars';
 import type { ChartTickPriceBasis } from './market/chartTickBarsTransport';
 import { beginHistoryWait, endHistoryWait } from './market/historyWait';
 import { createMarketDataConnection } from './marketDataPort';
+import type { PreloadedSavedBars } from './savedBars/savedBarsPicture';
 import type { SharedBridge } from './SharedBridgeProvider';
 
 const HISTORY_REQUEST_FAILURE_MESSAGE = 'History request could not be sent.';
@@ -59,6 +60,8 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
    * read that source starts afterwards reads the choice here.
    */
   const chartPriceBasisRef: RefObject<ChartTickPriceBasis> = { current: null };
+  /** Saved bars fetched ahead of mount so the picture paints synchronously on layout. */
+  const preloadedSavedBarsRef: RefObject<PreloadedSavedBars | undefined> = { current: undefined };
   const { setStatus, setTauriAvailable } = stores.connection.setters;
   const {
     setSnapshot,
@@ -248,6 +251,7 @@ export function createBridgeSession({ shared, workspace, selectionStorage }: Bri
     mt5TimeframeRef,
     tickBarsRef,
     chartPriceBasisRef,
+    preloadedSavedBarsRef,
     actions,
   };
 }

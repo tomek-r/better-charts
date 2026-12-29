@@ -1,6 +1,7 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { errorText } from '../../../shared/errorText';
 import { useFieldSetterSelector } from '../../../shared/store/fieldStore';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
 import { useBridgeSessionHandles } from '../../bridge/BridgeSessionProvider';
@@ -11,7 +12,7 @@ import { barStyleAppearanceOf, volumeFootprintAppearance } from './barStyleAppea
 import { chartAppearanceOf } from './canvasAppearanceSetting';
 import { priceBasisOf } from './chartPrice';
 import { useChartSettings } from './ChartSettingsProvider';
-import { loadedSettings, type ChartSettingsRecord } from './chartSettingsRecord';
+import { loadedSettings, rethemeSettings, type ChartSettingsRecord } from './chartSettingsRecord';
 import { scalesAppearanceOf } from './scalesAppearanceSetting';
 import { statusLineAppearanceOf } from './statusLineAppearanceSetting';
 import { tradingDisplayOptionsOf } from './tradingAppearanceSetting';
@@ -32,6 +33,18 @@ export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }
   const { settings, keep } = useChartSettings();
   const { fieldStore, settingsStore } = record;
   const setState = useFieldSetterSelector(fieldStore, ({ setState: writeState }) => writeState);
+  const { resolved: resolvedTheme } = useAppTheme();
+  const prevThemeRef = useRef(resolvedTheme);
+
+  // Re-resolve un-overridden chart defaults and repaint canvas overlays when the resolved app theme changes.
+  useEffect(() => {
+    if (prevThemeRef.current === resolvedTheme) {
+      return;
+    }
+    prevThemeRef.current = resolvedTheme;
+    setState((current) => rethemeSettings(current));
+    chart.current?.refreshTheme();
+  }, [chart, resolvedTheme, setState]);
 
   // The chart opens on the settings of the account and symbol on screen; a refused load is reported
   // and the chart falls back to template defaults, not to a scope it could not read.

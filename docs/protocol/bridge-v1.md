@@ -391,7 +391,12 @@ and the previous weekday so an overnight session that started before midnight
 still counts — and closes it when `SYMBOL_TRADE_MODE_DISABLED` is set. `null`
 or an absent field means unknown. The chart legend's dot shows this state for
 the symbol on screen: green when it is open, red when it is closed, grey while
-it is unknown.
+it is unknown. Because MT5's weekly schedule does not carry bank holidays or
+early closures when a broker leaves `SYMBOL_TRADE_MODE` enabled, the chart
+legend dot (display only) also shows closed (`Market closed (no recent
+quotes)`) when an open-schedule symbol's latest quote is at least 30 minutes
+behind `server_time_ms`; the order submission gate continues to read
+`market_session` alone and relies on broker rejection for unannounced holidays.
 
 An EA that negotiated `chart_feeds` also sends `market_sessions`: one such
 object per followed symbol, at most eight and no symbol twice, or the heartbeat

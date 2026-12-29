@@ -6,6 +6,11 @@ export const FOOTPRINT_SIDES = ['sell', 'buy'] as const;
 
 export type FootprintSide = (typeof FOOTPRINT_SIDES)[number];
 
+/** Returns the neutral cell fill from the active theme palette. */
+export function footprintNeutralColor(): string {
+  return palette.raised;
+}
+
 /**
  * The fill of a cell with no side to shade — a ladder's smaller side, a delta that points nowhere: the chart's quiet
  * raised surface, so the cell still reads as a cell against the pane.
@@ -99,6 +104,11 @@ export function footprintTextOn(fill: string): string {
   }
   const brightness = (RED_SHARE * parsed.red + GREEN_SHARE * parsed.green + BLUE_SHARE * parsed.blue) / FULL_BYTE;
   return brightness >= DARK_TEXT_BRIGHTNESS ? DARK_TEXT_COLOR : LIGHT_TEXT_COLOR;
+}
+
+/** Returns the text color matching the active theme's neutral cell fill. */
+export function footprintNeutralTextColor(): string {
+  return footprintTextOn(footprintNeutralColor());
 }
 
 /** The colour a number written on the neutral fill takes, which no cell has a side to pick it from. */

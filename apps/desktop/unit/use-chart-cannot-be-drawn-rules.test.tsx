@@ -42,6 +42,7 @@ type MarketCase = {
   unservedSavedChart?: UnservedChart;
   snapshotHasCandles?: boolean;
   latestCandle?: boolean;
+  chartError?: string;
 };
 
 type ExpectedCase<Answer> = {
@@ -89,6 +90,9 @@ const LOADING_CANDLE_MARKET: MarketCase = { ...LOADING_MARKET, ...SNAPSHOT_CANDL
 const LOADING_SAVED_BARS_MARKET: MarketCase = { ...LOADING_MARKET, ...SAVED_BARS_MARKET };
 const LOADING_RETRIED_MARKET: MarketCase = { ...LOADING_MARKET, ...RETRIED_SAVED_MARKET };
 const LOADING_UNSERVED_MARKET: MarketCase = { ...LOADING_MARKET, ...UNSERVED_SAVED_MARKET };
+const CHART_ERROR_MESSAGE = 'No ticks were found for this interval.';
+const CHART_ERROR_MARKET: MarketCase = { chartError: CHART_ERROR_MESSAGE };
+const LOADING_CHART_ERROR_MARKET: MarketCase = { ...LOADING_MARKET, ...CHART_ERROR_MARKET };
 
 const CANDLE: NonNullable<MarketState['latestCandle']> = candleOf({
   timeMs: 1,
@@ -122,6 +126,7 @@ function marketStore(market: MarketCase): FieldStore<MarketState> {
       ? marketSnapshotOf({ complete: true, candles: [CANDLE], symbol: undefined, timeframe: undefined })
       : marketSnapshotOf({ complete: false, symbol: undefined, timeframe: undefined }),
     latestCandle: market.latestCandle ? CANDLE : undefined,
+    chartError: market.chartError,
   });
 }
 
@@ -310,6 +315,18 @@ const loadingCases: readonly LoadingCase[] = [
     market: UNSERVED_SAVED_MARKET,
     expected: false,
   },
+  {
+    name: 'a connected bridge with a chart error and no candles does not load',
+    connection: CONNECTED,
+    market: CHART_ERROR_MARKET,
+    expected: false,
+  },
+  {
+    name: 'a symbol loading with a chart error still loads',
+    connection: CONNECTED,
+    market: LOADING_CHART_ERROR_MARKET,
+    expected: true,
+  },
 ];
 
 const everyLoadingCases: readonly EveryLoadingCase[] = [
@@ -438,6 +455,18 @@ const everyLoadingCases: readonly EveryLoadingCase[] = [
     connection: CONNECTED,
     chartMarkets: [LOADING_MARKET, SNAPSHOT_CANDLE_MARKET],
     expected: false,
+  },
+  {
+    name: 'a connected empty chart with a chart error does not wait',
+    connection: CONNECTED,
+    chartMarkets: [CHART_ERROR_MARKET],
+    expected: false,
+  },
+  {
+    name: 'a symbol loading with a chart error still waits',
+    connection: CONNECTED,
+    chartMarkets: [LOADING_CHART_ERROR_MARKET],
+    expected: true,
   },
 ];
 

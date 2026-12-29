@@ -17,6 +17,7 @@ import { waitTwoAnimationFrames } from './helpers/animationFrames';
 import { CHART_HOST_SELECTOR } from './helpers/chartHost';
 import { attachSma } from './helpers/indicatorsDialog';
 import { chartScopeKey, gotoWithStub } from './helpers/tauriStub';
+import { THEME_STORAGE_KEY } from '../src/shared/theme/appTheme';
 import { MS_PER_SECOND } from '../src/shared/time/units';
 
 const STUB_BAR_COUNT = 10;
@@ -267,17 +268,41 @@ test('the OHLC values take the body colour of the rising last bar', async ({ pag
   await expect(page.locator('.chart-legend')).not.toHaveCSS('color', RISING_BODY_COLOR);
 });
 
+/** Asserts every OHLC legend value is drawn in `expectedColor`. */
+async function expectLegendValueColors(page: Page, expectedColor: string): Promise<void> {
+  const values = page.locator('.chart-legend-value');
+  await expect(values).toHaveCount(LEGEND_VALUE_COUNT);
+  for (const value of await values.all()) {
+    await expect(value).toHaveCSS('color', expectedColor);
+  }
+}
+
+/** Opens the stub chart on the light theme with white rising candles and black falling ones. */
+async function openLightWhiteCandles(page: Page, bordersVisible: boolean): Promise<void> {
+  await page.addInitScript((key) => {
+    localStorage.setItem(key, 'light');
+  }, THEME_STORAGE_KEY);
+  await openStubChart(page, {
+    chartSettingOverrides: {
+      [chartScopeKey('50123456@Broker-Demo', 'EURUSD')]: {
+        barStyles: {
+          candles: {
+            body: { visible: true, up: '#ffffff', down: '#000000' },
+            borders: { visible: bordersVisible, up: '#000000', down: '#000000' },
+          },
+        },
+      },
+    },
+  });
+}
+
 test('a bar style with no body colours leaves the values in the label colour', async ({ page }) => {
   await openStubChart(page, {
     chartSettingOverrides: { [chartScopeKey('50123456@Broker-Demo', 'EURUSD')]: { barStyle: 'line' } },
   });
 
   const labelColor = await page.locator('.chart-legend').evaluate((legend) => getComputedStyle(legend).color);
-  const values = page.locator('.chart-legend-value');
-  await expect(values).toHaveCount(LEGEND_VALUE_COUNT);
-  for (const value of await values.all()) {
-    await expect(value).toHaveCSS('color', labelColor);
-  }
+  await expectLegendValueColors(page, labelColor);
 });
 
 test('the OHLC values read the bar under the pointer in its body colour', async ({ page }) => {
@@ -346,4 +371,19 @@ test('hovering left of the first bar reads the last bar in the line and in the i
 
   await expect(legend).toContainText(closeText(closes[closes.length - 1], decimals));
   await expect(indicatorValue).not.toHaveText(NO_VALUE_TEXT);
+});
+
+test('white rising candle body stays readable on light theme via visible border or label fallback', async ({
+  page,
+}) => {
+  await openLightWhiteCandles(page, true);
+
+  await expectLegendValueColors(page, 'rgb(0, 0, 0)');
+});
+
+test('white rising candle body falls back to label color on light theme when borders are hidden', async ({ page }) => {
+  await openLightWhiteCandles(page, false);
+
+  const labelColor = await page.locator('.chart-legend').evaluate((legend) => getComputedStyle(legend).color);
+  await expectLegendValueColors(page, labelColor);
 });

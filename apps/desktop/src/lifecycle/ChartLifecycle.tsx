@@ -37,6 +37,7 @@ import { quoteDigits } from '../shared/format';
 interface ChartLifecycleScope {
   workspace: ChartWorkspaceState;
   session: BridgeSessionHandles;
+  hidden?: boolean;
 }
 
 /**
@@ -44,7 +45,7 @@ interface ChartLifecycleScope {
  * anything reaches it, and a reset touches only what belongs to that chart. The draft, its staged widget
  * and the rest of the one ticket stay with the window's shared lifecycle.
  */
-export function ChartLifecycle({ chart }: { chart: OpenChart }) {
+export function ChartLifecycle({ chart, hidden = false }: { chart: OpenChart; hidden?: boolean }) {
   const workspace = useChartWorkspaceRuntime();
   const session = useBridgeSessionHandles();
   const isActiveChartKey = useIsActiveChart();
@@ -52,8 +53,8 @@ export function ChartLifecycle({ chart }: { chart: OpenChart }) {
   const isActiveChart = useCallback(() => isActiveChartKey(chartKey), [chartKey, isActiveChartKey]);
   return (
     <>
-      <SavedBarsWriter workspace={workspace} session={session} />
-      <ChartInitialization workspace={workspace} session={session} />
+      <SavedBarsWriter workspace={workspace} session={session} hidden={hidden} />
+      <ChartInitialization workspace={workspace} session={session} hidden={hidden} />
       <ChartPositionOverlayStream workspace={workspace} session={session} isActiveChart={isActiveChart} />
       <ChartMarketEffects workspace={workspace} session={session} />
       <ChartResetEffects workspace={workspace} session={session} />
@@ -69,20 +70,36 @@ export function ChartLifecycle({ chart }: { chart: OpenChart }) {
  * Layout cleanups run in tree order, so this stands before ChartInitialization and still finds the bars
  * before the renderer is destroyed.
  */
-function SavedBarsWriter({ workspace, session }: ChartLifecycleScope) {
-  useSavedBarsWriter(workspace, session);
+function SavedBarsWriter({ workspace, session, hidden = false }: ChartLifecycleScope) {
+  useSavedBarsWriter(workspace, session, hidden);
   return null;
 }
 
-function ChartInitialization({ workspace, session }: ChartLifecycleScope) {
-  const { mounted: mountedRef, setChartError, currentSymbol, stores, marketData } = session;
+function ChartInitialization({ workspace, session, hidden = false }: ChartLifecycleScope) {
+  const {
+    mounted: mountedRef,
+    setChartError,
+    currentSymbol,
+    stores,
+    marketData,
+    preloadedSavedBarsRef,
+    setSavedBarsShown,
+  } = session;
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, [mountedRef]);
-  useChartWorkspaceInitEffects(workspace, { setChartError, currentSymbol, stores, marketData });
+  useChartWorkspaceInitEffects(workspace, {
+    setChartError,
+    currentSymbol,
+    stores,
+    marketData,
+    preloadedSavedBarsRef,
+    setSavedBarsShown,
+    hidden,
+  });
   return null;
 }
 

@@ -1,15 +1,17 @@
+import { darkPalette } from '../../shared/theme/palette';
+
 export function BrandMark() {
   return (
     <span className="brand-mark" aria-hidden="true">
       <svg width="40" height="40" viewBox="0 0 1024 1024">
         <defs>
           <linearGradient id="brand-icon-bg" x1="128" y1="128" x2="896" y2="896" gradientUnits="userSpaceOnUse">
-            <stop stopColor="var(--color-raised)" />
-            <stop offset="1" stopColor="var(--color-root)" />
+            <stop stopColor={darkPalette.raised} />
+            <stop offset="1" stopColor={darkPalette.root} />
           </linearGradient>
           <linearGradient id="brand-icon-chart" x1="244" y1="720" x2="796" y2="284" gradientUnits="userSpaceOnUse">
-            <stop stopColor="var(--color-accent)" />
-            <stop offset="1" stopColor="var(--color-info)" />
+            <stop stopColor={darkPalette.accent} />
+            <stop offset="1" stopColor={darkPalette.info} />
           </linearGradient>
         </defs>
         <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#brand-icon-bg)" />
@@ -21,7 +23,7 @@ export function BrandMark() {
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <circle cx="800" cy="494" r="46" fill="var(--color-info)" />
+        <circle cx="800" cy="494" r="46" fill={darkPalette.info} />
       </svg>
     </span>
   );

@@ -694,6 +694,7 @@ impl ChartGroupStore for StubGroupStore {
         activate_group(&str) -> ();
         reorder_groups(&[String]) -> ();
         close_group(&str) -> ();
+        close_chart(&str, &str) -> ();
         create_chart(&str) -> GroupChart;
         save_selection(&ChartScope, &str) -> ();
         take_over_closed_work(&ChartScope) -> bool;
@@ -745,6 +746,9 @@ fn a_store_that_could_not_be_opened_refuses_every_call() {
         .reorder_groups(std::slice::from_ref(&seeded.group_id))
         .is_err());
     assert!(store.close_group(group_id).is_err());
+    assert!(store
+        .close_chart(group_id, &seeded.active_chart_id)
+        .is_err());
     assert!(store.save_group(&update_for(&seeded)).is_err());
     assert!(store.create_chart(group_id).is_err());
     assert!(store.save_selection(&scope, "M5").is_err());

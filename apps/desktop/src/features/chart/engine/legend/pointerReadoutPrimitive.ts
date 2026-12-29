@@ -54,10 +54,7 @@ import type { CrosshairPoint } from './crosshairLines';
  * as the axis is.
  */
 
-/** Colours come from the shared palette — a canvas renderer cannot read CSS variables. */
-const LABEL_BACKGROUND = palette.border;
-const LABEL_TEXT_COLOR = palette.text;
-const LABEL_ACCENT_COLOR = palette.accent;
+/** Constants for pointer label sizing and layout. */
 const LABEL_FONT_WEIGHT = 400;
 /** Text padding inside a label box, the time box's minimum width, the accent bar width. */
 const LABEL_PADDING = 8;
@@ -305,16 +302,16 @@ export class PointerReadoutPrimitive extends ChartSeriesPrimitive {
     font: string,
     accent: 'left' | 'top',
   ): void {
-    context.fillStyle = LABEL_BACKGROUND;
+    context.fillStyle = palette.border;
     context.fillRect(box.x, box.y, box.width, box.height);
-    context.fillStyle = LABEL_ACCENT_COLOR;
+    context.fillStyle = palette.accent;
     if (accent === 'left') {
       context.fillRect(box.x, box.y, ACCENT_WIDTH, box.height);
     } else {
       context.fillRect(box.x, box.y, box.width, ACCENT_WIDTH);
     }
     context.font = font;
-    context.fillStyle = LABEL_TEXT_COLOR;
+    context.fillStyle = palette.text;
     context.textAlign = 'left';
     context.textBaseline = 'middle';
     const inset = LABEL_PADDING + (accent === 'left' ? ACCENT_WIDTH : 0);

@@ -41,7 +41,7 @@ type SavedWindowSession = Pick<
   | 'stores'
   | 'historyWaitSetters'
   | 'selection'
->;
+> & { preloadedSavedBarsRef?: BridgeSessionState['preloadedSavedBarsRef'] };
 
 /** What one bootstrap run knows about the connection while it decides whether to reopen the saved window. */
 export interface SavedWindowRestoreState {
@@ -115,6 +115,7 @@ export function createSavedWindowRestore(
     chartBridge: resources.chartBridge,
     savedBarsShown,
     setSavedBarsShown,
+    preloadedSavedBarsRef: session.preloadedSavedBarsRef,
   });
 
   /** A fresh session token on each reset, user pick or dispose: an older restore never finishes in a newer session. */
@@ -188,6 +189,14 @@ export function createSavedWindowRestore(
   /** Ends the notice's naming of the retried symbol once the retries it stood for are over. */
   const endRetriedSymbol = (): void => setRetriedSavedSymbol(undefined);
 
+  /** Drops any preloaded bars and empties the chart of the saved-bars picture if shown. */
+  const clearSavedBarsPicture = (): void => {
+    if (session.preloadedSavedBarsRef) {
+      session.preloadedSavedBarsRef.current = undefined;
+    }
+    savedBarsPicture.clear();
+  };
+
   /**
    * Holds the chart empty for a saved window the terminal does not offer: nothing of the EA's own symbol
    * stays on screen, the saved window stays stored, and the notice names why the chart is empty. Asking for
@@ -195,7 +204,7 @@ export function createSavedWindowRestore(
    */
   const holdEmptyChart = (stored: LastChartSelection): void => {
     liveSessionWindow = undefined;
-    savedBarsPicture.clear();
+    clearSavedBarsPicture();
     clearShownChart(resources.chart, session);
     targetSymbol.current = stored.symbol;
     loadingTimeframeRef.current = stored.timeframe;
@@ -459,7 +468,7 @@ export function createSavedWindowRestore(
     forgetWatch();
     endRetriedSymbol();
     releaseEmptyChart();
-    savedBarsPicture.clear();
+    clearSavedBarsPicture();
     sessionEpoch = Symbol('session');
     restoreStage = 'undecided';
     skipSavedWindow = savedWindowRejected;
@@ -471,7 +480,7 @@ export function createSavedWindowRestore(
 
   const onUserPick = (): void => {
     // Released before the pick reads the session's selection, so the pick asks for its own window.
-    savedBarsPicture.clear();
+    clearSavedBarsPicture();
     releaseEmptyChart();
     forgetWatch();
     endRetriedSymbol();
@@ -488,7 +497,7 @@ export function createSavedWindowRestore(
     forgetWatch();
     endRetriedSymbol();
     releaseEmptyChart();
-    savedBarsPicture.clear();
+    clearSavedBarsPicture();
     sessionEpoch = Symbol('session');
   };
 

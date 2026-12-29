@@ -2,7 +2,7 @@ import type { CustomBarItemData, PaneRendererCustomData, PriceToCoordinateConver
 import type { DevicePixelRatios } from '../barBodyWidth';
 import { CustomBarRenderer, type SeriesRenderingTarget, type VisibleBarIndices } from '../customBarRenderer';
 import { plottedVisibleBars, sameOriginalData } from '../customBarVisibleRange';
-import { KAGI_DEFAULT_OPTIONS, kagiStylePaint, type KagiOptions } from './kagiOptions';
+import { defaultKagiOptions, kagiStylePaint, type KagiOptions } from './kagiOptions';
 import type { KagiPoint } from './kagiPoint';
 import { kagiStrokes, openingStyleOf, type KagiStroke, type KagiStrokeStyle } from './kagiStrokes';
 
@@ -138,7 +138,7 @@ function paintSegments(
  * turning price, drawn thick yang where the line broke a shoulder and thin yin where it broke a waist.
  */
 export class KagiRenderer extends CustomBarRenderer<KagiPoint, KagiOptions> {
-  protected override options: KagiOptions = KAGI_DEFAULT_OPTIONS;
+  protected override options: KagiOptions = defaultKagiOptions();
 
   private strokeMemo: KagiStrokeMemo | null = null;
 

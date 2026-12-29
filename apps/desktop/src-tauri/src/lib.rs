@@ -45,9 +45,9 @@ use chart_database::open_chart_database;
 use chart_drawings::{load_chart_drawings, save_chart_drawings, ChartDrawingsState};
 use chart_footprint::set_chart_footprint;
 use chart_groups::{
-    activate_chart_group, close_chart_group, create_chart, create_chart_group, load_chart_groups,
-    reorder_chart_groups, save_chart_group, save_chart_selection, take_over_closed_chart_work,
-    ChartGroupState,
+    activate_chart_group, close_chart, close_chart_group, create_chart, create_chart_group,
+    load_chart_groups, reorder_chart_groups, save_chart_group, save_chart_selection,
+    take_over_closed_chart_work, ChartGroupState,
 };
 use chart_settings::{load_chart_settings, save_chart_setting_overrides, ChartSettingsState};
 use chart_types::compute_chart_type_bars;
@@ -227,6 +227,7 @@ pub fn run() {
             activate_chart_group,
             reorder_chart_groups,
             close_chart_group,
+            close_chart,
             take_over_closed_chart_work,
             load_cached_bars,
             save_cached_bars,
@@ -288,6 +289,8 @@ pub fn run() {
             // size or before content; this timer keeps a lost page-load event
             // from leaving it hidden forever.
             if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                #[cfg(not(target_os = "macos"))]
+                let _ = window.set_decorations(false);
                 #[cfg(windows)]
                 size_hidden_window_to_work_area(&window);
                 tauri::async_runtime::spawn(async move {

@@ -7,7 +7,7 @@ import type {
 } from 'lightweight-charts';
 import { palette } from '../../../../shared/theme/palette';
 import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
-import { DEFAULT_CHART_SCALES_APPEARANCE } from '../surface/chartScalesAppearance';
+import { defaultChartScalesAppearance } from '../surface/chartScalesAppearance';
 import type { RenderTarget } from '../surface/drawTarget';
 import { paintTag, tagLayout, type TagLayout } from '../text/priceTag';
 import { priceTagHeight, tagStackTops } from './tagStack';
@@ -66,11 +66,14 @@ export interface PriceAxisTagsOptions {
 }
 
 /** The tags a chart draws until the Bid and ask setting names other colours. */
-const DEFAULT_TAG_OPTIONS: PriceAxisTagsOptions = {
-  askColor: DEFAULT_CHART_SCALES_APPEARANCE.bidAsk.ask,
-  bidColor: DEFAULT_CHART_SCALES_APPEARANCE.bidAsk.bid,
-  symbolNameLabel: DEFAULT_CHART_SCALES_APPEARANCE.symbolNameLabel,
-};
+function defaultTagOptions(): PriceAxisTagsOptions {
+  const scales = defaultChartScalesAppearance();
+  return {
+    askColor: scales.bidAsk.ask,
+    bidColor: scales.bidAsk.bid,
+    symbolNameLabel: scales.symbolNameLabel,
+  };
+}
 
 export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
   private readonly axisViews: readonly IPrimitivePaneView[];
@@ -99,7 +102,7 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     widestWidth: 0,
   };
 
-  constructor(options: PriceAxisTagsOptions = DEFAULT_TAG_OPTIONS) {
+  constructor(options: PriceAxisTagsOptions = defaultTagOptions()) {
     super();
     this.options = { ...options };
     // The view list is stable: the library caches views by array identity. A

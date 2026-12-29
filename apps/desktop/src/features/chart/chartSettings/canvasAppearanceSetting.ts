@@ -1,5 +1,5 @@
 import {
-  DEFAULT_CHART_APPEARANCE,
+  defaultChartAppearance,
   type ChartAppearance,
   type ChartBackgroundAppearance,
   type ChartLineAppearance,
@@ -40,8 +40,7 @@ function readToggledLine(raw: unknown, fallback: ChartToggledLineAppearance): Ch
 }
 
 /** The background fill as stored: one colour, or a gradient between its two. */
-function readBackground(raw: unknown): ChartBackgroundAppearance {
-  const fallback = DEFAULT_CHART_APPEARANCE.background;
+function readBackground(raw: unknown, fallback: ChartBackgroundAppearance): ChartBackgroundAppearance {
   if (!isSettingRecord(raw)) {
     return fallback;
   }
@@ -52,8 +51,7 @@ function readBackground(raw: unknown): ChartBackgroundAppearance {
   };
 }
 
-function readScaleText(raw: unknown): ChartScaleTextAppearance {
-  const fallback = DEFAULT_CHART_APPEARANCE.scaleText;
+function readScaleText(raw: unknown, fallback: ChartScaleTextAppearance): ChartScaleTextAppearance {
   if (!isSettingRecord(raw)) {
     return fallback;
   }
@@ -62,13 +60,13 @@ function readScaleText(raw: unknown): ChartScaleTextAppearance {
 
 /** The chart the Canvas tab's settings draw, each field that does not read falling back to its default. */
 export function chartAppearanceOf(canvas: CanvasSettingValues): ChartAppearance {
-  const defaults = DEFAULT_CHART_APPEARANCE;
+  const defaults = defaultChartAppearance();
   return {
-    background: readBackground(canvas.background),
+    background: readBackground(canvas.background, defaults.background),
     verticalGrid: readToggledLine(canvas.verticalGrid, defaults.verticalGrid),
     horizontalGrid: readToggledLine(canvas.horizontalGrid, defaults.horizontalGrid),
     crosshair: readSizedLine(canvas.crosshair, defaults.crosshair),
-    scaleText: readScaleText(canvas.scaleText),
+    scaleText: readScaleText(canvas.scaleText, defaults.scaleText),
     scaleLines: readColor(canvas.scaleLines, defaults.scaleLines),
     topMarginPercent: readNumber(canvas.topMargin, defaults.topMarginPercent),
     bottomMarginPercent: readNumber(canvas.bottomMargin, defaults.bottomMarginPercent),

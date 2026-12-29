@@ -4,7 +4,6 @@ import { palette } from '../../../shared/theme/palette';
 import type { HandleEdges } from './drawing/handles';
 import type { FixedRangeProfileState } from './profileState';
 
-const LOADING_WASH_COLOR = palette.raised;
 /** Translucent enough that candles under the wash stay faintly readable. */
 export const LOADING_WASH_ALPHA = 0.45;
 
@@ -53,7 +52,7 @@ export function drawFixedRangeProfileLoadingWash(
   const { y, height } = viewport.chartRect;
   ctx.save();
   ctx.globalAlpha = LOADING_WASH_ALPHA;
-  ctx.fillStyle = LOADING_WASH_COLOR;
+  ctx.fillStyle = palette.raised;
   ctx.fillRect(band.left, y, band.right - band.left, height);
   ctx.restore();
 }

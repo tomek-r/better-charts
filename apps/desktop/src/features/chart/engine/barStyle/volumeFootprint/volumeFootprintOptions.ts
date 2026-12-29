@@ -1,5 +1,5 @@
 import { customSeriesDefaultOptions, type CustomSeriesOptions } from 'lightweight-charts';
-import { candleSeriesColors, DEFAULT_CANDLE_APPEARANCE, type CandleSeriesColors } from '../../bars/candleAppearance';
+import { candleSeriesColors, defaultCandleAppearance, type CandleSeriesColors } from '../../bars/candleAppearance';
 import type { FootprintImbalanceHighlight, FootprintStackedImbalance, ToggledColor } from '../barStyleAppearance';
 import {
   FOOTPRINT_DEFAULT_BUY_SHADES,
@@ -39,19 +39,24 @@ export type VolumeFootprintOptions = CustomSeriesOptions &
     readonly poc: ToggledColor;
   };
 
+/** Returns default volume footprint options resolved against the active theme palette. */
+export function defaultVolumeFootprintOptions(): VolumeFootprintOptions {
+  return {
+    ...customSeriesDefaultOptions,
+    ...candleSeriesColors(defaultCandleAppearance()),
+    gradient: FOOTPRINT_DEFAULT_GRADIENT,
+    display: FOOTPRINT_DEFAULT_DISPLAY,
+    type: FOOTPRINT_DEFAULT_TYPE,
+    values: FOOTPRINT_DEFAULT_VALUES,
+    sellShades: FOOTPRINT_DEFAULT_SELL_SHADES,
+    buyShades: FOOTPRINT_DEFAULT_BUY_SHADES,
+    showSummary: FOOTPRINT_DEFAULT_SHOW_SUMMARY,
+    showValueArea: FOOTPRINT_DEFAULT_SHOW_VALUE_AREA,
+    imbalanceHighlight: FOOTPRINT_DEFAULT_IMBALANCE_HIGHLIGHT,
+    stackedImbalance: FOOTPRINT_DEFAULT_STACKED_IMBALANCE,
+    poc: FOOTPRINT_DEFAULT_POC,
+  };
+}
+
 /** The options a volume footprint series starts on: the library's defaults, painted as default candles are. */
-export const VOLUME_FOOTPRINT_DEFAULT_OPTIONS: VolumeFootprintOptions = {
-  ...customSeriesDefaultOptions,
-  ...candleSeriesColors(DEFAULT_CANDLE_APPEARANCE),
-  gradient: FOOTPRINT_DEFAULT_GRADIENT,
-  display: FOOTPRINT_DEFAULT_DISPLAY,
-  type: FOOTPRINT_DEFAULT_TYPE,
-  values: FOOTPRINT_DEFAULT_VALUES,
-  sellShades: FOOTPRINT_DEFAULT_SELL_SHADES,
-  buyShades: FOOTPRINT_DEFAULT_BUY_SHADES,
-  showSummary: FOOTPRINT_DEFAULT_SHOW_SUMMARY,
-  showValueArea: FOOTPRINT_DEFAULT_SHOW_VALUE_AREA,
-  imbalanceHighlight: FOOTPRINT_DEFAULT_IMBALANCE_HIGHLIGHT,
-  stackedImbalance: FOOTPRINT_DEFAULT_STACKED_IMBALANCE,
-  poc: FOOTPRINT_DEFAULT_POC,
-};
+export const VOLUME_FOOTPRINT_DEFAULT_OPTIONS: VolumeFootprintOptions = defaultVolumeFootprintOptions();

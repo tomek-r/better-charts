@@ -20,12 +20,24 @@ export interface TradingHitCircle {
 /** The trading overlay's colours: the entry side reads blue for a buy (the palette's own buy blue) and red
  *  for a sell, the exits keep amber for the stop loss and teal for the take profit (palette.up). */
 export const TRADING_COLORS = {
-  buy: palette.buy,
-  sell: palette.sell,
-  sl: palette.warn,
-  tp: palette.up,
-  text: palette.textSecondary,
-  surface: palette.panel,
+  get buy(): string {
+    return palette.buy;
+  },
+  get sell(): string {
+    return palette.sell;
+  },
+  get sl(): string {
+    return palette.warn;
+  },
+  get tp(): string {
+    return palette.up;
+  },
+  get text(): string {
+    return palette.textSecondary;
+  },
+  get surface(): string {
+    return palette.panel;
+  },
 } as const;
 
 /** Corner radius and row anchors shared by staged and live trading overlays. */

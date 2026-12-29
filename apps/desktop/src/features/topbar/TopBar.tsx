@@ -1,7 +1,7 @@
 import { AccountBadge } from '../account-badge/AccountBadge';
 import { isSimulatedEnvironment } from '../account-badge/accountEnvironment';
 import { useAccountEnvironment } from '../account-badge/useAccountEnvironment';
-import { useSavedBarsShown, useSavedChartNamed } from '../bridge/bridgeSelectors';
+import { useBridgeMarketSelector, useSavedBarsShown, useSavedChartNamed } from '../bridge/bridgeSelectors';
 import { useChartDrawn } from '../chart/useChartDrawn';
 import { BrandMark, PanelIcon, SearchIcon, SettingsIcon } from './topbarIcons';
 
@@ -61,11 +61,14 @@ export function TopBar({
   const chartDrawn = useChartDrawn();
   const savedChartNamed = useSavedChartNamed();
   const savedBarsShown = useSavedBarsShown();
-  const actionsClassName = chartDrawn ? 'topbar-actions' : 'topbar-actions topbar-actions-waiting';
-  // The bar keeps its search button in reach while saved bars are shown or the notice names the saved chart, even
-  // with no chart drawn, so another symbol can be picked.
+  const chartError = useBridgeMarketSelector((market) => market.chartError);
+  const actionsClassName = chartDrawn || savedBarsShown ? 'topbar-actions' : 'topbar-actions topbar-actions-waiting';
+  // The bar keeps its search button in reach while saved bars are shown, the notice names the saved chart, or
+  // an empty chart ended in an error, so another symbol can be picked.
   const searchClassName =
-    savedBarsShown || savedChartNamed ? 'search-trigger search-trigger-reachable' : 'search-trigger';
+    savedBarsShown || savedChartNamed || chartError !== undefined
+      ? 'search-trigger search-trigger-reachable'
+      : 'search-trigger';
   return (
     <header className="topbar">
       <div className="brand">
@@ -86,6 +89,7 @@ export function TopBar({
           className="panel-toggle"
           aria-label="Toggle trade panel"
           aria-expanded={panelOpen}
+          disabled={savedBarsShown && !chartDrawn}
           onClick={onTogglePanel}
         >
           <PanelIcon />

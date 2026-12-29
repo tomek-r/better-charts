@@ -2,8 +2,6 @@ import { palette } from '../../../../../shared/theme/palette';
 import type { DevicePixelRatios } from '../barBodyWidth';
 import { footprintTextScale, type FootprintTextStyle } from './footprintTextSize';
 
-/** The colour the value area's lines and marker are drawn in, neutral against the dark chart. */
-const VALUE_AREA_COLOR = palette.textTertiary;
 /** The dash of a value area line, in css px: one dot drawn then two clear, which reads as a line of short dots. */
 export const VALUE_AREA_DASH: readonly number[] = [1, 2];
 /** The thickness of a value area line, in css px. */
@@ -105,7 +103,7 @@ export function paintValueAreaLines(
 ): void {
   const line = valueAreaLineSpan(span, ratios.horizontalPixelRatio);
   context.save();
-  context.strokeStyle = VALUE_AREA_COLOR;
+  context.strokeStyle = palette.textTertiary;
   context.lineWidth = Math.max(NARROWEST_LINE, Math.round(VALUE_AREA_LINE_WIDTH * ratios.horizontalPixelRatio));
   context.setLineDash(valueAreaDashPixels(ratios.horizontalPixelRatio));
   for (const y of ys) {
@@ -122,7 +120,7 @@ export function paintValueAreaLines(
 /** Writes the marker of every line of `mark` at the line's own y, in the font the caller has set for its size. */
 export function paintValueAreaMarkers(context: CanvasRenderingContext2D, mark: FootprintValueAreaMark): void {
   context.save();
-  context.fillStyle = VALUE_AREA_COLOR;
+  context.fillStyle = palette.textTertiary;
   context.textAlign = 'right';
   context.textBaseline = 'middle';
   for (const y of mark.ys) {

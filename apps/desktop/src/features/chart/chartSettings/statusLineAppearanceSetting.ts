@@ -1,5 +1,6 @@
 import {
-  DEFAULT_STATUS_LINE_APPEARANCE,
+  defaultStatusLineAppearance,
+  resolveStatusLineBackgroundColor,
   STATUS_LINE_TITLE_FORMATS,
   type ChartStatusLineAppearance,
 } from '../engine/legend/statusLineAppearance';
@@ -10,16 +11,20 @@ type StatusLineBackground = ChartStatusLineAppearance['background'];
 
 /** The stored background, which keeps its own visibility switch beside its colour. */
 function backgroundOf(raw: unknown): StatusLineBackground {
-  const fallback = DEFAULT_STATUS_LINE_APPEARANCE.background;
+  const fallback = defaultStatusLineAppearance().background;
   if (!isSettingRecord(raw)) {
     return fallback;
   }
-  return { visible: readBoolean(raw.visible, fallback.visible), color: readColor(raw.color, fallback.color) };
+  const color = readColor(raw.color, fallback.color);
+  return {
+    visible: readBoolean(raw.visible, fallback.visible),
+    color: resolveStatusLineBackgroundColor(color),
+  };
 }
 
 /** The Status line tab's stored values read back as the appearance the legend applies, field by field. */
 export function statusLineAppearanceOf(values: StatusLineSettingValues): ChartStatusLineAppearance {
-  const defaults = DEFAULT_STATUS_LINE_APPEARANCE;
+  const defaults = defaultStatusLineAppearance();
   return {
     title: readBoolean(values.title, defaults.title),
     titleFormat: readOption(values.titleFormat, STATUS_LINE_TITLE_FORMATS, defaults.titleFormat),

@@ -45,9 +45,6 @@ const OUTLINE_WIDTH = 1.5;
 /** The opacity the outline of a selected or edited text note is drawn at, in percent. */
 const OUTLINE_OPACITY_PERCENT = 40;
 
-/** The colour of that outline: the selection blue at 40% opacity. */
-const OUTLINE_COLOR = withOpacityPercent(palette.selection, OUTLINE_OPACITY_PERCENT);
-
 /** The opacity the background a text note starts with carries. */
 const BACKGROUND_OPACITY_PERCENT = 30;
 
@@ -100,5 +97,9 @@ export function paintTextNoteOutline(
   if (!context.selected && context.editingText !== true) {
     return;
   }
-  paintBlockBox(ctx, box, { radius: TEXT_NOTE_BOX_RADIUS, border: OUTLINE_COLOR, borderWidth: OUTLINE_WIDTH });
+  paintBlockBox(ctx, box, {
+    radius: TEXT_NOTE_BOX_RADIUS,
+    border: withOpacityPercent(palette.selection, OUTLINE_OPACITY_PERCENT),
+    borderWidth: OUTLINE_WIDTH,
+  });
 }

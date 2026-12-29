@@ -1,6 +1,6 @@
 import {
   BID_ASK_DRAWING_MODES,
-  DEFAULT_CHART_SCALES_APPEARANCE,
+  defaultChartScalesAppearance,
   PRICE_SCALE_MODES,
   SCALE_BUTTON_MODES,
   type ChartBidAskAppearance,
@@ -11,8 +11,7 @@ import type { ScalesSettingValues } from './chartSettings';
 import { isSettingRecord, readBoolean, readColor, readOption } from './settingValueReaders';
 
 /** The Bid/Ask drawing as stored, each field that does not read falling back to the default one. */
-function readBidAsk(raw: unknown): ChartBidAskAppearance {
-  const fallback = DEFAULT_CHART_SCALES_APPEARANCE.bidAsk;
+function readBidAsk(raw: unknown, fallback: ChartBidAskAppearance): ChartBidAskAppearance {
   if (!isSettingRecord(raw)) {
     return fallback;
   }
@@ -28,7 +27,7 @@ function readBidAsk(raw: unknown): ChartBidAskAppearance {
  * scale's three fields are what the axis, the pointer and the footer clock write with.
  */
 export function chartTimeLabelsOf(scales: ScalesSettingValues): ChartTimeLabels {
-  const fallback = DEFAULT_CHART_SCALES_APPEARANCE.timeLabels;
+  const fallback = defaultChartScalesAppearance().timeLabels;
   return {
     dayOfWeek: readBoolean(scales.dayOfWeek, fallback.dayOfWeek),
     dateFormat: readOption(scales.dateFormat, CHART_DATE_FORMATS, fallback.dateFormat),
@@ -38,11 +37,11 @@ export function chartTimeLabelsOf(scales: ScalesSettingValues): ChartTimeLabels 
 
 /** The chart the scales settings draw, each field that does not read falling back to its default. */
 export function scalesAppearanceOf(scales: ScalesSettingValues): ChartScalesAppearance {
-  const defaults = DEFAULT_CHART_SCALES_APPEARANCE;
+  const defaults = defaultChartScalesAppearance();
   return {
     scaleModeButtons: readOption(scales.scaleModeButtons, SCALE_BUTTON_MODES, defaults.scaleModeButtons),
     countdown: readBoolean(scales.countdown, defaults.countdown),
-    bidAsk: readBidAsk(scales.bidAsk),
+    bidAsk: readBidAsk(scales.bidAsk, defaults.bidAsk),
     timeLabels: chartTimeLabelsOf(scales),
     invertScale: readBoolean(scales.invertScale, defaults.invertScale),
     priceScaleMode: readOption(scales.priceScaleMode, PRICE_SCALE_MODES, defaults.priceScaleMode),

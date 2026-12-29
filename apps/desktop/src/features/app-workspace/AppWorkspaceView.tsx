@@ -11,7 +11,12 @@ import { SharedBridgeProvider } from '../bridge/SharedBridgeProvider';
 import { useTauriAvailable } from '../bridge/bridgeSelectors';
 import { ChartWorkspaceView } from '../chart/ChartWorkspaceView';
 import { ChartSettingsEffects } from '../chart/chartSettings/ChartSettingsEffects';
-import { ActiveChartScope, OpenChartScope, OpenChartsProvider, useOpenCharts } from '../open-charts/OpenChartsProvider';
+import {
+  ActiveChartScope,
+  OpenChartScope,
+  OpenChartsProvider,
+  useAllLiveCharts,
+} from '../open-charts/OpenChartsProvider';
 import { DrawingSettingsProvider } from '../tools/drawingSettings/DrawingSettingsProvider';
 import { DrawingToolRail } from '../tools/rail/DrawingToolRail';
 import { useActivateChartTool } from '../tools/rail/useActivateChartTool';
@@ -137,7 +142,7 @@ function OrderTicketPanel() {
  * surfaces, so they still run once per chart and after the lifecycle has run.
  */
 function OpenChartSettingsEffects() {
-  const charts = useOpenCharts();
+  const charts = useAllLiveCharts();
   return (
     <>
       {charts.map((chart) => (

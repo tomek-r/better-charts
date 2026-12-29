@@ -33,7 +33,6 @@ const EURUSD_CHART_IDS = [EURUSD_CHART_ID];
 const GBPUSD_CHART_IDS = [GBPUSD_CHART_ID];
 const USDJPY_CHART_IDS = [USDJPY_FIRST_CHART_ID, USDJPY_SECOND_CHART_ID];
 const CHARTS_HIDDEN_BY_EURUSD_TAB = [...GBPUSD_CHART_IDS, ...USDJPY_CHART_IDS];
-const CHARTS_HIDDEN_BY_GBPUSD_TAB = [...EURUSD_CHART_IDS, ...USDJPY_CHART_IDS];
 
 const SHOW_CHARTS = 'show_charts';
 const REQUEST_HISTORY = 'request_history';
@@ -64,6 +63,11 @@ function chartIdsFrom(command: SentCommand): string[] {
   return chartIds.map((chartId: unknown) => String(chartId));
 }
 
+function activeChartIdFrom(command: SentCommand): string | undefined {
+  const activeChartId = command.args.activeChartId;
+  return typeof activeChartId === 'string' ? activeChartId : undefined;
+}
+
 async function shownChartLists(page: Page): Promise<string[][]> {
   const commands = await stubInvocations(page);
   return commands.filter((command) => command.cmd === SHOW_CHARTS).map(chartIdsFrom);
@@ -73,8 +77,21 @@ function newestShowCharts(commands: SentCommand[], chartId: string): SentCommand
   return commands.filter((command) => command.cmd === SHOW_CHARTS && chartIdsFrom(command).includes(chartId)).at(-1);
 }
 
+async function latestShowCharts(page: Page): Promise<SentCommand | undefined> {
+  return (await stubInvocations(page)).filter((command) => command.cmd === SHOW_CHARTS).at(-1);
+}
+
 async function expectShownCharts(page: Page, chartIds: string[]): Promise<void> {
-  await expect.poll(async () => (await shownChartLists(page)).at(-1)).toEqual(chartIds);
+  await expect
+    .poll(async () => {
+      const latest = await latestShowCharts(page);
+      if (latest === undefined) {
+        return false;
+      }
+      const ids = chartIdsFrom(latest);
+      return chartIds.every((id) => ids.includes(id)) && activeChartIdFrom(latest) === chartIds[0];
+    })
+    .toBe(true);
 }
 
 async function chartCommandCount(page: Page, command: string, chartId: string): Promise<number> {
@@ -146,14 +163,19 @@ test('at startup the host is asked to show only the charts of the tab on screen'
   expect(commandsNamingHiddenCharts(await stubInvocations(page), CHARTS_HIDDEN_BY_EURUSD_TAB)).toEqual([]);
 });
 
-test('a switch shows exactly the charts of the tab it brings on screen', async ({ page }) => {
+test('a switch shows the target tab charts and keeps visited tabs live within the eight-chart cap', async ({
+  page,
+}) => {
   await openThreeTabs(page);
   await chartTab(page, GBPUSD_TAB).click();
   await expectShownCharts(page, GBPUSD_CHART_IDS);
+  expect((await shownChartLists(page)).at(-1)).toEqual([...GBPUSD_CHART_IDS, ...EURUSD_CHART_IDS]);
   await chartTab(page, USDJPY_TAB).click();
   await expectShownCharts(page, USDJPY_CHART_IDS);
+  expect((await shownChartLists(page)).at(-1)).toEqual([...USDJPY_CHART_IDS, ...GBPUSD_CHART_IDS, ...EURUSD_CHART_IDS]);
   await chartTab(page, EURUSD_TAB).click();
   await expectShownCharts(page, EURUSD_CHART_IDS);
+  expect((await shownChartLists(page)).at(-1)).toEqual([...EURUSD_CHART_IDS, ...USDJPY_CHART_IDS, ...GBPUSD_CHART_IDS]);
 });
 
 test('a switch shows a tab charts before any command naming them, then activates its group', async ({ page }) => {
@@ -184,7 +206,7 @@ test('a switch shows a tab charts before any command naming them, then activates
   expect(shown?.args).toMatchObject({ activeChartId: USDJPY_FIRST_CHART_ID });
 });
 
-test('after a switch a hidden tab chart only stops its tick bars and saves its bars once', async ({ page }) => {
+test('after a switch within the live cap a cached hidden tab keeps its bars and is not closed', async ({ page }) => {
   await openThreeTabs(page);
   await chartTab(page, GBPUSD_TAB).click();
   await expectShownCharts(page, GBPUSD_CHART_IDS);
@@ -195,26 +217,26 @@ test('after a switch a hidden tab chart only stops its tick bars and saves its b
   if (shown === undefined) {
     throw new Error(`No show_charts lists ${GBPUSD_CHART_ID}`);
   }
+  expect(chartIdsFrom(shown)).toEqual([...GBPUSD_CHART_IDS, ...EURUSD_CHART_IDS]);
   const commandsSinceSwitch = commands.slice(commands.indexOf(shown));
-  expect(commandsNamingHiddenCharts(commandsSinceSwitch, CHARTS_HIDDEN_BY_GBPUSD_TAB)).toEqual([]);
-  for (const hiddenChartId of CHARTS_HIDDEN_BY_GBPUSD_TAB) {
-    const savedWrites = commandsSinceSwitch.filter(
-      (sent) => sent.cmd === 'save_cached_bars' && chartIdOf(sent) === hiddenChartId,
-    ).length;
-    expect(savedWrites).toBeLessThanOrEqual(ONE_SAVED_BARS_WRITE);
-  }
+  expect(commandsNamingHiddenCharts(commandsSinceSwitch, USDJPY_CHART_IDS)).toEqual([]);
+  const eurusdSaves = commandsSinceSwitch.filter(
+    (sent) => sent.cmd === 'save_cached_bars' && chartIdOf(sent) === EURUSD_CHART_ID,
+  ).length;
+  expect(eurusdSaves).toBeLessThanOrEqual(ONE_SAVED_BARS_WRITE);
 });
 
-test('switching away and back asks the host for the chart bars again', async ({ page }) => {
+test('switching away and back within the live cap reuses the cached tab without requesting history again', async ({
+  page,
+}) => {
   await openThreeTabs(page);
   await expect.poll(async () => chartCommandCount(page, REQUEST_HISTORY, EURUSD_CHART_ID)).toBeGreaterThan(0);
   await chartTab(page, GBPUSD_TAB).click();
   await expect.poll(async () => chartCommandCount(page, REQUEST_HISTORY, GBPUSD_CHART_ID)).toBeGreaterThan(0);
-  const openingPagesWhileAway = await chartCommandCount(page, REQUEST_HISTORY, EURUSD_CHART_ID);
+  const historyCallsBeforeReturn = await chartCommandCount(page, REQUEST_HISTORY, EURUSD_CHART_ID);
   await chartTab(page, EURUSD_TAB).click();
-  await expect
-    .poll(async () => chartCommandCount(page, REQUEST_HISTORY, EURUSD_CHART_ID))
-    .toBeGreaterThan(openingPagesWhileAway);
+  await expectShownCharts(page, EURUSD_CHART_IDS);
+  expect(await chartCommandCount(page, REQUEST_HISTORY, EURUSD_CHART_ID)).toBe(historyCallsBeforeReturn);
 });
 
 test('the drawing tool picked before a switch is still picked after it', async ({ page }) => {
@@ -252,8 +274,12 @@ test('a staged buy with a stop loss is gone after a switch to a tab of the same 
   await pickInSearch(page, EURUSD_TAB);
   await expect
     .poll(async () => {
-      const newest = (await shownChartLists(page)).at(-1);
-      return newest !== undefined && newest.length === 1 && newest[0] !== EURUSD_CHART_ID;
+      const latest = await latestShowCharts(page);
+      if (latest === undefined) {
+        return false;
+      }
+      const activeId = activeChartIdFrom(latest);
+      return activeId !== undefined && activeId !== EURUSD_CHART_ID;
     })
     .toBe(true);
   await expectOrderCleared(page);

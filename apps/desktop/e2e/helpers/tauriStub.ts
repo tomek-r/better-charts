@@ -444,6 +444,7 @@ export async function installTauriStub(
       'activate_chart_group',
       'reorder_chart_groups',
       'close_chart_group',
+      'close_chart',
       'take_over_closed_chart_work',
     ];
     /** The chart bar cache commands, answered from the page's own store. */
@@ -679,6 +680,16 @@ export async function installTauriStub(
         autoStartEnabled: false,
       },
       get_execution_queue_status: { pending: 0, inFlight: null, dispatchEnabled: true },
+      'plugin:window|is_maximized': false,
+      'plugin:window|is_fullscreen': false,
+      'plugin:window|minimize': null,
+      'plugin:window|toggle_maximize': null,
+      'plugin:window|close': null,
+      'plugin:window|start_dragging': null,
+      'plugin:window|internal_toggle_maximize': null,
+      'plugin:window|set_theme': null,
+      'plugin:window|theme': null,
+      'plugin:window|set_background_color': null,
       search_symbols: opts.brokerSymbols ? 'reactive' : null,
       request_tick_profile: null,
       cancel_tick_profile: null,
@@ -731,6 +742,7 @@ export async function installTauriStub(
       activate_chart_group: 'reactive',
       reorder_chart_groups: 'reactive',
       close_chart_group: 'reactive',
+      close_chart: 'reactive',
       take_over_closed_chart_work: 'reactive',
       // The chart's cached bars: one entry per chart and account, answered from the page's own store so a
       // reopened chart starts on the bars it saved.
@@ -1065,6 +1077,35 @@ export async function installTauriStub(
       forgetCachedBarsOf(closing.charts.map((chart) => chart.chartId));
     }
 
+    /** Moves one chart out of an open group into a closed tombstone group, keeping its saved work. */
+    function closeGroupChart(args: Record<string, unknown>): void {
+      const groups = groupsInStore();
+      const group = groupOf(groups, args.groupId);
+      const chartIndex = group.charts.findIndex((chart) => chart.chartId === String(args.chartId));
+      if (chartIndex < 0) {
+        throw new Error(CHART_NOT_SAVED);
+      }
+      if (group.charts.length < 2) {
+        throw new Error('The last chart of a tab cannot be closed');
+      }
+      const [closedChart] = group.charts.splice(chartIndex, 1);
+      if (group.activeChartId === closedChart.chartId) {
+        group.activeChartId = group.charts[Math.min(chartIndex, group.charts.length - 1)].chartId;
+      }
+      storeGroups(groups);
+      storeClosedGroups([
+        ...closedGroupsInStore(),
+        {
+          ...group,
+          groupId: unusedGroupId(groups),
+          isActive: false,
+          activeChartId: closedChart.chartId,
+          charts: [closedChart],
+        },
+      ]);
+      forgetCachedBarsOf([closedChart.chartId]);
+    }
+
     /** The open charts `show_charts` lists, refusing a list the app's own backend refuses, and changes none. */
     function showOpenCharts(args: Record<string, unknown>): void {
       const raw = args.chartIds;
@@ -1197,6 +1238,10 @@ export async function installTauriStub(
       }
       if (cmd === 'close_chart_group') {
         closeChartGroup(args);
+        return null;
+      }
+      if (cmd === 'close_chart') {
+        closeGroupChart(args);
         return null;
       }
       if (cmd === 'take_over_closed_chart_work') {
@@ -2504,6 +2549,10 @@ export async function installTauriStub(
     w.__pickerOptions = undefined;
     w.__TAURI_INTERNALS__ = {
       invoke,
+      metadata: {
+        currentWindow: { label: 'main' },
+        currentWebview: { windowLabel: 'main', label: 'main' },
+      },
       transformCallback,
       unregisterCallback: (id: number) => {
         callbacks.delete(id);

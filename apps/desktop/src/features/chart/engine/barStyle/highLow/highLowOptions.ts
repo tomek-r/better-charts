@@ -14,11 +14,16 @@ export interface HighLowOptions extends CustomSeriesOptions {
   readonly labelPrecision: number;
 }
 
+/** Returns default high-low options resolved against the active theme palette. */
+export function defaultHighLowOptions(): HighLowOptions {
+  return {
+    ...customSeriesDefaultOptions,
+    body: { visible: true, color: palette.info },
+    borders: { visible: true, color: palette.info },
+    labels: { visible: true, color: palette.info },
+    labelPrecision: DEFAULT_LABEL_PRECISION,
+  };
+}
+
 /** The options a high-low series starts on: the library's defaults, with all three parts drawn in the info colour. */
-export const HIGH_LOW_DEFAULT_OPTIONS: HighLowOptions = {
-  ...customSeriesDefaultOptions,
-  body: { visible: true, color: palette.info },
-  borders: { visible: true, color: palette.info },
-  labels: { visible: true, color: palette.info },
-  labelPrecision: DEFAULT_LABEL_PRECISION,
-};
+export const HIGH_LOW_DEFAULT_OPTIONS: HighLowOptions = defaultHighLowOptions();

@@ -17,14 +17,19 @@ export interface KagiOptions extends CustomSeriesOptions {
   readonly yinLineWidth: BarStyleLineWidth;
 }
 
+/** Returns default Kagi options resolved against the active theme palette. */
+export function defaultKagiOptions(): KagiOptions {
+  return {
+    ...customSeriesDefaultOptions,
+    yangColor: palette.up,
+    yinColor: YIN_COLOR,
+    yangLineWidth: 3,
+    yinLineWidth: 1,
+  };
+}
+
 /** The line as a Kagi chart starts on, which is TradingView's thick yang over thin yin. */
-export const KAGI_DEFAULT_OPTIONS: KagiOptions = {
-  ...customSeriesDefaultOptions,
-  yangColor: palette.up,
-  yinColor: YIN_COLOR,
-  yangLineWidth: 3,
-  yinLineWidth: 1,
-};
+export const KAGI_DEFAULT_OPTIONS: KagiOptions = defaultKagiOptions();
 
 /** The colour one of the line's two styles is drawn in, and how thick it is in media pixels. */
 export interface KagiStylePaint {

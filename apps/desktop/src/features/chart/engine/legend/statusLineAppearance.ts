@@ -1,3 +1,5 @@
+import { darkPalette, lightPalette, palette } from '../../../../shared/theme/palette';
+
 export const STATUS_LINE_TITLE_FORMATS = ['name', 'symbol', 'symbolAndName'] as const;
 
 export type StatusLineTitleFormat = (typeof STATUS_LINE_TITLE_FORMATS)[number];
@@ -18,20 +20,38 @@ export interface ChartStatusLineAppearance {
   readonly background: { visible: boolean; color: string };
 }
 
-export const DEFAULT_STATUS_LINE_APPEARANCE: ChartStatusLineAppearance = {
-  title: true,
-  titleFormat: 'symbol',
-  marketStatus: true,
-  chartValues: true,
-  barChange: true,
-  volume: true,
-  lastDayChange: true,
-  indicatorTitles: true,
-  indicatorInputs: true,
-  indicatorValues: true,
-  indicatorLegendCollapsed: false,
-  background: { visible: false, color: '#131722B3' },
-};
+const LEGACY_DARK_STATUS_LINE_BACKGROUND = '#131722b3';
+
+const THEME_STATUS_LINE_BACKGROUNDS: ReadonlySet<string> = new Set([
+  LEGACY_DARK_STATUS_LINE_BACKGROUND,
+  darkPalette.overlay.toLowerCase(),
+  lightPalette.overlay.toLowerCase(),
+]);
+
+/** Adapts built-in theme status-line backgrounds (including legacy dark hex) to the active theme palette. */
+export function resolveStatusLineBackgroundColor(color: string): string {
+  return THEME_STATUS_LINE_BACKGROUNDS.has(color.trim().toLowerCase()) ? palette.overlay : color;
+}
+
+/** Returns the default status-line appearance resolved against the active theme palette. */
+export function defaultStatusLineAppearance(): ChartStatusLineAppearance {
+  return {
+    title: true,
+    titleFormat: 'symbol',
+    marketStatus: true,
+    chartValues: true,
+    barChange: true,
+    volume: true,
+    lastDayChange: true,
+    indicatorTitles: true,
+    indicatorInputs: true,
+    indicatorValues: true,
+    indicatorLegendCollapsed: false,
+    background: { visible: false, color: palette.overlay },
+  };
+}
+
+export const DEFAULT_STATUS_LINE_APPEARANCE: ChartStatusLineAppearance = defaultStatusLineAppearance();
 
 export function statusLineTitle(
   format: StatusLineTitleFormat,

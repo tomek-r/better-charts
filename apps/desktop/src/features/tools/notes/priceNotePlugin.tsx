@@ -167,7 +167,7 @@ function labelTextRowsOf(settings: SettingValues): SettingValues {
 /** The label's text colour, read from its own row. */
 function readLabelTextColor(settings: SettingValues): string {
   const color = settings[LABEL_TEXT_COLOR_INPUT_ID];
-  return typeof color === 'string' ? color : LABEL_TEXT_COLOR;
+  return typeof color === 'string' ? color : palette.textBright;
 }
 
 /** The label's font size in pane CSS px, read from its own row. */

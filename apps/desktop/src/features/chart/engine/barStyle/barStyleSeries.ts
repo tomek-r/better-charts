@@ -14,7 +14,7 @@ import {
   type BarFootprints,
   type BarStylePoint,
 } from './barStylePoints';
-import { barBodyColor, barDirectionColors } from './barBodyColor';
+import { barBodyColor, barBorderColor, barDirectionBorderColors, barDirectionColors } from './barBodyColor';
 import { canRepaintBarStyleSeries, drawBarStyleSeries } from './barStyleSeriesFactory';
 import { BaselineLevel, priceBaseValue } from './baselineLevel';
 import { HeikinAshiChain } from './heikinAshi';
@@ -266,12 +266,27 @@ export class BarStyleSeries {
     return barBodyColor(this.appearance, drawn.bar, drawn.previous);
   }
 
+  /** The visible border colour of the bar at `index`, used as a legend contrast fallback when set. */
+  borderColor(index: number, bar: RenderBar, previous: RenderBar | undefined): string | null {
+    const drawn = this.drawnPricesAt(index, bar, previous);
+    return barBorderColor(this.appearance, drawn.bar, drawn.previous);
+  }
+
   /**
    * The colour the current style gives a rising or a falling bar, whichever bar it is drawn for; null while
    * the style has no up and down colours.
    */
   directionColor(rising: boolean): string | null {
     const colors = barDirectionColors(this.appearance);
+    if (colors === null) {
+      return null;
+    }
+    return colorOfDirection(colors, rising);
+  }
+
+  /** The visible border colour for a rising or falling bar, used as a legend contrast fallback when set. */
+  directionBorderColor(rising: boolean): string | null {
+    const colors = barDirectionBorderColors(this.appearance);
     if (colors === null) {
       return null;
     }

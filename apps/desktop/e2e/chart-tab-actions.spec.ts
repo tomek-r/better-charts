@@ -114,12 +114,8 @@ function openRenamingWindow(): { readonly window: OpenedWindow; readonly savedNa
   return { window: openTwoTabWindow({ saveGroup }), savedNames };
 }
 
-function tabSwitchSends(chartId: string, groupId: string): Sent[] {
-  return [
-    { cmd: 'loadGroups' },
-    { cmd: 'showCharts', chartIds: [chartId], activeChartId: chartId },
-    { cmd: 'activateGroup', groupId },
-  ];
+function tabSwitchSends(chartIds: readonly string[], activeChartId: string, groupId: string): Sent[] {
+  return [{ cmd: 'loadGroups' }, { cmd: 'showCharts', chartIds, activeChartId }, { cmd: 'activateGroup', groupId }];
 }
 
 function expectTabIds(window: OpenedWindow, groupIds: readonly string[]): void {
@@ -166,14 +162,15 @@ async function releaseAndSettle(letThrough: () => void): Promise<void> {
   await settleSends();
 }
 
-test('showTab loads the tabs, shows the target chart and makes its tab active', async () => {
+test('showTab loads the tabs, shows the target chart and keeps the left tab live', async () => {
   const tabs = twoTabs();
   const window = openTabWindow(tabs);
   await settleAction(window, (tabWindow) => tabWindow.tabActions.showTab('group-b'));
-  expect(window.sends).toEqual(tabSwitchSends('chart-b', 'group-b'));
+  expect(window.sends).toEqual(tabSwitchSends(['chart-b', 'chart-a'], 'chart-b', 'group-b'));
   expect(window.failures).toEqual([]);
   expect(window.store.getState().activeKey).toBe('chart-b');
   expect(window.store.getState().charts.map((chart) => chart.key)).toEqual(['chart-b']);
+  expect(window.store.getState().hiddenTabs?.map((tab) => tab.groupId)).toEqual(['group-a']);
   expect(window.store.getState().group).toEqual(tabs[1]);
   expectTabIds(window, ['group-a', 'group-b']);
 });
@@ -186,7 +183,7 @@ test('showTab completes the target layout and shows its charts before making it 
     { cmd: 'loadGroups' },
     { cmd: 'createChart', groupId: 'group-b', chartId: createdChartId(1) },
     savedSelectionSend(createdChartId(1), EURUSD_M5),
-    { cmd: 'showCharts', chartIds: ['chart-b', createdChartId(1)], activeChartId: 'chart-b' },
+    { cmd: 'showCharts', chartIds: ['chart-b', createdChartId(1), 'chart-a'], activeChartId: 'chart-b' },
     { cmd: 'activateGroup', groupId: 'group-b' },
   ]);
   expect(window.store.getState().charts.map((chart) => chart.key)).toEqual(['chart-b', createdChartId(1)]);
@@ -236,20 +233,70 @@ test('a refused activateGroup is reported and the window stays on the new tab', 
   expect(window.store.getState().activeKey).toBe('chart-b');
 });
 
-test('the tab the window leaves keeps the symbol its open chart shows', async () => {
-  const tabs = twoTabs();
+function openWindowWithChartAShowing(tabs: readonly ChartGroup[], selection: ChartSelection): OpenedWindow {
   const window = openTabWindow(tabs);
   const chart = openChartOfKey(window.store.getState(), 'chart-a');
-  const shown = testChartSession({ shown: USDJPY_H1, account: ACCOUNT });
+  const shown = testChartSession({ shown: selection, account: ACCOUNT });
   window.store.setState({
     charts: window.store.getState().charts.map((open) => (open === chart ? { ...open, session: shown } : open)),
   });
+  return window;
+}
+
+test('the tab the window leaves keeps the symbol its open chart shows', async () => {
+  const tabs = twoTabs();
+  const window = openWindowWithChartAShowing(tabs, USDJPY_H1);
   await settleAction(window, (tabWindow) => tabWindow.tabActions.showTab('group-b'));
   expect(window.store.getState().groups).toEqual([
     { ...tabs[0], charts: [savedChartOf('chart-a', USDJPY_H1)] },
     tabs[1],
   ]);
   expect(window.store.getState().group).toEqual(tabs[1]);
+});
+
+test('switching back to a cached tab skips loadGroups and reuses the same chart instance', async () => {
+  const tabs = twoTabs();
+  const window = openWindowWithChartAShowing(tabs, USDJPY_H1);
+  const originalChart = window.store.getState().charts[0];
+  await settleAction(window, (tabWindow) => tabWindow.tabActions.showTab('group-b'));
+  window.sends.length = 0;
+  await settleAction(window, (tabWindow) => tabWindow.tabActions.showTab('group-a'));
+  expect(window.sends).toEqual([
+    { cmd: 'showCharts', chartIds: ['chart-a', 'chart-b'], activeChartId: 'chart-a' },
+    { cmd: 'activateGroup', groupId: 'group-a' },
+  ]);
+  expect(window.store.getState().group?.groupId).toBe('group-a');
+  expect(window.store.getState().charts[0]).toBe(originalChart);
+  expect(window.store.getState().group?.charts[0]?.selections.get(ACCOUNT_KEY)).toEqual(USDJPY_H1);
+});
+
+test('evicts the least-recently-used hidden tab when total live charts exceed eight', async () => {
+  const fourPane = 'rows-2-2';
+  const groupA = activeTab(
+    tabOf(
+      'group-a',
+      fourPane,
+      ['a1', 'a2', 'a3', 'a4'].map((id) => savedChartOf(id, EURUSD_M5)),
+      'a1',
+    ),
+  );
+  const groupB = tabOf(
+    'group-b',
+    fourPane,
+    ['b1', 'b2', 'b3', 'b4'].map((id) => savedChartOf(id, GBPUSD_M15)),
+    'b1',
+  );
+  const groupC = singleChartTab('group-c', 'c1', USDJPY_H1);
+  const window = openTabWindow([groupA, groupB, groupC]);
+  await settleAction(window, (tabWindow) => tabWindow.tabActions.showTab('group-b'));
+  expect(window.store.getState().hiddenTabs?.map((tab) => tab.groupId)).toEqual(['group-a']);
+  await settleAction(window, (tabWindow) => tabWindow.tabActions.showTab('group-c'));
+  expect(window.store.getState().hiddenTabs?.map((tab) => tab.groupId)).toEqual(['group-b']);
+  expect(window.sends.at(-2)).toEqual({
+    cmd: 'showCharts',
+    chartIds: ['c1', 'b1', 'b2', 'b3', 'b4'],
+    activeChartId: 'c1',
+  });
 });
 
 test('a layout change asked right before showTab finishes before it', async () => {
@@ -263,7 +310,7 @@ test('a layout change asked right before showTab finishes before it', async () =
     savedSelectionSend(createdChartId(1), EURUSD_M5),
     { cmd: 'showCharts', chartIds: ['chart-a', createdChartId(1)], activeChartId: 'chart-a' },
     { cmd: 'saveGroup', activeChartId: 'chart-a' },
-    ...tabSwitchSends('chart-b', 'group-b'),
+    ...tabSwitchSends(['chart-b', 'chart-a', createdChartId(1)], 'chart-b', 'group-b'),
   ]);
   expect(window.store.getState().group?.groupId).toBe('group-b');
 });
@@ -273,7 +320,10 @@ test('two quick showTab calls end on the last tab asked for', async () => {
   window.tabActions.showTab('group-b');
   window.tabActions.showTab('group-c');
   await settleSends();
-  expect(window.sends).toEqual([...tabSwitchSends('chart-b', 'group-b'), ...tabSwitchSends('chart-c', 'group-c')]);
+  expect(window.sends).toEqual([
+    ...tabSwitchSends(['chart-b', 'chart-a'], 'chart-b', 'group-b'),
+    ...tabSwitchSends(['chart-c', 'chart-b', 'chart-a'], 'chart-c', 'group-c'),
+  ]);
   expect(window.store.getState().group?.groupId).toBe('group-c');
   expect(window.store.getState().activeKey).toBe('chart-c');
 });
@@ -286,7 +336,7 @@ test('addTab creates a tab with the selection in its chart and moves the window 
   expect(window.sends).toEqual([
     { cmd: 'createGroup', groupId: createdId },
     savedSelectionSend(chartId, EURUSD_M5),
-    { cmd: 'showCharts', chartIds: [chartId], activeChartId: chartId },
+    { cmd: 'showCharts', chartIds: [chartId, 'chart-a'], activeChartId: chartId },
     { cmd: 'activateGroup', groupId: createdId },
   ]);
   expect(window.store.getState().group?.groupId).toBe(createdId);
@@ -341,7 +391,10 @@ test('a refused show of the added tab undoes the tab and reports the refusal', a
 test('closeTab shows the right neighbour and closes the tab on screen', async () => {
   const window = openTabWindow([...twoTabs(), singleChartTab('group-c', 'chart-c', USDJPY_H1)]);
   await settleAction(window, (tabWindow) => tabWindow.tabActions.closeTab('group-a'));
-  expect(window.sends).toEqual([...tabSwitchSends('chart-b', 'group-b'), { cmd: 'closeGroup', groupId: 'group-a' }]);
+  expect(window.sends).toEqual([
+    ...tabSwitchSends(['chart-b'], 'chart-b', 'group-b'),
+    { cmd: 'closeGroup', groupId: 'group-a' },
+  ]);
   expect(window.store.getState().group?.groupId).toBe('group-b');
   expectTabIds(window, ['group-b', 'group-c']);
 });
@@ -352,7 +405,10 @@ test('closeTab shows the left neighbour when the tab on screen is the last one',
     activeTab(singleChartTab('group-b', 'chart-b', GBPUSD_M15)),
   ]);
   await settleAction(window, (tabWindow) => tabWindow.tabActions.closeTab('group-b'));
-  expect(window.sends).toEqual([...tabSwitchSends('chart-a', 'group-a'), { cmd: 'closeGroup', groupId: 'group-b' }]);
+  expect(window.sends).toEqual([
+    ...tabSwitchSends(['chart-a'], 'chart-a', 'group-a'),
+    { cmd: 'closeGroup', groupId: 'group-b' },
+  ]);
   expect(window.store.getState().group?.groupId).toBe('group-a');
   expectTabIds(window, ['group-a']);
 });
@@ -362,6 +418,19 @@ test('closeTab closes a tab the window does not show without moving', async () =
   await settleAction(window, (tabWindow) => tabWindow.tabActions.closeTab('group-b'));
   expect(window.sends).toEqual([{ cmd: 'closeGroup', groupId: 'group-b' }]);
   expectTabIds(window, ['group-a']);
+});
+
+test('closeTab removes a cached hidden tab from showCharts before closing it', async () => {
+  const window = openTwoTabWindow();
+  await settleAction(window, (tabWindow) => tabWindow.tabActions.showTab('group-b'));
+  window.sends.length = 0;
+  await settleAction(window, (tabWindow) => tabWindow.tabActions.closeTab('group-a'));
+  expect(window.sends).toEqual([
+    { cmd: 'showCharts', chartIds: ['chart-b'], activeChartId: 'chart-b' },
+    { cmd: 'closeGroup', groupId: 'group-a' },
+  ]);
+  expect(window.store.getState().hiddenTabs).toEqual([]);
+  expectTabIds(window, ['group-b']);
 });
 
 test('closeTab does nothing for the last tab', async () => {

@@ -1,17 +1,19 @@
-import { OpenChartScope, useOpenCharts } from '../features/open-charts/OpenChartsProvider';
+import { OpenChartScope, useAllLiveCharts, useOpenCharts } from '../features/open-charts/OpenChartsProvider';
 import { ChartLifecycle } from './ChartLifecycle';
 
 /**
- * The lifecycle every open chart runs for itself, each inside its own chart's scope and drawn before the
- * window's shared lifecycle, so a chart's own effects still run before the shared ones.
+ * The lifecycle every live chart runs for itself (visible and cached hidden tabs), each inside its own
+ * scope and drawn before the window's shared lifecycle.
  */
 export function OpenChartLifecycles() {
-  const charts = useOpenCharts();
+  const visibleCharts = useOpenCharts();
+  const allCharts = useAllLiveCharts();
+  const visibleKeys = new Set(visibleCharts.map((chart) => chart.key));
   return (
     <>
-      {charts.map((chart) => (
+      {allCharts.map((chart) => (
         <OpenChartScope key={chart.key} chart={chart}>
-          <ChartLifecycle chart={chart} />
+          <ChartLifecycle chart={chart} hidden={!visibleKeys.has(chart.key)} />
         </OpenChartScope>
       ))}
     </>

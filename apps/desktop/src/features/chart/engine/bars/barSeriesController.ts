@@ -6,8 +6,8 @@ import { isTickBuiltInterval } from '../../../../shared/bridge/chartIntervals';
 import {
   candlePointColors,
   candleSeriesColors,
-  DEFAULT_CANDLE_APPEARANCE,
-  HIDDEN_CANDLE_APPEARANCE,
+  defaultCandleAppearance,
+  hiddenCandleAppearance,
   sameCandleAppearance,
   type CandleAppearance,
 } from './candleAppearance';
@@ -19,6 +19,7 @@ import { DEFAULT_BAR_STYLE_APPEARANCE, type BarStyleAppearance } from '../barSty
 export interface LegendBar {
   readonly bar: RenderBar;
   readonly bodyColor: string | null;
+  readonly borderColor?: string | null;
   readonly previous: RenderBar | undefined;
 }
 
@@ -35,7 +36,7 @@ export class BarSeriesController {
   private period = DEFAULT_TIMEFRAME;
   private priceDigits = 2;
   /** The anchor series' candles, which stay hidden while another series paints the bars. */
-  private appearance = DEFAULT_CANDLE_APPEARANCE;
+  private appearance = defaultCandleAppearance();
   /** The style the chart draws the bars in, which hiding their own paint leaves untouched. */
   private barStyleAppearance: BarStyleAppearance = DEFAULT_BAR_STYLE_APPEARANCE;
   /** Whether the bars are hidden, which the object tree's bars row chooses. */
@@ -93,7 +94,12 @@ export class BarSeriesController {
     }
     const previous = this.cache[index - 1];
     const shown = this.barStyle.legendPrices(index, bar, previous);
-    return { bar: shown.bar, bodyColor: this.barStyle.bodyColor(index, bar, previous), previous: shown.previous };
+    return {
+      bar: shown.bar,
+      bodyColor: this.barStyle.bodyColor(index, bar, previous),
+      borderColor: this.barStyle.borderColor(index, bar, previous),
+      previous: shown.previous,
+    };
   }
 
   /**
@@ -114,6 +120,11 @@ export class BarSeriesController {
    */
   directionColor(rising: boolean): string | null {
     return this.barStyle.directionColor(rising);
+  }
+
+  /** Visible border colour for a rising or falling bar, used as a legend contrast fallback when set. */
+  directionBorderColor(rising: boolean): string | null {
+    return this.barStyle.directionBorderColor(rising);
   }
 
   /** Replaces the whole history. Returns false when the input was rejected. */
@@ -265,7 +276,7 @@ export class BarSeriesController {
    */
   private anchorAppearance(barStyle: BarStyleAppearance): CandleAppearance {
     if (this.barsHidden || barStyle.style !== 'candles') {
-      return HIDDEN_CANDLE_APPEARANCE;
+      return hiddenCandleAppearance();
     }
     return barStyle.candles;
   }

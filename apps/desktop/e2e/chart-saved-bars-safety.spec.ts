@@ -7,8 +7,8 @@ import {
   type StoredBar,
   drawnBars,
   editSavedBars,
-  leaveForGbpUsd,
-  openLiveTabs,
+  leaveAndEvictEurUsd,
+  openLiveTabsWithEviction,
   raisedClose,
   savedBarsLabel,
   savedEntry,
@@ -88,11 +88,11 @@ async function expectTicketQuotesNoPicturePrice(page: Page, pictureBars: SavedBa
   expect(quoted, 'The ticket quotes the saved picture').toEqual([]);
 }
 
-/** Opens live EURUSD, applies `prepareLiveChart`, then leaves it so its chart saves its bars. */
+/** Opens live EURUSD, applies `prepareLiveChart`, then leaves for an eight-pane tab to evict EURUSD. */
 async function leaveLiveEurUsd(page: Page, prepareLiveChart?: (page: Page) => Promise<void>): Promise<void> {
-  await openLiveTabs(page);
+  await openLiveTabsWithEviction(page);
   await prepareLiveChart?.(page);
-  await leaveForGbpUsd(page);
+  await leaveAndEvictEurUsd(page);
 }
 
 /** Reopens the EURUSD tab, which draws its saved picture and turns inert until live bars land. */

@@ -88,6 +88,10 @@ pub(crate) trait ChartGroupStore: Send + Sync {
     /// Closes one listed open group the window does not show, keeping every row its charts
     /// saved; the shown group, unknown groups and closed groups are refused.
     fn close_group(&self, group_id: &str) -> Result<(), ChartGroupError>;
+    /// Moves one chart out of an open group into a closed archive row, keeping every row it saved
+    /// so `take_over_closed_work` can still find it; the group's last chart, unknown groups and
+    /// charts outside `group_id` are refused.
+    fn close_chart(&self, group_id: &str, chart_id: &str) -> Result<(), ChartGroupError>;
     /// Replaces the layout, name, sizes, switches and active chart of an open group; a group
     /// that is unknown, closed or given another group's chart is refused and keeps its row.
     fn save_group(&self, update: &ChartGroupUpdate) -> Result<(), ChartGroupError>;
@@ -137,6 +141,10 @@ impl ChartGroupStore for UnavailableChartGroupStore {
     }
 
     fn close_group(&self, _group_id: &str) -> Result<(), ChartGroupError> {
+        Err(self.write_failure())
+    }
+
+    fn close_chart(&self, _group_id: &str, _chart_id: &str) -> Result<(), ChartGroupError> {
         Err(self.write_failure())
     }
 

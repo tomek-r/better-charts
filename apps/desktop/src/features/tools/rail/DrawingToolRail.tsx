@@ -11,7 +11,7 @@ import { RemoveRailControl, REMOVE_RAIL_ID } from '../remove/RemoveRailControl';
 import type { RailMenuProps } from './RailMenuEntry';
 import { RailControlIcon, type RailControlIconName } from './RailControlIcon';
 import { useRailFlyout } from './useRailFlyout';
-import { useChartDrawn } from '../../chart/useChartDrawn';
+import { useChartDrawn, useSavedBarsShown } from '../../chart/useChartDrawn';
 import { ZoomOutRailButton } from '../zoom/ZoomOutRailButton';
 
 const DIRECT_BUTTON_ICON_SIZE_PX = 26;
@@ -133,6 +133,9 @@ export function DrawingToolRail({
 }) {
   /** Hidden while no chart is drawn: the tools would have nothing to act on. */
   const chartDrawn = useChartDrawn();
+  const savedBarsShown = useSavedBarsShown();
+  const railWaiting = !chartDrawn && !savedBarsShown;
+  const railInert = !chartDrawn && savedBarsShown;
   const railRef = useRef<HTMLElement>(null);
   const rail = useRailFlyout(railRef);
   const { openGroupId, revealedGroupId, setRevealedGroupId, closeFlyout, toggleFlyout, registerHead } = rail;
@@ -147,7 +150,12 @@ export function DrawingToolRail({
     onPick(tool);
   };
   return (
-    <nav className={`tool-rail${chartDrawn ? '' : ' tool-rail-waiting'}`} aria-label="Drawing tools" ref={railRef}>
+    <nav
+      className={`tool-rail${railWaiting ? ' tool-rail-waiting' : ''}`}
+      aria-label="Drawing tools"
+      ref={railRef}
+      inert={railInert}
+    >
       {RAIL_LAYOUT.map((item, index) => (
         <Fragment key={item.kind === 'group' ? `group-${item.group.id}` : `tool-${item.plugin.id}`}>
           {startsRailSection(index) && <span className="tool-rail-sep" aria-hidden="true" />}

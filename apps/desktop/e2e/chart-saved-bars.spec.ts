@@ -16,8 +16,10 @@ import {
   type StoredBar,
   drawnBars,
   editSavedBars,
+  leaveAndEvictEurUsd,
   leaveForGbpUsd,
   openLiveTabs,
+  openLiveTabsWithEviction,
   raisedClose,
   savedBarsLabel,
   savedEntry,
@@ -65,7 +67,7 @@ async function expectSavedBarsThenLive(page: Page, saved: CachedBars, liveBars: 
   if (newest === undefined) {
     throw new Error('The saved bars hold no bar');
   }
-  await expect(page.locator('.chart-legend')).toContainText(newest.close);
+  await expect(page.locator('.chart-pane .chart-legend')).toContainText(newest.close);
   await expect.poll(() => shownBars(page)).toEqual(drawnBars(saved));
   await expect(page.getByLabel('Market chart')).toBeVisible();
   await expect(savedBarsLabel(page)).toBeHidden();
@@ -125,9 +127,9 @@ test('removes the saved bars of a closed tab', async ({ page }) => {
 
 for (const savedChange of SAVED_BARS_CHANGES) {
   test(savedChange.title, async ({ page }) => {
-    await openLiveTabs(page);
+    await openLiveTabsWithEviction(page);
     const liveBars = await shownBars(page);
-    await leaveForGbpUsd(page);
+    await leaveAndEvictEurUsd(page);
     await editSavedBars(page, EURUSD_CHART_ID, savedChange.change);
     const saved = await landedSavedEntry(page, EURUSD_CHART_ID);
     const labels = await tabLabels(page);
@@ -164,4 +166,53 @@ test('stores the GBPUSD chart under its own symbol when the host serves EURUSD e
   await leaveForGbpUsd(page);
   const saved = await landedSavedEntry(page, GBPUSD_CHART_ID);
   expect(saved.symbol).toBe('GBPUSD');
+});
+
+test('switching back to a tab with saved bars never flashes the loading screen or New chart label', async ({
+  page,
+}) => {
+  await openLiveTabsWithEviction(page);
+  const liveBars = await shownBars(page);
+  await leaveAndEvictEurUsd(page);
+  // Wait for the evicted tab's loading screen exit animation to finish before observing the switch back to EURUSD.
+  await expect(page.locator('.bridge-awaiting-screen')).toHaveCount(0);
+  await page.evaluate(() => {
+    const scope = window as unknown as Record<string, unknown>;
+    scope.loadingScreenSeen = false;
+    scope.waitingSectionSeen = false;
+    scope.newChartTabSeen = false;
+    const scan = (): void => {
+      if (document.querySelector('.bridge-awaiting-screen') !== null) {
+        scope.loadingScreenSeen = true;
+      }
+      if (document.querySelector('.chart-section-waiting') !== null) {
+        scope.waitingSectionSeen = true;
+      }
+      const labels = Array.from(document.querySelectorAll('[role="tab"]'), (tab) => (tab.textContent ?? '').trim());
+      if (labels.includes('New chart')) {
+        scope.newChartTabSeen = true;
+      }
+    };
+    new MutationObserver(scan).observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true,
+    });
+    scan();
+  });
+  const labels = await tabLabels(page);
+  await chartTab(page, labels[EURUSD_TAB_INDEX]).click();
+  await expect(savedBarsLabel(page)).toBeVisible();
+  await expect(savedBarsLabel(page)).toBeHidden();
+  await expect.poll(() => shownBars(page)).toEqual(liveBars);
+  const seen = await page.evaluate(() => {
+    const scope = window as unknown as Record<string, unknown>;
+    return {
+      loadingScreenSeen: scope.loadingScreenSeen === true,
+      waitingSectionSeen: scope.waitingSectionSeen === true,
+      newChartTabSeen: scope.newChartTabSeen === true,
+    };
+  });
+  expect(seen).toEqual({ loadingScreenSeen: false, waitingSectionSeen: false, newChartTabSeen: false });
 });

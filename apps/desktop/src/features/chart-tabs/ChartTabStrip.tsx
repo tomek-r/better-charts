@@ -1,7 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { useStore } from 'zustand';
+import { useBridgeSessionStores } from '../bridge/BridgeSessionProvider';
 import { useBridgeAccountSelector, useBridgeMarketSelector } from '../bridge/bridgeSelectors';
 import { accountIdentityKey } from '../bridge/lastChartSelection/lastChartSelection';
 import { useChartTabActions, useChartTabs } from '../open-charts/chartTabs';
+import { useActiveChart } from '../open-charts/OpenChartsProvider';
 import { useSymbolSearchControls } from '../symbol-search/SymbolSearchProvider';
 import { ChartTab, type ChartTabControls } from './ChartTab';
 import { readTabGeometry } from './tabBarGeometry';
@@ -21,15 +31,21 @@ function arrowStepOf(key: string): number {
 
 interface ChartTabStripProps {
   readonly shownTabId: string;
+  readonly className: string;
+  readonly windowControls?: ReactNode;
 }
 
-export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
+export function ChartTabStrip({ shownTabId, className, windowControls }: ChartTabStripProps) {
   const tabs = useChartTabs();
   const tabActions = useChartTabActions();
+  const activeChart = useActiveChart();
+  const stores = useBridgeSessionStores();
   const liveSymbol = useBridgeMarketSelector((market) => market.snapshot.symbol);
+  const pendingSymbol = useStore(stores.market, (state) => state.historyWaitSymbol);
   const accountKey = useBridgeAccountSelector((account) =>
     accountIdentityKey(account?.accountLogin, account?.brokerServer),
   );
+  const activeSymbol = liveSymbol || pendingSymbol || activeChart.session.selection.load(accountKey)?.symbol;
   const { openSearch } = useSymbolSearchControls();
   const [renamingTabId, setRenamingTabId] = useState<string | undefined>(undefined);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -153,12 +169,12 @@ export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
     };
 
   return (
-    <div className="chart-tab-bar">
+    <div className={className} data-tauri-drag-region="">
       <div ref={listRef} className="chart-tab-list" role="tablist" aria-label="Chart tabs">
         {tabs.map((tab, index) => (
           <ChartTab
             key={tab.groupId}
-            label={tabLabel(tab, tab.groupId === shownTabId ? liveSymbol : undefined, accountKey)}
+            label={tabLabel(tab, tab.groupId === shownTabId ? activeSymbol : undefined, accountKey)}
             shown={tab.groupId === shownTabId}
             closeShown={tabs.length > 1}
             editedName={tab.groupId === renamingTabId ? (tab.name ?? '') : undefined}
@@ -174,6 +190,8 @@ export function ChartTabStrip({ shownTabId }: ChartTabStripProps) {
       <button type="button" className="chart-tab-add" aria-label="New tab" onClick={() => openSearch('newTab')}>
         +
       </button>
+      <div className="chart-tab-drag-spacer" data-tauri-drag-region="" />
+      {windowControls}
     </div>
   );
 }
