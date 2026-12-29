@@ -78,9 +78,6 @@ export function createSavedBarsPicture({
     ) {
       preloadedSavedBarsRef.current = undefined;
       const controller = chart.current;
-      if (savedBarsShown() && controller !== null && controller.getData().length > 0) {
-        return;
-      }
       if (preloaded.bars.length > 0 && isStillWanted() && controller !== null && controller.getData().length === 0) {
         paintSavedBarsPicture(controller, window, preloaded.bars, setSavedBarsShown);
       }
