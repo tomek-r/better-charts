@@ -620,6 +620,8 @@ saved there.
   closed by mouse and keyboard; the last one stays. Visited tabs stay mounted and live in the bridge up to the
   eight-chart cap (evicting the least-recently-used hidden tab when another tab would push past eight charts), so
   switching between cached tabs is instant with no reload of bars, ticks, drawings or indicators.
+  A hidden tab's charts keep receiving prices but draw each bar once, when it closes, and draw the newest
+  price in one step when the tab returns.
 - **Closed charts keep their work.** Closing a tab deletes no drawing or setting. A chart that opens a symbol
   it has nothing saved for takes over the drawings and settings, indicators included, of the most recently
   closed chart that has some for that account and symbol. They move, so they are restored once, and an open or
