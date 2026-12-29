@@ -44,7 +44,8 @@ import { ChartIndicators } from '../indicators/chartIndicators';
 import { IndicatorSelection } from '../indicators/indicatorSelection';
 import type { IndicatorLegendCommands } from '../legend/indicatorLegend';
 import { ChartLiveBars } from './chartLiveBars';
-import { HiddenChartUpdates, type LiveQuote } from './hiddenChartUpdates';
+import { ChartHostCanvases } from './chartHostCanvases';
+import { createHiddenChartUpdates, type HiddenChartUpdates } from './hiddenChartUpdates';
 import type { ChartTypeBarSource } from '../bars/chartTypeBars';
 import { createChartTypeBars } from './chartTypeWiring';
 
@@ -62,7 +63,7 @@ export class ChartController {
   private readonly primitive: WorkspacePrimitive;
   /** The empty host series the drawings paint from, one per run of them, placed among the pane's series. */
   private readonly stacking: PricePaneStacking;
-  private readonly observer: ResizeObserver;
+  private readonly hostCanvases: ChartHostCanvases;
   readonly footprints: ChartFootprintView; // the style's columns and the legend notice of what its ticks miss
   // The legend it sits in and the broker clock its dates are read in, with the countdown tag that counts the
   // same clock and the room the footprint style's columns need: one unit, because each of them reports the
@@ -92,15 +93,7 @@ export class ChartController {
   private removed = false;
   private readonly appearance: ChartAppearanceController;
   private readonly liveBars: ChartLiveBars;
-  // The live bars and price lines are assigned in the constructor, so these draws read them when called.
-  private drawLiveBar = (candle: Candle): void => this.liveBars.update(candle);
-  private drawQuote = ({ ask, bid, clockMoved }: LiveQuote): void => {
-    const priceChanged = this.priceLines.setBidAsk(ask, bid);
-    if (priceChanged || clockMoved) {
-      this.scales.syncCountdown();
-    }
-  };
-  private readonly liveUpdates = new HiddenChartUpdates({ candle: this.drawLiveBar, quote: this.drawQuote });
+  private readonly liveUpdates: HiddenChartUpdates;
   private readonly view: ViewportController;
   private readonly tools: ChartToolSet;
   /** Pointer and selection commands for the active tool; the same tool set, narrowed to what input routing needs. */
@@ -224,15 +217,15 @@ export class ChartController {
     this.scales = parts.scales;
     this.appearance = parts.appearance;
     this.liveBars = parts.liveBars;
+    this.liveUpdates = createHiddenChartUpdates(this.liveBars, this.priceLines, this.scales);
     this.zoom = parts.zoom;
     this.syncedView = parts.syncedView;
     this.quoteOverlay = parts.quoteOverlay;
     this.onRefreshTheme = parts.refreshTheme;
     this.primitive = new WorkspacePrimitive(this, this.overlayState);
-    this.candles.attachPrimitive(this.primitive);
-    [this.priceTags, this.pointer.labels].forEach((primitive) => this.candles.attachPrimitive(primitive));
-    this.observer = new ResizeObserver(() => this.resize());
-    this.observer.observe(host);
+    [this.primitive, this.priceTags, this.pointer.labels].forEach((p) => this.candles.attachPrimitive(p));
+    const canvasEvents = { resized: () => this.resize(), restored: () => this.refreshOverlays() };
+    this.hostCanvases = new ChartHostCanvases(host, canvasEvents);
     this.resize();
     this.view.onViewportChanged = () => {
       this.history.requestIfNeeded();
@@ -251,8 +244,13 @@ export class ChartController {
     }
   }
 
-  /** Whether the chart is on screen; behind another tab it draws each bar once, when that bar closes. */
+  /**
+   * Whether the chart is on screen; behind another tab it draws each bar once, when that bar closes.
+   * The canvases are released while hidden and restored first on return, so a held bar that fails to
+   * draw cannot leave the chart blank.
+   */
   setVisible = (visible: boolean): void => {
+    this.hostCanvases.setVisible(visible);
     this.liveUpdates.setVisible(visible);
     this.devTestApiHandle?.setVisible(visible);
   };
@@ -541,8 +539,7 @@ export class ChartController {
     this.removed = true;
     this.tools.disposeTools();
     this.view.destroy();
-    this.observer.disconnect();
-    [this.liveBars, this.readouts, this.scaleControls].forEach((part) => part.destroy());
+    [this.hostCanvases, this.liveBars, this.readouts, this.scaleControls].forEach((part) => part.destroy());
     [this.pointer.labels, this.priceTags, this.primitive].forEach((p) => this.candles.detachPrimitive(p));
     [this.stacking, this.chartIndicators, this.chartTypeBars, this.data].forEach((part) => part.destroy());
     detachQuoteOverlay(this.quoteOverlay, { priceLines: this.priceLines, priceTags: this.priceTags });

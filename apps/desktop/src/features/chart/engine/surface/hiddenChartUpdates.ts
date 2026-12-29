@@ -1,4 +1,7 @@
 import type { Candle } from '../../../../shared/bridge/types';
+import type { PriceLineController } from '../quotes/priceLineController';
+import type { ChartLiveBars } from './chartLiveBars';
+import type { ChartScalesPresenter } from './chartScalesPresenter';
 
 /** One live quote's prices, and whether the broker clock moved since the chart last drew a quote. */
 export interface LiveQuote {
@@ -92,4 +95,21 @@ export class HiddenChartUpdates {
     }
     return { ...quote, clockMoved: true };
   }
+}
+
+/** A chart's hidden updates, drawn through its live bars, price lines and countdown. */
+export function createHiddenChartUpdates(
+  liveBars: ChartLiveBars,
+  priceLines: PriceLineController,
+  scales: ChartScalesPresenter,
+): HiddenChartUpdates {
+  return new HiddenChartUpdates({
+    candle: (candle) => liveBars.update(candle),
+    quote: ({ ask, bid, clockMoved }) => {
+      const priceChanged = priceLines.setBidAsk(ask, bid);
+      if (priceChanged || clockMoved) {
+        scales.syncCountdown();
+      }
+    },
+  });
 }
