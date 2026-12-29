@@ -8,7 +8,7 @@
   "coverageAnalysis": "perTest",
   "ignoreStatic": true,
   "mutate": ["src/**/*.{ts,tsx}", "!src/**/*.d.ts"],
-  "ignorePatterns": ["dist", ".e2e-bundle", "test-results", "playwright-report", "reports"],
+  "ignorePatterns": ["dist", ".e2e-bundle", "test-results", "playwright-report", "reports", "src-tauri"],
   "reporters": ["html", "json", "clear-text", "progress-append-only"],
   "clearTextReporter": {
     "logTests": false,

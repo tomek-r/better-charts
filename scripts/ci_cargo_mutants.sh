@@ -28,8 +28,14 @@ stop_progress() {
 }
 trap stop_progress EXIT
 
+# Prefer killing a runaway mutant test over the CI runner when Linux hits OOM.
 status=0
-cargo mutants "$@" || status=$?
+(
+  if [ -w /proc/self/oom_score_adj ]; then
+    echo 500 > /proc/self/oom_score_adj || true
+  fi
+  exec cargo mutants "$@"
+) || status=$?
 # 2 means survivors and 3 means timeouts, but 3 also hides survivors: only the list tells.
 case "$status" in 0 | 2 | 3) ;; *) exit "$status" ;; esac
 

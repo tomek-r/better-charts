@@ -237,15 +237,25 @@ struct CoveredWindow {
     to_ms: i64,
 }
 
+/// Maximum pages a test answers while draining a read's queued requests, so a mutated loop fails
+/// instead of spinning forever.
+const MAX_REMAINING_PAGES: usize = 64;
+
 /// Answers every page the chart's tick read queues after the one in flight.
 fn answer_remaining_pages(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
     feed: &[MarketTick],
 ) {
+    let mut answered = 0usize;
     while let Some(claimed) = claim_next_tick_request(state, &state.next_request_id, Instant::now())
     {
+        assert!(
+            answered < MAX_REMAINING_PAGES,
+            "remaining tick pages drained within {MAX_REMAINING_PAGES} requests"
+        );
         answer_awaited_page(state, events, &claimed.request_id, feed);
+        answered += 1;
     }
 }
 

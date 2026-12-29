@@ -51,6 +51,9 @@ const VARINT_PAYLOAD_BITS: u32 = 7;
 const VARINT_PAYLOAD_MASK: u8 = 0x7f;
 const VARINT_CONTINUATION: u8 = 0x80;
 
+/// Maximum bytes an unsigned `u128` varint encodes in: `ceil(128 / 7)` at seven payload bits a byte.
+const MAX_VARINT_BYTES: usize = 19;
+
 /// One chunk of a hold's ticks, encoded in the order they were kept.
 pub(super) struct TickChunk {
     /// How many ticks the chunk encodes.
@@ -141,6 +144,16 @@ impl TickChunk {
         self.first_time_ms.get_or_insert(tick.time_ms);
         self.last_time_ms = Some(tick.time_ms);
         self.keep_override(index, tick);
+    }
+
+    /// Appends `ticks` to this chunk and seals it once it reaches [`CHUNK_MAX_TICKS`].
+    fn push_slice(&mut self, ticks: &[PricedTick]) {
+        for tick in ticks {
+            self.push(tick);
+        }
+        if self.len >= CHUNK_MAX_TICKS {
+            self.seal();
+        }
     }
 
     /// The instants and the prices of the ticks the chunk encodes, oldest first.
@@ -441,23 +454,20 @@ impl HeldTicks {
     /// holds room for, every full chunk is sealed, and the ticks past it open chunks of their own.
     pub(super) fn extend_from_priced(&mut self, ticks: &[PricedTick]) {
         let mut rest = ticks;
-        while !rest.is_empty() {
-            let room = self.newest_room();
-            if room == 0 {
-                self.chunks.push_back(TickChunk::new());
-                continue;
-            }
+        if let Some(chunk) = self.chunks.back_mut() {
+            let room = CHUNK_MAX_TICKS.saturating_sub(chunk.len());
             let taken = rest.len().min(room);
-            if let Some(chunk) = self.chunks.back_mut() {
-                for tick in &rest[..taken] {
-                    chunk.push(tick);
-                }
-                if chunk.len() >= CHUNK_MAX_TICKS {
-                    chunk.seal();
-                }
+            if taken > 0 {
+                chunk.push_slice(&rest[..taken]);
+                self.total_len += taken;
+                rest = &rest[taken..];
             }
-            self.total_len += taken;
-            rest = &rest[taken..];
+        }
+        for piece in rest.chunks(CHUNK_MAX_TICKS) {
+            let mut chunk = TickChunk::new();
+            chunk.push_slice(piece);
+            self.total_len += piece.len();
+            self.chunks.push_back(chunk);
         }
     }
 
@@ -521,14 +531,6 @@ impl HeldTicks {
     pub(super) fn overrides_len(&self) -> usize {
         self.chunks.iter().map(|chunk| chunk.overrides.len()).sum()
     }
-
-    /// How many ticks the newest chunk still holds room for, and none while the hold has no chunk, so
-    /// the tick that needs room opens one.
-    fn newest_room(&self) -> usize {
-        self.chunks
-            .back()
-            .map_or(0, |chunk| CHUNK_MAX_TICKS.saturating_sub(chunk.len()))
-    }
 }
 
 /// Whether a trade quotes the very price its tick does: the same number at the same scale, so the
@@ -584,7 +586,7 @@ fn time_delta_i64(delta: i128) -> i64 {
 /// Appends `value` to `bytes` as an unsigned varint: seven bits a byte, the top bit set while more
 /// bytes follow.
 fn push_varint(mut value: u128, bytes: &mut Vec<u8>) {
-    loop {
+    for _ in 0..MAX_VARINT_BYTES {
         let payload = u8::try_from(value & u128::from(VARINT_PAYLOAD_MASK)).unwrap_or_default();
         value >>= VARINT_PAYLOAD_BITS;
         if value == 0 {
