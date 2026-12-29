@@ -216,6 +216,7 @@ mod tests {
             "the page carries the id the slot awaits it under"
         );
 
+        drop(state);
         fs::remove_dir_all(&directory).expect("the temporary folder should be removable");
     }
 
@@ -233,6 +234,7 @@ mod tests {
             "a read of the feed's own ticks never comes from the store"
         );
 
+        drop(state);
         fs::remove_dir_all(&directory).expect("the temporary folder should be removable");
     }
 
@@ -250,6 +252,7 @@ mod tests {
             "a page of counted trades never comes from the store"
         );
 
+        drop(state);
         fs::remove_dir_all(&directory).expect("the temporary folder should be removable");
     }
 }

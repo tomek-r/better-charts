@@ -282,6 +282,7 @@ mod priced_tests {
         let page = answered.expect("the store answers the read it kept the page for");
         assert_eq!(page.priced.len(), 2, "every kept tick is priced");
 
+        drop(store);
         fs::remove_dir_all(&directory).expect("the temporary folder should be removable");
     }
 }
