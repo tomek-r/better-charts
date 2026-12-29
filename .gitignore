@@ -19,6 +19,8 @@ apps/desktop/.e2e-bundle/
 # Mutation testing
 apps/desktop/.stryker-tmp/
 apps/desktop/reports/
+mutants.out/
+mutants.out.old/
 
 # Tauri
 apps/desktop/src-tauri/gen/
