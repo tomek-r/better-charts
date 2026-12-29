@@ -94,12 +94,9 @@ export class ChartController {
   private readonly liveBars: ChartLiveBars;
   // The live bars and price lines are assigned in the constructor, so these draws read them when called.
   private drawLiveBar = (candle: Candle): void => this.liveBars.update(candle);
-  private drawQuote = ({ ask, bid, snapshot }: LiveQuote): void => {
+  private drawQuote = ({ ask, bid, clockMoved }: LiveQuote): void => {
     const priceChanged = this.priceLines.setBidAsk(ask, bid);
-    if (snapshot) {
-      this.readouts.setQuoteClock(snapshot);
-    }
-    if (priceChanged || snapshot !== undefined) {
+    if (priceChanged || clockMoved) {
       this.scales.syncCountdown();
     }
   };
@@ -467,9 +464,17 @@ export class ChartController {
   }
   /** Re-applies theme-sensitive palette colors across chart overlays, masks, and axis primitives. */
   refreshTheme = (): void => this.onRefreshTheme();
-  /** Applies one live quote at once while visible; a hidden chart holds only the newest one. */
-  applyQuote = (ask: number | undefined, bid: number | undefined, quote?: QuoteSnapshot): void =>
-    this.liveUpdates.quote({ ask, bid, snapshot: quote });
+  /**
+   * Applies one live quote. The broker clock stamps it the moment it arrives, visible or hidden,
+   * because the clock counts from then; the prices draw at once while visible, and a hidden chart
+   * holds only the newest.
+   */
+  applyQuote = (ask: number | undefined, bid: number | undefined, quote?: QuoteSnapshot): void => {
+    if (quote) {
+      this.readouts.setQuoteClock(quote);
+    }
+    this.liveUpdates.quote({ ask, bid, clockMoved: quote !== undefined });
+  };
   /** The quote's prices alone, on the same hot path as applyQuote: an unchanged pair repaints nothing. */
   setBidAskPrices = (ask?: number, bid?: number): void => this.applyQuote(ask, bid);
   setQuoteClock(quote?: QuoteSnapshot): void {

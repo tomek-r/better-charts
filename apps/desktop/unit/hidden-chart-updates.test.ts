@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import type { Candle, QuoteSnapshot } from '../src/shared/bridge/types';
+import type { Candle } from '../src/shared/bridge/types';
 import { HiddenChartUpdates, type LiveQuote } from '../src/features/chart/engine/surface/hiddenChartUpdates';
 
 const BAR_TIME_MS = 1_710_000_000_000;
@@ -16,10 +16,7 @@ const candleAt = (timeMs: number, close: string): Candle => ({
   realVolume: 7,
 });
 
-const quoteOf = (ask: number, bid: number, snapshot?: QuoteSnapshot): LiveQuote => ({ ask, bid, snapshot });
-
-const snapshotAt = (timeMs: number): QuoteSnapshot =>
-  ({ symbol: 'EURUSD', timeMs, bid: '1.0854', ask: '1.0855' }) as unknown as QuoteSnapshot;
+const quoteOf = (ask: number, bid: number, clockMoved = false): LiveQuote => ({ ask, bid, clockMoved });
 
 const setUp = () => {
   const drawnCandles: Candle[] = [];
@@ -128,26 +125,26 @@ test('discardCandle leaves nothing to draw', () => {
   expect(drawnCandles).toEqual([]);
 });
 
-test('a price-only quote keeps the held snapshot', () => {
+test('a held quote keeps the clock moved while later quotes carry only their prices', () => {
   const { updates, drawnQuotes } = setUp();
   updates.setVisible(false);
-  const snapshot = snapshotAt(BAR_TIME_MS);
-  updates.quote(quoteOf(1.0855, 1.0854, snapshot));
+  updates.quote(quoteOf(1.0855, 1.0854, true));
 
   updates.quote(quoteOf(1.0856, 1.0855));
   updates.setVisible(true);
 
-  expect(drawnQuotes).toEqual([quoteOf(1.0856, 1.0855, snapshot)]);
+  expect(drawnQuotes).toEqual([quoteOf(1.0856, 1.0855, true)]);
 });
 
-test('a quote with a snapshot replaces the held snapshot', () => {
+test('a quote held after the catch-up reports only its own clock move', () => {
   const { updates, drawnQuotes } = setUp();
   updates.setVisible(false);
-  updates.quote(quoteOf(1.0855, 1.0854, snapshotAt(BAR_TIME_MS)));
-  const newerSnapshot = snapshotAt(BAR_TIME_MS + BAR_INTERVAL_MS);
+  updates.quote(quoteOf(1.0855, 1.0854, true));
 
-  updates.quote(quoteOf(1.0856, 1.0855, newerSnapshot));
+  updates.setVisible(true);
+  updates.setVisible(false);
+  updates.quote(quoteOf(1.0856, 1.0855));
   updates.setVisible(true);
 
-  expect(drawnQuotes).toEqual([quoteOf(1.0856, 1.0855, newerSnapshot)]);
+  expect(drawnQuotes).toEqual([quoteOf(1.0855, 1.0854, true), quoteOf(1.0856, 1.0855)]);
 });

@@ -1,10 +1,10 @@
-import type { Candle, QuoteSnapshot } from '../../../../shared/bridge/types';
+import type { Candle } from '../../../../shared/bridge/types';
 
-/** One live quote with the broker clock snapshot that carried it, if any. */
+/** One live quote's prices, and whether the broker clock moved since the chart last drew a quote. */
 export interface LiveQuote {
   readonly ask: number | undefined;
   readonly bid: number | undefined;
-  readonly snapshot: QuoteSnapshot | undefined;
+  readonly clockMoved: boolean;
 }
 
 /** What draws a live update onto the chart. */
@@ -18,6 +18,8 @@ export interface LiveUpdateDraws {
  * drawing. While hidden it holds at most one forming candle and one quote:
  * a held bar draws once when the next bar opens, and the held candle and
  * quote draw in one step when the tab returns or its bars are read.
+ * The broker clock does not wait for that draw: it stamps a quote when the
+ * quote arrives, so a held quote only carries whether the clock moved.
  * Invariant: never more than one candle and one quote are held.
  */
 export class HiddenChartUpdates {
@@ -59,7 +61,7 @@ export class HiddenChartUpdates {
       this.draws.quote(quote);
       return;
     }
-    this.heldQuote = this.keepHeldSnapshot(quote);
+    this.heldQuote = this.holdQuote(quote);
   }
 
   /** Draws the held candle, if any, and holds none. */
@@ -83,12 +85,11 @@ export class HiddenChartUpdates {
     }
   }
 
-  /** Prices alone do not move the broker clock, so keep the held snapshot. */
-  private keepHeldSnapshot(quote: LiveQuote): LiveQuote {
-    const heldSnapshot = this.heldQuote?.snapshot;
-    if (quote.snapshot || !heldSnapshot) {
+  /** A clock that moved while the chart was hidden stays moved, whichever quote is held last. */
+  private holdQuote(quote: LiveQuote): LiveQuote {
+    if (!this.heldQuote?.clockMoved) {
       return quote;
     }
-    return { ...quote, snapshot: heldSnapshot };
+    return { ...quote, clockMoved: true };
   }
 }
