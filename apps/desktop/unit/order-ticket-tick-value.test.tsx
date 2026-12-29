@@ -135,6 +135,24 @@ async function expectNoExtraCommits(view: TickValueView, change: () => void): Pr
   expect(view.commits()).toBe(commitsBefore);
 }
 
+/** A risk-sized row whose broker preview confirms the 0.05 lot draft. */
+async function mountSettledRiskRow(): Promise<TickValueView> {
+  const view = await mountRiskSizedRow('money');
+  await view.rig.write(() => view.rig.stores.broker.setters.setRiskPreview(RISK_PREVIEW));
+  expect(view.text()).toBe('≈ 0.413 PLN');
+  return view;
+}
+
+/** One price tick as the risk runtime writes it: nothing confirms the draft, a new size is on its way. */
+async function startSizingRefresh(view: TickValueView): Promise<void> {
+  await view.rig.write(() => {
+    view.rig.stores.broker.setters.setRiskPreview(undefined);
+    view.rig.stores.broker.setters.setRiskProjection(undefined);
+    view.rig.stores.broker.setters.setRiskError(undefined);
+    view.rig.stores.broker.setters.setRiskLoading(true);
+  });
+}
+
 describe('OrderTicketTickValue', () => {
   let host: ReturnType<typeof createTauriHost>;
 
@@ -236,5 +254,65 @@ describe('OrderTicketTickValue', () => {
     const view = await mountRow(US100_INSTRUMENT, PLN_ACCOUNT);
 
     await expectNoExtraCommits(view, () => view.rig.stores.broker.setters.setRiskPreview(RISK_PREVIEW));
+  });
+
+  it('keeps the settled tick value while a new sizing is on its way', async () => {
+    const view = await mountSettledRiskRow();
+
+    await startSizingRefresh(view);
+
+    expect(view.text()).toBe('≈ 0.413 PLN');
+  });
+
+  it('shows the tick value of the volume a projection settles on', async () => {
+    const view = await mountSettledRiskRow();
+    await startSizingRefresh(view);
+
+    await view.rig.write(() => {
+      view.rig.stores.broker.setters.setRiskProjection({ ...RISK_PREVIEW, volume: '0.06' });
+      view.rig.stores.draft.setters.setOrderVolume('0.06');
+    });
+
+    expect(view.text()).toBe('≈ 0.4956 PLN');
+  });
+
+  it('keeps the settled tick value until the broker preview volume reaches the draft', async () => {
+    const view = await mountSettledRiskRow();
+
+    await view.rig.write(() => {
+      view.rig.stores.broker.setters.setRiskProjection(undefined);
+      view.rig.stores.broker.setters.setRiskLoading(false);
+      view.rig.stores.broker.setters.setRiskPreview({ ...RISK_PREVIEW, volume: '0.07' });
+    });
+
+    expect(view.text()).toBe('≈ 0.413 PLN');
+  });
+
+  it('keeps the dash of a failed sizing while the next sizing is on its way', async () => {
+    const view = await mountRiskSizedRow('money');
+    await view.rig.write(() => view.rig.stores.broker.setters.setRiskError('Margin exceeded'));
+    expect(view.text()).toBe('≈ — PLN');
+
+    await startSizingRefresh(view);
+
+    expect(view.text()).toBe('≈ — PLN');
+  });
+
+  it('shows a dash when the side changes during a sizing refresh', async () => {
+    const view = await mountSettledRiskRow();
+    await startSizingRefresh(view);
+
+    await view.rig.write(() => view.rig.stores.draft.setters.setRiskSide('sell'));
+
+    expect(view.text()).toBe('≈ — PLN');
+  });
+
+  it('shows a dash when the sizing is cleared without a refresh', async () => {
+    const view = await mountSettledRiskRow();
+    await startSizingRefresh(view);
+
+    await view.rig.write(() => view.rig.stores.broker.setters.setRiskLoading(false));
+
+    expect(view.text()).toBe('≈ — PLN');
   });
 });
