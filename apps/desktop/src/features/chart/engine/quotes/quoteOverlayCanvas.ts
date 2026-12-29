@@ -120,16 +120,16 @@ function syncCanvasSize(
   cssHeight: number,
   dpr: number,
 ): void {
-  if (size.cssWidth === cssWidth && size.cssHeight === cssHeight && size.dpr === dpr) {
-    return;
+  if (size.cssWidth !== cssWidth || size.cssHeight !== cssHeight || size.dpr !== dpr) {
+    size.cssWidth = cssWidth;
+    size.cssHeight = cssHeight;
+    size.dpr = dpr;
+    canvas.width = Math.round(cssWidth * dpr);
+    canvas.height = Math.round(cssHeight * dpr);
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
   }
-  size.cssWidth = cssWidth;
-  size.cssHeight = cssHeight;
-  size.dpr = dpr;
-  canvas.width = Math.round(cssWidth * dpr);
-  canvas.height = Math.round(cssHeight * dpr);
-  canvas.style.width = `${cssWidth}px`;
-  canvas.style.height = `${cssHeight}px`;
+  // A canvas emptied and restored behind this cache comes back with its transform reset.
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
