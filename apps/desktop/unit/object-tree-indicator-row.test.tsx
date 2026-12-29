@@ -17,7 +17,7 @@ import type { ChartController } from '../src/features/chart/engine/surface/chart
 import { createChartWorkspace, type ChartWorkspace } from '../src/features/chart/workspace/chartWorkspace';
 import { IndicatorSettingsProvider } from '../src/features/indicators/IndicatorSettingsProvider';
 import { IndicatorActionsMenuProvider } from '../src/features/indicators/indicatorActionsMenu/IndicatorActionsMenuProvider';
-import { CHART_INDICATOR_PLUGINS, type RegisteredChartIndicatorPlugin } from '../src/features/indicators/registry';
+import { findChartIndicatorPlugin, type RegisteredChartIndicatorPlugin } from '../src/features/indicators/registry';
 import { ObjectTreeIndicatorRow } from '../src/features/object-tree/ObjectTreeIndicatorRow';
 import { useLayerReorder } from '../src/features/object-tree/useLayerReorder';
 import { SideDrawerProvider } from '../src/features/side-drawers/SideDrawerProvider';
@@ -28,8 +28,12 @@ import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
 /** The instance id the row carries into the chart's selection and into the chart settings. */
 const SMA_INSTANCE_ID = 'sma-1';
 
-/** The registry's SMA plugin: the registry lists the plugins by title, and SMA is the fourth of them. */
-const SMA_PLUGIN: RegisteredChartIndicatorPlugin = CHART_INDICATOR_PLUGINS[3];
+/** The registry's SMA plugin, which the row is drawn with whichever place the registry lists it in. */
+const FOUND_SMA_PLUGIN = findChartIndicatorPlugin('sma');
+if (FOUND_SMA_PLUGIN === undefined) {
+  throw new Error('sma indicator plugin must be registered');
+}
+const SMA_PLUGIN: RegisteredChartIndicatorPlugin = FOUND_SMA_PLUGIN;
 
 /** The saved entry every case renders: an SMA whose settings leave the definition's defaults. */
 const SAVED_SMA: SavedIndicator = { instanceId: SMA_INSTANCE_ID, definitionId: 'sma', settings: {} };
