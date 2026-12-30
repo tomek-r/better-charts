@@ -248,11 +248,13 @@ export class ChartController {
   /**
    * Whether the chart is on screen; behind another tab it draws each bar once, when that bar closes.
    * The canvases are released while hidden and restored first on return, so a held bar that fails to
-   * draw cannot leave the chart blank.
+   * draw cannot leave the chart blank. The footprints held while the tab was hidden draw right after the
+   * bars they belong to, in the same frame.
    */
   setVisible = (visible: boolean): void => {
     this.hostCanvases.setVisible(visible);
     this.liveUpdates.setVisible(visible);
+    this.footprints.setVisible(visible);
     this.devTestApiHandle?.setVisible(visible);
   };
   /**

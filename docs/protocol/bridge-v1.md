@@ -2021,7 +2021,7 @@ Without the `chart_feeds` capability only the active chart has one. A change of 
 chart's symbol drops its feed, a new session drops every chart's, and a switch of
 the active chart drops none.
 
-Two camelCase Tauri events carry the answer. `chart-footprint`:
+Three camelCase Tauri events carry the answer. `chart-footprint`:
 
 ```json
 {
@@ -2042,7 +2042,7 @@ Two camelCase Tauri events carry the answer. `chart-footprint`:
 }
 ```
 
-`chartId` is the open chart the event belongs to, in both events. `bars` holds one
+`chartId` is the open chart the event belongs to, in all three events. `bars` holds one
 footprint per bar whose whole range a read covered, oldest
 first, and never a bar the read stopped inside: those are named, ascending, in
 `incomplete`, and `incompleteBefore` is the newest of them (`null` when the
@@ -2128,16 +2128,53 @@ bar:
 
 `bar` is `null` while the host holds no whole ticks for the forming bar: after a
 re-read that did not come back whole, and at the moment the chart leaves the bar
-behind to read it to its end. Neither event is published while the chart
+behind to read it to its end. No event is published while the chart
 footprint is off.
 
 On a tick-built interval (ticks, seconds or range) the host computes each drawn
-bar's footprint from the very ticks that built it and publishes both events named
-with the interval code as `timeframe` (for example `"T10"`, `"S5"` or `"R40"`)
-after every draw and when the footprint is turned on. `chart-footprint` then
-carries the closed bars only: `incomplete` is always empty and
-`incompleteBefore` always `null`. This is a desktop naming choice only; there is
-no wire change.
+bar's footprint from the very ticks that built it and names the interval code as
+`timeframe` (for example `"T10"`, `"S5"` or `"R40"`). While such a series is drawn
+the host reads no MT5 footprint for that chart: the ticks that built its bars are the
+only source of its footprints, the MT5 window's ticks are kept only while an observer
+of the active chart's ticks needs them, a quote queues no read under
+`chart-footprint` or `chart-footprint-live`, and stopping the tick interval reads
+the stored window again. A tick-built bar is always built of its whole ticks, so no
+bar is incomplete: `chart-footprint` carries the
+closed bars only, with `incomplete` always empty and `incompleteBefore` always
+`null`, and it goes out for the whole window after the opening draw, after a
+rebuilt series (a range chart that loaded older bars), when the footprint is
+turned on and when its settings change. A live draw that closes bars, and an
+older draw, publish `chart-footprint-closed` with only the bars they finished,
+right before `chart-footprint-forming`; the whole window goes out instead when
+the tick size or the settings are not the ones of the last `chart-footprint` of
+that chart.
+
+`chart-footprint-closed`:
+
+```json
+{
+  "chartId": "main", "symbol": "NAS100", "timeframe": "R40", "ticksPerRow": 12,
+  "bars": [
+    {
+      "openMs": 1769999940000, "volume": "real", "buyVolume": "12.5", "sellVolume": "9.0",
+      "buyTrades": 12, "sellTrades": 9,
+      "poc": 250001, "vah": 250004, "val": 249998,
+      "rows": [
+        {"row": 249998, "downPrice": "24999.8", "upPrice": "25000.0",
+         "buyVolume": "2.0", "sellVolume": "3.5", "buyTrades": 2,
+         "sellTrades": 3, "buyImbalance": false, "sellImbalance": false}
+      ]
+    }
+  ]
+}
+```
+
+`bars` holds one footprint per bar the draw finished, the same bar shape as
+`chart-footprint`, oldest first; a finished bar without a footprint is left out.
+A consumer merges the bars by `openMs` into the ones it holds, and it must listen
+to all three events before it turns the footprint on. MT5 timeframes publish only
+`chart-footprint` and `chart-footprint-forming`, as before. This is a desktop
+naming choice only; there is no wire change.
 
 ## Open charts (desktop, no wire change)
 

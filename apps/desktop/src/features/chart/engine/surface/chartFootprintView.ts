@@ -4,6 +4,7 @@ import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import type { BarFootprint } from '../barStyle/volumeFootprint/footprintData';
 import { FootprintTablePane, type FootprintTablePaneState } from '../barStyle/volumeFootprint/footprintTablePane';
 import { FootprintNotice, footprintNoticeText, type FootprintNotices } from '../legend/footprintNotice';
+import { HeldFootprints } from './heldFootprints';
 
 /** The one pane the summary table takes while it is shown. */
 const SHOWN_TABLE_PANE_COUNT = 1;
@@ -19,6 +20,8 @@ export class ChartFootprintView {
   private readonly notice: FootprintNotice;
   // The summary table's pane, shown while the style, its table and the bars all ask for it.
   private readonly table: FootprintTablePane;
+  // The footprints the host publishes, drawn at once while the chart is visible and held while it is hidden.
+  private readonly heldFootprints: HeldFootprints;
   // The text the notice last wrote, so a report the legend already carries costs it no write.
   private noticeText = '';
   // The appearance the host last set, whose summary table settings decide whether the table shows.
@@ -46,29 +49,34 @@ export class ChartFootprintView {
       priceDigits: () => barSeries.pricePrecision,
       intervalSeconds: () => barSeries.intervalSeconds,
     });
+    this.heldFootprints = new HeldFootprints({
+      footprints: (footprints) => this.drawFootprints(footprints),
+      formingFootprint: (footprint) => this.drawFormingFootprint(footprint),
+    });
   }
 
   /**
    * Draws the footprints the host published for the bars it read whole: the footprint style paints each
    * bar's columns from them, and every other style is left alone. A republish of the same footprints
-   * draws nothing new, so it reaches the series no further than the map it already holds.
+   * draws nothing new, so it reaches the series no further than the map it already holds. While the chart
+   * is hidden they are held until the chart is shown again.
    */
   setFootprints(footprints: readonly BarFootprint[]): void {
-    if (this.isRemoved()) {
-      return;
-    }
-    this.barSeries.setFootprints(footprints);
+    this.heldFootprints.footprints(footprints);
   }
 
   /**
    * Draws the footprint the host republished for its forming bar. The forming bar is the newest of the
-   * window, so the bar series writes that one point rather than every bar's columns again.
+   * window, so the bar series writes that one point rather than every bar's columns again. While the chart
+   * is hidden it is held beside the footprints already held.
    */
   setFormingFootprint(footprint: BarFootprint): void {
-    if (this.isRemoved()) {
-      return;
-    }
-    this.barSeries.setFormingFootprint(footprint);
+    this.heldFootprints.formingFootprint(footprint);
+  }
+
+  /** Draws the footprints held while the chart was hidden, once the chart is on screen again. */
+  setVisible(visible: boolean): void {
+    this.heldFootprints.setVisible(visible);
   }
 
   /** The legend notice of the newest bar the host read only part way in, hidden once it reads one whole. */
@@ -147,5 +155,21 @@ export class ChartFootprintView {
       return;
     }
     this.table.show(appearance);
+  }
+
+  /** Draws a whole set of footprints, unless the chart is already torn down. */
+  private drawFootprints(footprints: readonly BarFootprint[]): void {
+    if (this.isRemoved()) {
+      return;
+    }
+    this.barSeries.setFootprints(footprints);
+  }
+
+  /** Draws one forming bar's footprint, unless the chart is already torn down. */
+  private drawFormingFootprint(footprint: BarFootprint): void {
+    if (this.isRemoved()) {
+      return;
+    }
+    this.barSeries.setFormingFootprint(footprint);
   }
 }

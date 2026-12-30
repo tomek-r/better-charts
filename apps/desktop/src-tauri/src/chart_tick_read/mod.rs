@@ -27,9 +27,12 @@
 //! binds it to a symbol, queues the window each step names and hands every answered page back — so a
 //! page of the window a read it replaced asked for changes nothing.
 
+mod bar_trades;
 mod held_ticks;
 
 use std::collections::HashSet;
+
+pub(crate) use bar_trades::BarTrades;
 
 use held_ticks::{HeldTicks, TickChunk};
 use rust_decimal::Decimal;
@@ -38,7 +41,7 @@ use trading_core::quote_sessions::QuoteSchedule;
 use trading_core::tick_bars::{
     count_range_bars, count_range_bars_from_iter, extend_tick_bar_fold,
     extend_tick_bar_fold_without_trades, held_tick_bars, joined_tick_bars,
-    whole_range_bar_fold_from_iter, whole_range_bars_from_iter, whole_tick_bar_fold,
+    whole_range_bars_from_iter, whole_range_bars_with_trades, whole_tick_bar_fold,
     whole_tick_bar_fold_without_trades, whole_tick_bars, FormingBar, PricedTick, RangeSize,
     TickBar, TickBarFold, TickGrouping,
 };
@@ -154,11 +157,28 @@ impl DrawPhase {
 pub(crate) struct TickBarsDraw {
     pub(crate) phase: DrawPhase,
     pub(crate) bars: Vec<TickBar>,
-    /// One entry per bar, the trades of the ticks each bar groups, oldest first. For a `Live` draw
-    /// the first entry holds only the trades the live ticks added to the chart's former newest bar,
-    /// whose earlier trades earlier draws carried.
-    pub(crate) bar_trades: Vec<Vec<FootprintTick>>,
+    /// One entry per bar, the trades of the ticks each bar groups, oldest first, each bar's trades
+    /// kept encoded; a fold that kept no trade keeps an empty list. For a `Live` draw the first
+    /// entry holds only the trades the live ticks added to the chart's former newest bar, whose
+    /// earlier trades earlier draws carried.
+    pub(crate) bar_trades: Vec<BarTrades>,
     pub(crate) more: bool,
+}
+
+#[cfg(test)]
+impl TickBarsDraw {
+    /// The trades of every bar as vectors, oldest first: the trades the cases compare with the
+    /// ticks the bars fold.
+    pub(crate) fn raw_bar_trades(&self) -> Vec<Vec<FootprintTick>> {
+        self.bar_trades.iter().map(BarTrades::to_vec).collect()
+    }
+}
+
+/// The bars of a range series and the trades each bar folds in, kept encoded.
+#[derive(Default)]
+struct RangeSeries {
+    bars: Vec<TickBar>,
+    bar_trades: Vec<BarTrades>,
 }
 
 /// What one answered page asks next: the bars to publish, the window to queue, or both.
@@ -587,19 +607,31 @@ impl ChartTickRead {
 
     /// The range series `held` builds: the fold a range read that keeps no trade builds off the
     /// prices it holds alone — a range bar reads no trade, so no tick is materialized — and the fold
-    /// of the ticks, their trades included, of one that keeps them. `None` while the read draws
-    /// another grouping's bars.
-    fn range_series_fold(&self, held: &HeldTicks) -> Option<TickBarFold> {
-        let range = self.range_size()?;
-        if !self.keeps_trades() {
-            let bars = whole_range_bars_from_iter(held.iter_prices(), range);
-            return Some(TickBarFold {
-                bars,
-                bar_trades: Vec::new(),
-            });
+    /// of the ticks, their trades included and encoded, of one that keeps them. `None` while the
+    /// read draws another grouping's bars.
+    fn range_series_fold(&self, held: &HeldTicks) -> Option<RangeSeries> {
+        if self.keeps_trades() {
+            return self.range_series_with_trades(held);
         }
-        let fold = whole_range_bar_fold_from_iter(held.iter_priced(), range, true);
-        Some(fold)
+        let range = self.range_size()?;
+        let bars = whole_range_bars_from_iter(held.iter_prices(), range);
+        Some(RangeSeries {
+            bars,
+            bar_trades: Vec::new(),
+        })
+    }
+
+    /// The range series `held` builds with the trades each bar folds in kept encoded, bar by bar as
+    /// it folds: a rebuild of a range read's series spends the bytes its trades encode in, not the
+    /// whole trade a [`FootprintTick`] is. `None` while the read draws another grouping's bars.
+    fn range_series_with_trades(&self, held: &HeldTicks) -> Option<RangeSeries> {
+        let range = self.range_size()?;
+        let mut bar_trades = Vec::new();
+        let bars = whole_range_bars_with_trades(held.iter_priced(), range, |bar_index, trade| {
+            push_bar_trade(&mut bar_trades, bar_index, trade);
+        });
+        finish_bar_trades(&mut bar_trades, bars.len());
+        Some(RangeSeries { bars, bar_trades })
     }
 
     /// The bars `ticks` build whole, with the trades each folds in only while the read keeps them:
@@ -630,14 +662,13 @@ impl ChartTickRead {
         if !self.opened {
             return None;
         }
-        let range = self.range_size()?;
         // A rebuild keeps every trade its bars fold in, so the ticks the read holds stream back out
         // of the chunks they were kept in, which is what they were kept for.
-        let fold = whole_range_bar_fold_from_iter(self.held_oldest.iter_priced(), range, true);
+        let series = self.range_series_with_trades(&self.held_oldest)?;
         Some(TickBarsDraw {
             phase: DrawPhase::Opening,
-            bars: fold.bars,
-            bar_trades: fold.bar_trades,
+            bars: series.bars,
+            bar_trades: series.bar_trades,
             more: self.more(),
         })
     }
@@ -785,7 +816,7 @@ impl ChartTickRead {
         Some(TickBarsDraw {
             phase: DrawPhase::Live,
             bars: fold.bars,
-            bar_trades: fold.bar_trades,
+            bar_trades: encoded_bar_trades(fold.bar_trades),
             more: self.more(),
         })
     }
@@ -925,7 +956,7 @@ impl ChartTickRead {
                 // An `older` page puts bars in front of the newest one the chart already draws.
                 phase: DrawPhase::Older,
                 bars: joined.bars,
-                bar_trades: joined.bar_trades,
+                bar_trades: encoded_bar_trades(joined.bar_trades),
                 more: self.more(),
             }),
             next: None,
@@ -996,7 +1027,7 @@ impl ChartTickRead {
     /// The series the older range pages and the ticks the read holds build together: the pages join
     /// oldest first in front of `held_oldest`, which takes them in. The caller must publish the
     /// result with [`Self::rebuilt_draw`].
-    fn joined_range_series(&mut self) -> TickBarFold {
+    fn joined_range_series(&mut self) -> RangeSeries {
         let pages = std::mem::take(&mut self.older_range_pages);
         self.held_oldest.prepend_chunks(pages);
         self.range_series_fold(&self.held_oldest)
@@ -1005,7 +1036,7 @@ impl ChartTickRead {
 
     /// Publishes a joined range series as the one rebuilt draw that replaces the whole series the
     /// chart draws, its newest bar included.
-    fn rebuilt_draw(&mut self, joined: TickBarFold) -> TickBarsDraw {
+    fn rebuilt_draw(&mut self, joined: RangeSeries) -> TickBarsDraw {
         if let Some(oldest_tick_ms) = self.held_oldest.first_time_ms() {
             self.oldest_tick_ms = oldest_tick_ms;
         }
@@ -1080,8 +1111,8 @@ impl ChartTickRead {
         let (mut bars, mut bar_trades, mut held_oldest) = if self.is_range() {
             // A range series is path-dependent from its oldest tick, so an older page restarts it
             // from every tick the opening took: the read holds those ticks, trades and all.
-            let fold = self.range_series_fold(&pages).unwrap_or_default();
-            (fold.bars, fold.bar_trades, pages)
+            let series = self.range_series_fold(&pages).unwrap_or_default();
+            (series.bars, series.bar_trades, pages)
         } else {
             // Another read holds only the ticks of its oldest bar short, so it rebuilds every tick
             // its pages held from the chunks they were kept in.
@@ -1089,7 +1120,7 @@ impl ChartTickRead {
             let hold = held_tick_bars(&ticks, self.grouping, &self.schedule);
             (
                 hold.bars,
-                hold.bar_trades,
+                encoded_bar_trades(hold.bar_trades),
                 HeldTicks::from_priced(hold.oldest_ticks),
             )
         };
@@ -1098,7 +1129,7 @@ impl ChartTickRead {
             let found = held_oldest.to_priced_ticks();
             let folded = self.whole_fold(&found);
             bars = folded.bars;
-            bar_trades = folded.bar_trades;
+            bar_trades = encoded_bar_trades(folded.bar_trades);
             held_oldest.clear();
         }
         self.held_oldest = held_oldest;
@@ -1247,6 +1278,39 @@ impl ChartTickRead {
     fn more(&self) -> bool {
         !self.ended
     }
+}
+
+/// The encoded trades of the raw bar trades a fold kept: a fold that kept no trade at all keeps its
+/// empty list, which the draw carries as an empty one.
+fn encoded_bar_trades(raw_bar_trades: Vec<Vec<FootprintTick>>) -> Vec<BarTrades> {
+    raw_bar_trades
+        .into_iter()
+        .map(|trades| BarTrades::from(trades.as_slice()))
+        .collect()
+}
+
+/// Keeps `trade` in the `bar_index`-th bar's encoded trades, sealing the bar before it once the
+/// index moves on and giving every skipped bar an empty list.
+fn push_bar_trade(bar_trades: &mut Vec<BarTrades>, bar_index: usize, trade: FootprintTick) {
+    if bar_trades.len() <= bar_index {
+        if let Some(open_bar) = bar_trades.last_mut() {
+            open_bar.seal();
+        }
+        bar_trades.resize_with(bar_index, BarTrades::default);
+        bar_trades.push(BarTrades::default());
+    }
+    if let Some(trades) = bar_trades.get_mut(bar_index) {
+        trades.push(trade);
+    }
+}
+
+/// Seals the last bar's trades and gives every bar after it an empty list, so a series has one
+/// entry per bar and every bar's spare room handed back.
+fn finish_bar_trades(bar_trades: &mut Vec<BarTrades>, bar_count: usize) {
+    if let Some(last_bar) = bar_trades.last_mut() {
+        last_bar.seal();
+    }
+    bar_trades.resize_with(bar_count, BarTrades::default);
 }
 
 /// The forming bar `bars` leaves open, stamped with the newest tick's instant `newest_tick_ms`;
