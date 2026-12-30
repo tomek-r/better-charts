@@ -3,8 +3,11 @@
   position: absolute;
   /* The chart frame's popover layer, over every overlay it holds (see features/chart/chart-canvas.css). */
   z-index: var(--chart-popover-layer, 50);
+  display: flex;
+  flex-direction: column;
   width: max-content;
   max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px);
 }
 
 /* The shared menu normally hangs from its trigger; here the panel positions it. */
@@ -16,4 +19,16 @@
   width: 260px;
   max-width: 100%;
   box-sizing: border-box;
+}
+
+/* The menu scrolls, never the panel: the submenu is hung from the panel, so the overflow of the panel would cut a
+   submenu the menu opened. */
+.chart-anchored-panel > * {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* A separator is a 1px-high flex item with no content, so in a menu held to a height it would shrink to nothing. */
+.chart-anchored-panel > .ticket-menu > * {
+  flex-shrink: 0;
 }
