@@ -30,6 +30,9 @@ use crate::bridge::live_ticks::{LiveTickStream, MAX_STREAM_TICKS};
 use crate::chart_tick_read::{ChartTickRead, DrawPhase, CHART_READ_PAGE_TICKS};
 use crate::tick_store::profiled_blocks;
 
+#[cfg(target_os = "linux")]
+mod footprint_memory;
+
 /// The chart symbol every synthetic tick quotes.
 const SYMBOL: &str = "US100.pro";
 /// The symbol's tick size as the wire carries it.
