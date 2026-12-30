@@ -1,25 +1,22 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   EURUSD_GROUP_ID,
+  THREE_TAB_LABELS,
+  TWO_CHART_USDJPY_LABEL,
   chartTab,
+  closeTab,
   closeTabButton,
+  expectTabLabels,
   openThreeTabs,
   pickInSearch,
-  tabLabels,
 } from './helpers/chartTabsPage';
 import { stubInvocations } from './helpers/tauriStub';
 
 const EURUSD = 'EURUSD';
 const GBPUSD = 'GBPUSD';
 const NAS100 = 'NAS100';
-const TWO_CHART_USDJPY_LABEL = 'USDJPY · 2';
-const THREE_TAB_LABELS = [EURUSD, GBPUSD, TWO_CHART_USDJPY_LABEL];
 const RENAMED_TAB = 'Desk view';
 const TAB_NAME_FIELD = 'Tab name';
-
-async function expectTabLabels(page: Page, labels: readonly string[]): Promise<void> {
-  await expect.poll(() => tabLabels(page)).toEqual(labels);
-}
 
 async function expectHeading(page: Page, symbol: string): Promise<void> {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(symbol);
@@ -39,8 +36,8 @@ async function renameTab(page: Page, label: string, name: string): Promise<void>
 test.beforeEach(({ page }) => openThreeTabs(page));
 
 test('one tab has no close button', async ({ page }) => {
-  await closeTabButton(page, TWO_CHART_USDJPY_LABEL).click();
-  await closeTabButton(page, GBPUSD).click();
+  await closeTab(page, TWO_CHART_USDJPY_LABEL);
+  await closeTab(page, GBPUSD);
   await expectTabLabels(page, [EURUSD]);
   await expect(closeTabButton(page, EURUSD)).toHaveCount(0);
 });
@@ -80,14 +77,14 @@ test('Ctrl+K and a pick change the chart and add no tab', async ({ page }) => {
 });
 
 test('closing the tab on screen shows its right neighbour', async ({ page }) => {
-  await closeTabButton(page, EURUSD).click();
+  await closeTab(page, EURUSD);
   await expectHeading(page, GBPUSD);
   await expect(chartTab(page, GBPUSD)).toHaveAttribute('aria-selected', 'true');
   await expectTabLabels(page, [GBPUSD, TWO_CHART_USDJPY_LABEL]);
 });
 
 test('closing another tab leaves the one on screen', async ({ page }) => {
-  await closeTabButton(page, GBPUSD).click();
+  await closeTab(page, GBPUSD);
   await expectHeading(page, EURUSD);
   await expect(chartTab(page, EURUSD)).toHaveAttribute('aria-selected', 'true');
   await expectTabLabels(page, [EURUSD, TWO_CHART_USDJPY_LABEL]);
