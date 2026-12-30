@@ -182,3 +182,8 @@
   outline: none;
   border-color: var(--color-muted-strong);
 }
+
+/* The menu covers the corner the button sits in: a press meant for the menu would close the chart. */
+.chart-pane:has(.chart-anchored-panel) .chart-pane-close {
+  visibility: hidden;
+}
