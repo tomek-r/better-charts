@@ -31,9 +31,12 @@ use super::{
     IndicatorTicksRequest, OutboundSlot, TickHistorySnapshot,
 };
 use crate::chart_footprint::events::{
-    FootprintChart, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
+    FootprintChart, CHART_FOOTPRINT_CLOSED_EVENT, CHART_FOOTPRINT_EVENT,
+    CHART_FOOTPRINT_FORMING_EVENT,
 };
-use crate::chart_footprint::tick_bars::{TickBarFootprintEvents, TickBarFootprints};
+use crate::chart_footprint::tick_bars::{
+    ClosedBarsChange, TickBarFootprintEvents, TickBarFootprints,
+};
 use crate::chart_tick_read::{
     chart_read_page_bound, frame_page_bound, open_ms_of, ChartTickRead, ReadStep, TickBarsDraw,
     TickWindow, MAX_PANE_BARS,
@@ -193,30 +196,32 @@ impl HeldChartTickRead {
     }
 
     /// Folds `draw` into the footprints and names the events to publish for it: the closed bars'
-    /// window when the draw changed them, and the forming bar when the draw holds bars. Nothing while
-    /// the footprint is off, the symbol has no tick size, or no settings stand.
+    /// window when the draw replaced every bar or the chart cannot merge the bars it finished into the
+    /// window it holds, those finished bars when it can, and the forming bar when the draw holds bars.
+    /// Nothing while the footprint is off, the symbol has no tick size, or no settings stand.
     fn footprint_events(
         &mut self,
         state: &BridgeState,
         draw: &mut TickBarsDraw,
     ) -> TickBarFootprintEvents {
-        let closed_changed = if self.stores_draw_trades(state) {
+        let closed_change = if self.stores_draw_trades(state) {
             self.footprints.apply_draw(draw)
         } else {
             // A range read whose footprint is off carries no trade to store, so nothing of this draw
             // is kept: the ticks the read holds rebuild the series' footprints when the footprint
             // turns on.
             self.footprints = TickBarFootprints::default();
-            false
+            ClosedBarsChange::Replaced
         };
         let Some((chart, settings)) = self.footprint_chart_settings(state) else {
             return TickBarFootprintEvents::default();
         };
-        TickBarFootprintEvents {
-            window: closed_changed.then(|| self.footprints.window_event(&chart, &settings)),
-            forming: (!draw.bars.is_empty())
-                .then(|| self.footprints.forming_event(&chart, &settings)),
-        }
+        let mut events = self
+            .footprints
+            .closed_bars_events(&closed_change, &chart, &settings);
+        events.forming =
+            (!draw.bars.is_empty()).then(|| self.footprints.forming_event(&chart, &settings));
+        events
     }
 
     /// Whether `draw`'s trades are stored at all: every draw of a read that draws other bars than a
@@ -808,7 +813,7 @@ pub(crate) fn drop_chart_tick_read(state: &BridgeState) {
 
 /// Publishes the bars one step draws and queues the page it asks next, with no read locked: the
 /// chart hears its bars before the wire hears the next window. The footprint events of the step go
-/// out with its bars, the closed window before the forming bar.
+/// out with its bars: the closed bars' window, then the bars a draw finished, then the forming bar.
 fn publish_step(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
@@ -839,10 +844,13 @@ fn queue_step_page(state: &BridgeState, key: &str, next: Option<ChartTickPage>, 
 }
 
 /// Publishes the footprint events one batch of tick-built bars carries: the closed bars' window, then
-/// the newest bar forming.
+/// the bars a draw finished, then the newest bar forming.
 fn publish_footprint_events(events: &Arc<dyn BridgeEvents>, footprints: TickBarFootprintEvents) {
     if let Some(window) = footprints.window {
         bridge_emit(events, CHART_FOOTPRINT_EVENT, window);
+    }
+    if let Some(closed) = footprints.closed {
+        bridge_emit(events, CHART_FOOTPRINT_CLOSED_EVENT, closed);
     }
     if let Some(forming) = footprints.forming {
         bridge_emit(events, CHART_FOOTPRINT_FORMING_EVENT, forming);
@@ -869,6 +877,7 @@ pub(crate) fn publish_tick_bar_footprints(state: &BridgeState, events: &Arc<dyn 
         };
         TickBarFootprintEvents {
             window: Some(held.footprints.window_event(&chart, &settings)),
+            closed: None,
             forming: Some(held.footprints.forming_event(&chart, &settings)),
         }
     };

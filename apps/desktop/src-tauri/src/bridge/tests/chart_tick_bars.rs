@@ -2,7 +2,9 @@
 //! reserved key, and publishes only the bars they build, so the frontend never takes the raw ticks.
 use super::common::{broker_symbol, RecordedEvents};
 use super::*;
-use crate::chart_footprint::events::{CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT};
+use crate::chart_footprint::events::{
+    CHART_FOOTPRINT_CLOSED_EVENT, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
+};
 use crate::chart_footprint::{self, ChartFootprintRequest, ChartFootprintRowSize};
 use crate::chart_tick_read::{CHART_READ_PAGE_TICKS, MAX_PANE_BARS, MILLISECONDS_PER_SECOND};
 use rust_decimal::Decimal;
@@ -1104,12 +1106,11 @@ fn showing_another_symbol_keeps_no_outgoing_read() {
 /// The `timeMs` of every bar of the chart-tick-bars opening this state published.
 fn opening_bar_times(recorded: &RecordedEvents) -> Vec<i64> {
     let published = recorded.named(CHART_TICK_BARS_EVENT);
-    let bars = published[0]["bars"]
-        .as_array()
-        .expect("the bars are a list");
-    bars.iter()
-        .map(|bar| bar["timeMs"].as_i64().expect("a bar names its time"))
-        .collect()
+    bar_times(
+        published[0]["bars"]
+            .as_array()
+            .expect("the bars are a list"),
+    )
 }
 
 #[test]
@@ -1213,8 +1214,27 @@ fn turning_the_footprint_on_publishes_the_footprints_of_the_drawn_tick_chart() {
     );
 }
 
-#[test]
-fn a_live_draw_after_the_opening_publishes_the_window_with_its_new_bars() {
+/// The `openMs` of every footprint bar in `bars`, oldest first.
+fn footprint_open_times(bars: &[serde_json::Value]) -> Vec<i64> {
+    bars.iter()
+        .map(|bar| {
+            bar["openMs"]
+                .as_i64()
+                .expect("a footprint bar names its open time")
+        })
+        .collect()
+}
+
+/// The `timeMs` of every bar of a chart tick draw in `bars`, oldest first.
+fn bar_times(bars: &[serde_json::Value]) -> Vec<i64> {
+    bars.iter()
+        .map(|bar| bar["timeMs"].as_i64().expect("a bar names its time"))
+        .collect()
+}
+
+/// A live chart whose footprint is on, its opening's pane drawn and the quote's live page answered:
+/// the opening published its window and the live draw published the bars it closed.
+fn footprint_chart_after_the_opening_quote() -> (BridgeState, Arc<RecordedEvents>) {
     let (state, recorded) = tick_chart_state();
     let events: Arc<dyn BridgeEvents> = recorded.clone();
     footprint_on(&state, &events);
@@ -1229,38 +1249,117 @@ fn a_live_draw_after_the_opening_publishes_the_window_with_its_new_bars() {
         "the chart's own quote is accepted"
     );
     let (request_id, _, _) = claim_live_tail_page(&state);
-    let live = live_feed(quote_time_ms);
-    answer_live_page(&state, &events, &request_id, &live);
+    answer_live_page(&state, &events, &request_id, &live_feed(quote_time_ms));
+    (state, recorded)
+}
+
+#[test]
+fn a_live_draw_after_the_opening_publishes_only_the_bars_it_closed() {
+    let (_state, recorded) = footprint_chart_after_the_opening_quote();
+
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    assert_eq!(windows.len(), 1, "the opening publishes its window once");
+    let window = &windows[0];
+    assert_eq!(window["symbol"], SYMBOL);
+    assert_eq!(window["timeframe"], INTERVAL);
+    let window_bars = window["bars"].as_array().expect("the bars are a list");
+    assert_eq!(
+        window_bars.len(),
+        CLOSED_PANE_BARS,
+        "every bar of the pane but the forming one"
+    );
+    let window_times = footprint_open_times(window_bars);
+
+    let closed_events = recorded.named(CHART_FOOTPRINT_CLOSED_EVENT);
+    assert_eq!(
+        closed_events.len(),
+        1,
+        "the live draw publishes only the bars it closed"
+    );
+    let closed = &closed_events[0];
+    assert_eq!(closed["symbol"], SYMBOL);
+    assert_eq!(closed["timeframe"], INTERVAL);
+    assert_eq!(
+        closed["ticksPerRow"], window["ticksPerRow"],
+        "the chart merges the closed bars into the window it holds"
+    );
+    let closed_bars = closed["bars"].as_array().expect("the bars are a list");
+    let closed_times = footprint_open_times(closed_bars);
 
     let tick_bars = recorded.named(CHART_TICK_BARS_EVENT);
     let live_draw = tick_bars.last().expect("the quote drew its bars");
     assert_eq!(live_draw["phase"], "live");
-    let live_bars = live_draw["bars"].as_array().expect("the bars are a list");
-    let live_newest_ms = live_bars.last().expect("the live draw holds bars")["timeMs"]
-        .as_i64()
-        .expect("a bar names its time");
+    let live_times = bar_times(live_draw["bars"].as_array().expect("the bars are a list"));
+    let (forming_open_ms, finished_live_times) =
+        live_times.split_last().expect("the live draw holds bars");
+    assert_eq!(
+        closed_times.as_slice(),
+        finished_live_times,
+        "the closed event names exactly the bars the live draw finished"
+    );
 
-    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    let mut held_times = window_times;
+    held_times.extend(closed_times);
     assert_eq!(
-        windows.len(),
-        2,
-        "the opening and the live draw each publish"
-    );
-    let second = &windows[1];
-    assert_eq!(second["symbol"], SYMBOL);
-    assert_eq!(second["timeframe"], INTERVAL);
-    let bars = second["bars"].as_array().expect("the bars are a list");
-    assert_eq!(
-        bars.len(),
+        held_times.len(),
         LIVE_CLOSED_BARS,
-        "the pane's forming bar and all but the live page's newest close"
+        "the pane's closed bars and the live page's close one window"
     );
+    assert!(
+        held_times.windows(2).all(|pair| pair[0] < pair[1]),
+        "the window's open times followed by the closed event's are distinct and ascending"
+    );
+
     let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
-    assert_eq!(forming.len(), 2);
+    assert_eq!(
+        forming.len(),
+        2,
+        "the opening and the live draw each publish one"
+    );
     assert_eq!(
         forming[1]["bar"]["openMs"].as_i64(),
-        Some(live_newest_ms),
+        Some(*forming_open_ms),
         "the live draw's last bar still forms"
+    );
+}
+
+#[test]
+fn the_window_and_the_closed_events_together_equal_the_window_a_later_enable_publishes() {
+    let (state, recorded) = footprint_chart_after_the_opening_quote();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+
+    let published_windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    let opening_window = published_windows
+        .first()
+        .expect("the opening published its window");
+    let opening_bars = opening_window["bars"]
+        .as_array()
+        .expect("the bars are a list");
+    let closed_events = recorded.named(CHART_FOOTPRINT_CLOSED_EVENT);
+    let closed_event = closed_events
+        .first()
+        .expect("the live draw published the bars it closed");
+    let closed_bars = closed_event["bars"]
+        .as_array()
+        .expect("the bars are a list");
+
+    footprint_on(&state, &events);
+
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    let whole_window = windows
+        .last()
+        .expect("turning the footprint on publishes the whole window");
+    let whole_bars = whole_window["bars"]
+        .as_array()
+        .expect("the bars are a list");
+    let merged: Vec<serde_json::Value> = opening_bars
+        .iter()
+        .chain(closed_bars.iter())
+        .cloned()
+        .collect();
+    assert_eq!(
+        whole_bars, &merged,
+        "nothing the chart merged differs from the whole set the host publishes"
     );
 }
 

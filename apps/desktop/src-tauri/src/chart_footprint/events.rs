@@ -1,5 +1,6 @@
 //! What the chart footprint publishes: the loaded window's complete bars as a read grows, the bars a
-//! read stopped inside, and the forming bar after each whole live re-read.
+//! read stopped inside, the forming bar after each whole live re-read, and — for a tick chart that
+//! already holds a window — only the bars its last draw finished.
 //!
 //! The window's event is published after every answered page of the read and once more when the read
 //! finishes, so the newest bars reach the chart after the first page instead of after the whole read:
@@ -20,6 +21,8 @@ use trading_core::footprint::{bar_footprint, BarFootprint, FootprintSettings};
 
 /// The event the loaded window's footprint is published on.
 pub(crate) const CHART_FOOTPRINT_EVENT: &str = "chart-footprint";
+/// The event the footprints of the bars a tick chart's draw finished are published on.
+pub(crate) const CHART_FOOTPRINT_CLOSED_EVENT: &str = "chart-footprint-closed";
 /// The event the forming bar's footprint is published on.
 pub(crate) const CHART_FOOTPRINT_FORMING_EVENT: &str = "chart-footprint-forming";
 
@@ -69,6 +72,22 @@ pub(crate) struct ChartFootprintFormingEvent {
     pub(crate) bar: Option<BarFootprint>,
 }
 
+/// The footprints of the bars a tick chart's draw finished, for a chart whose bars stand already.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChartFootprintClosedEvent {
+    /// The open chart the event belongs to.
+    pub(crate) chart_id: String,
+    pub(crate) symbol: String,
+    pub(crate) timeframe: String,
+    pub(crate) ticks_per_row: u32,
+    /// The finished bars' footprints, oldest first: only the bars the chart does not hold yet, so the
+    /// payload of a close carries the one bar it closed however deep the window is. A bar whose trades
+    /// the store no longer holds, and a bar the engine can row no level of (no tick size, no trade),
+    /// is left out.
+    pub(crate) bars: Vec<BarFootprint>,
+}
+
 impl ChartFootprintEvent {
     /// The loaded window's event for `bars`, and for the open times of the bars a read stopped
     /// inside, ascending.
@@ -103,6 +122,23 @@ impl ChartFootprintFormingEvent {
             timeframe: chart.timeframe.clone(),
             ticks_per_row: settings.ticks_per_row,
             bar,
+        }
+    }
+}
+
+impl ChartFootprintClosedEvent {
+    /// The finished bars' event for `bars`, oldest first: the footprints of the bars a draw closed.
+    pub(crate) fn new(
+        chart: &FootprintChart,
+        settings: &FootprintSettings,
+        bars: Vec<BarFootprint>,
+    ) -> Self {
+        Self {
+            chart_id: chart.chart_id.clone(),
+            symbol: chart.symbol.clone(),
+            timeframe: chart.timeframe.clone(),
+            ticks_per_row: settings.ticks_per_row,
+            bars,
         }
     }
 }

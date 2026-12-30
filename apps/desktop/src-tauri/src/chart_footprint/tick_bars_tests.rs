@@ -1,10 +1,12 @@
 //! The trades of every bar a chart tick read draws, and the footprints computed from them.
 
+use super::super::events::FootprintChart;
 use super::super::BarRange;
-use super::TickBarFootprints;
+use super::{ClosedBarsChange, TickBarFootprintEvents, TickBarFootprints};
 use crate::chart_tick_read::{DrawPhase, TickBarsDraw};
 use rust_decimal::Decimal;
-use trading_core::footprint::{FootprintSettings, FootprintTick, TickSide};
+use std::collections::BTreeMap;
+use trading_core::footprint::{BarFootprint, FootprintSettings, FootprintTick, TickSide};
 use trading_core::tick_bars::TickBar;
 
 /// The decimal `value` names.
@@ -19,6 +21,15 @@ const MINTICK: &str = "0.1";
 fn mintick() -> Decimal {
     dec(MINTICK)
 }
+
+/// The open chart the footprint events of these cases belong to.
+const CHART_ID: &str = "chart-1";
+
+/// The symbol the chart of these cases shows.
+const SYMBOL: &str = "NAS100";
+
+/// The interval the chart of these cases shows.
+const TIMEFRAME: &str = "tick";
 
 /// One buy trade of one at `price`, at `time_ms`.
 fn trade(time_ms: i64, price: &str) -> FootprintTick {
@@ -101,6 +112,89 @@ fn older_draw() -> TickBarsDraw {
     )
 }
 
+/// The draw of a live read that extends the forming bar at 103 and closes nothing.
+fn live_draw_of_103_alone() -> TickBarsDraw {
+    draw(
+        DrawPhase::Live,
+        vec![bar(103, "1.0")],
+        vec![vec![trade(103_001, "1.1")]],
+    )
+}
+
+/// The draw of a live read that extends the forming bar at 103 and opens the bar at 104.
+fn live_draw_closing_103() -> TickBarsDraw {
+    draw(
+        DrawPhase::Live,
+        vec![bar(103, "1.0"), bar(104, "1.0")],
+        vec![vec![trade(103_001, "1.1")], vec![trade(104_000, "1.0")]],
+    )
+}
+
+/// The chart the footprint events of these cases name, its bars rowed with `mintick`.
+fn chart_with(mintick: Decimal) -> FootprintChart {
+    FootprintChart {
+        chart_id: CHART_ID.to_owned(),
+        symbol: SYMBOL.to_owned(),
+        timeframe: TIMEFRAME.to_owned(),
+        mintick,
+    }
+}
+
+/// The chart the footprint events of these cases name, its bars rowed with [`mintick`].
+fn chart() -> FootprintChart {
+    chart_with(mintick())
+}
+
+/// The settings the footprints are computed with, `ticks_per_row` ticks to a row.
+fn settings_with(ticks_per_row: u32) -> FootprintSettings {
+    let mut rowed = settings();
+    rowed.ticks_per_row = ticks_per_row;
+    rowed
+}
+
+/// The footprint events the chart publishes for `draw`, as its tick read publishes them: the window or
+/// the bars the draw finished. The forming bar, which the read adds with the bars of its draw, is left
+/// out.
+fn publish_draw(footprints: &mut TickBarFootprints, draw: TickBarsDraw) -> TickBarFootprintEvents {
+    publish_draw_for(footprints, draw, &chart(), &settings())
+}
+
+/// The footprint events the chart named `chart` publishes for `draw`, its bars rowed with `settings`.
+fn publish_draw_for(
+    footprints: &mut TickBarFootprints,
+    mut draw: TickBarsDraw,
+    chart: &FootprintChart,
+    settings: &FootprintSettings,
+) -> TickBarFootprintEvents {
+    let change = footprints.apply_draw(&mut draw);
+    footprints.closed_bars_events(&change, chart, settings)
+}
+
+/// The footprints of a chart that has drawn [`opening`] and published its window, which the bars of a
+/// later draw merge into.
+fn footprints_holding_window() -> TickBarFootprints {
+    let mut footprints = TickBarFootprints::default();
+    let events = publish_draw(&mut footprints, opening());
+    assert!(
+        events.window.is_some(),
+        "an opening draw publishes the whole window, never the bars it finished"
+    );
+    footprints
+}
+
+/// The open times of `bars`, in the order the bars hold them.
+fn open_times(bars: &[BarFootprint]) -> Vec<i64> {
+    bars.iter().map(|bar| bar.open_ms).collect()
+}
+
+/// Merges `bars` into `held` by open time, as the chart merges a closed-bars event into the window it
+/// holds.
+fn merge_bars(held: &mut BTreeMap<i64, BarFootprint>, bars: Vec<BarFootprint>) {
+    for bar in bars {
+        held.insert(bar.open_ms, bar);
+    }
+}
+
 /// The open time of every closed footprint, in the order the footprints hold them.
 fn closed_open_ms(footprints: &mut TickBarFootprints) -> Vec<i64> {
     footprints
@@ -131,9 +225,9 @@ fn an_opening_draws_the_closed_footprints_and_the_forming_one() {
     let mut footprints = TickBarFootprints::default();
     assert!(footprints.is_empty(), "no draw has stored a bar yet");
 
-    let changed = footprints.apply_draw(&mut opening());
+    let change = footprints.apply_draw(&mut opening());
 
-    assert!(changed);
+    assert_eq!(change, ClosedBarsChange::Replaced);
     assert!(!footprints.is_empty());
     let closed = footprints.closed_footprints(mintick(), &settings());
     assert_eq!(
@@ -155,9 +249,13 @@ fn an_opening_draws_the_closed_footprints_and_the_forming_one() {
 fn a_live_draw_extends_the_forming_bar_and_closes_it() {
     let mut footprints = footprints_with_opening();
 
-    let changed = footprints.apply_draw(&mut live_draw());
+    let change = footprints.apply_draw(&mut live_draw());
 
-    assert!(changed, "the bar at 102 closed");
+    assert_eq!(
+        change,
+        ClosedBarsChange::Finished(vec![102_000]),
+        "the bar at 102 closed"
+    );
     let closed = footprints.closed_footprints(mintick(), &settings());
     assert_eq!(
         closed.iter().map(|bar| bar.open_ms).collect::<Vec<_>>(),
@@ -180,13 +278,13 @@ fn a_live_draw_of_the_forming_bar_alone_closes_nothing() {
     let mut footprints = footprints_with_opening();
     footprints.apply_draw(&mut live_draw());
 
-    let changed = footprints.apply_draw(&mut draw(
+    let change = footprints.apply_draw(&mut draw(
         DrawPhase::Live,
         vec![bar(103, "1.0")],
         vec![vec![trade(103_001, "1.1")]],
     ));
 
-    assert!(!changed, "no bar closed");
+    assert_eq!(change, ClosedBarsChange::Unchanged, "no bar closed");
     let forming = footprints
         .forming_footprint(mintick(), &settings())
         .expect("the bar at 103 still forms");
@@ -202,9 +300,13 @@ fn a_live_draw_of_the_forming_bar_alone_closes_nothing() {
 fn an_older_draw_puts_its_bars_in_front_of_the_closed_ones() {
     let mut footprints = footprints_with_opening();
 
-    let changed = footprints.apply_draw(&mut older_draw());
+    let change = footprints.apply_draw(&mut older_draw());
 
-    assert!(changed);
+    assert_eq!(
+        change,
+        ClosedBarsChange::Finished(vec![98_000, 99_000]),
+        "every bar of an older draw is closed"
+    );
     assert_eq!(
         closed_open_ms(&mut footprints),
         [98_000, 99_000, 100_000, 101_000]
@@ -215,13 +317,13 @@ fn an_older_draw_puts_its_bars_in_front_of_the_closed_ones() {
 fn a_rebuilt_draw_replaces_every_bar() {
     let mut footprints = footprints_with_opening();
 
-    let changed = footprints.apply_draw(&mut draw(
+    let change = footprints.apply_draw(&mut draw(
         DrawPhase::Rebuilt,
         vec![bar(200, "1.0"), bar(201, "1.0")],
         vec![vec![trade(200_000, "1.0")], vec![trade(201_000, "1.0")]],
     ));
 
-    assert!(changed);
+    assert_eq!(change, ClosedBarsChange::Replaced);
     assert_eq!(
         closed_open_ms(&mut footprints),
         [200_000],
@@ -416,5 +518,141 @@ fn trimming_a_single_bar_to_a_budget_of_one_keeps_every_trade() {
         footprints.total_trades(),
         3,
         "the one bar the chart still forms holds more trades than the budget and stays whole"
+    );
+}
+
+#[test]
+fn a_live_draw_that_closes_a_bar_publishes_only_that_bar() {
+    let mut footprints = footprints_holding_window();
+
+    let events = publish_draw(&mut footprints, live_draw());
+
+    assert!(
+        events.window.is_none(),
+        "the chart keeps the window it holds"
+    );
+    let closed = events.closed.expect("the bar at 102 closed");
+    assert_eq!(open_times(&closed.bars), [102_000]);
+    let finished = closed.bars.first().expect("the bar at 102 closed");
+    assert_eq!(finished.buy_trades, 2, "the bar holds both trades");
+    assert_eq!(closed.chart_id, CHART_ID);
+    assert_eq!(closed.symbol, SYMBOL);
+    assert_eq!(closed.timeframe, TIMEFRAME);
+    assert_eq!(closed.ticks_per_row, settings().ticks_per_row);
+    assert!(
+        events.forming.is_none(),
+        "the forming bar goes out with the bars of the draw, not with the finished ones"
+    );
+}
+
+#[test]
+fn an_older_draw_publishes_only_the_bars_it_added() {
+    let mut footprints = footprints_holding_window();
+
+    let events = publish_draw(&mut footprints, older_draw());
+
+    assert!(
+        events.window.is_none(),
+        "the chart keeps the window it holds"
+    );
+    let closed = events.closed.expect("the older draw closed its bars");
+    assert_eq!(open_times(&closed.bars), [98_000, 99_000]);
+}
+
+#[test]
+fn a_live_draw_that_closes_nothing_publishes_no_footprint_bar() {
+    let mut footprints = footprints_holding_window();
+    publish_draw(&mut footprints, live_draw());
+
+    let events = publish_draw(&mut footprints, live_draw_of_103_alone());
+
+    assert!(
+        events.window.is_none(),
+        "the window the chart holds stands as it was"
+    );
+    assert!(events.closed.is_none(), "no bar closed");
+}
+
+#[test]
+fn a_live_draw_after_other_settings_publishes_the_whole_window() {
+    let mut footprints = footprints_holding_window();
+    let row_settings = settings_with(2);
+
+    let events = publish_draw_for(&mut footprints, live_draw(), &chart(), &row_settings);
+
+    assert!(
+        events.closed.is_none(),
+        "a finished bar merges only into a window of the same settings"
+    );
+    let window = events.window.expect("the whole window again");
+    assert_eq!(window.ticks_per_row, row_settings.ticks_per_row);
+    assert_eq!(open_times(&window.bars), [100_000, 101_000, 102_000]);
+}
+
+#[test]
+fn a_live_draw_of_another_tick_size_publishes_the_whole_window() {
+    let mut footprints = footprints_holding_window();
+    let finer_chart = chart_with(dec("0.01"));
+
+    let events = publish_draw_for(&mut footprints, live_draw(), &finer_chart, &settings());
+
+    assert!(
+        events.closed.is_none(),
+        "a finished bar merges only into a window rowed with the same tick size"
+    );
+    let window = events.window.expect("the whole window again");
+    assert_eq!(open_times(&window.bars), [100_000, 101_000, 102_000]);
+}
+
+#[test]
+fn a_closed_bars_event_follows_the_window_the_other_settings_published() {
+    let mut footprints = footprints_holding_window();
+    let row_settings = settings_with(2);
+    publish_draw_for(&mut footprints, live_draw(), &chart(), &row_settings);
+    let closing_draw = live_draw_closing_103();
+
+    let events = publish_draw_for(&mut footprints, closing_draw, &chart(), &row_settings);
+
+    assert!(
+        events.window.is_none(),
+        "the chart holds the window those settings row"
+    );
+    let closed = events.closed.expect("the bar at 103 closed");
+    assert_eq!(open_times(&closed.bars), [103_000]);
+}
+
+#[test]
+fn a_live_draw_before_any_window_was_published_publishes_the_whole_window() {
+    let mut footprints = footprints_with_opening();
+
+    let events = publish_draw(&mut footprints, live_draw());
+
+    assert!(
+        events.closed.is_none(),
+        "no window reached the chart, so its bars merge into none"
+    );
+    let window = events.window.expect("no window reached the chart yet");
+    assert_eq!(open_times(&window.bars), [100_000, 101_000, 102_000]);
+}
+
+#[test]
+fn merging_the_opening_window_with_the_finished_bars_gives_the_closed_footprints() {
+    let mut footprints = TickBarFootprints::default();
+    let mut merged: BTreeMap<i64, BarFootprint> = BTreeMap::new();
+
+    let opening_events = publish_draw(&mut footprints, opening());
+    let window = opening_events.window.expect("the opening window");
+    merge_bars(&mut merged, window.bars);
+    let live_events = publish_draw(&mut footprints, live_draw());
+    let live_closed = live_events.closed.expect("the bar at 102");
+    merge_bars(&mut merged, live_closed.bars);
+    let older_events = publish_draw(&mut footprints, older_draw());
+    let older_closed = older_events.closed.expect("the bars at 98 and 99");
+    merge_bars(&mut merged, older_closed.bars);
+
+    assert_eq!(
+        merged.into_values().collect::<Vec<_>>(),
+        footprints.closed_footprints(mintick(), &settings()),
+        "the bars the chart merges by open time are the closed footprints of the store"
     );
 }

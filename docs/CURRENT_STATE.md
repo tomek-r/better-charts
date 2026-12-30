@@ -746,10 +746,17 @@ change. Nothing is published while the footprint is off, and a chart that has no
 one reads no tick. When the EA negotiates `tick_footprint_counts`, both reads ask for MT5's
 counted pages (per-price totals) instead of the raw ticks; an EA that does not keeps the
 raw tick path unchanged. On a tick-built interval (ticks, seconds or range) the host
-computes each drawn bar's footprint from the very ticks that built it and publishes
-`chart-footprint` (closed bars, nothing incomplete) and `chart-footprint-forming`
-named with the interval code as timeframe after every draw and when the footprint is
-turned on. It resolves the automatic row size from the bars of the opening (or
+computes each drawn bar's footprint from the very ticks that built it and names the
+interval code as timeframe (a tick-built bar is always built of its whole ticks, so
+nothing is incomplete). It publishes `chart-footprint` (closed bars) for the whole
+window after the opening draw, after a rebuilt series (a range chart that loaded older
+bars), when the footprint is turned on and when its settings change, and
+`chart-footprint-closed` with only the bars a live or an older draw finished, right
+before `chart-footprint-forming`; where the tick size or the settings differ from the
+last `chart-footprint` of that chart, the whole window goes out instead. A consumer
+merges the closed bars by `openMs` into the ones it holds and listens to all three
+events before it turns the footprint on; MT5 timeframes keep publishing only
+`chart-footprint` and `chart-footprint-forming`. It resolves the automatic row size from the bars of the opening (or
 rebuilt) draw without changing the MT5 window's row size. The newest, unfinished bar never
 counts towards an automatic row, and a range chart's row is a fifth of the range itself (Range
 400: 80 ticks) whatever the ATR length, because every finished range bar spans exactly its range:

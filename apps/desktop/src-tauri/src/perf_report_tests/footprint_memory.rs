@@ -6,7 +6,7 @@
 //! chart's window event with [`NARROW_TICKS_PER_ROW`] ticks a row. After each of the three phases
 //! it prints the elapsed time together with the resident and the peak memory the charts hold above
 //! the feed, so a later change to the tick read or the footprint bridge can be compared against
-//! these numbers. The window events it prints are the ones the live tail booked on its own: the
+//! these numbers. The closed-bar events it prints are the ones the live tail booked on its own: the
 //! history load's are dropped before the live phase starts.
 //!
 //! It is `#[ignore]`d, so a plain `cargo test` never runs it. Run it, built the way a user runs the
@@ -29,7 +29,9 @@ use super::{
     FIRST_TIME_MS, OLDER_BARS_WANTED, PANE_BARS, SYMBOL,
 };
 
-use crate::chart_footprint::events::{ChartFootprintEvent, FootprintChart};
+use crate::chart_footprint::events::{
+    ChartFootprintClosedEvent, ChartFootprintEvent, FootprintChart,
+};
 use crate::chart_footprint::tick_bars::TickBarFootprints;
 use crate::chart_tick_read::{
     ChartTickRead, ReadStep, TickBarsDraw, TickWindow, CHART_READ_PAGE_TICKS,
@@ -124,14 +126,14 @@ fn range_grouping() -> TickGrouping {
 }
 
 /// One footprint range chart: the tick read it draws from, the footprint bridge that keeps its
-/// bars, the closed bars the bridge last published, and what the window events the bridge emitted
-/// weigh.
+/// bars, the closed bars the bridge has published altogether, and what the closed-bar events the
+/// bridge emitted weigh.
 struct FootprintRangeChart {
     read: ChartTickRead,
     footprints: TickBarFootprints,
     closed_bars: usize,
-    window_events: usize,
-    window_event_bytes: usize,
+    closed_bar_events: usize,
+    closed_bar_event_bytes: usize,
 }
 
 impl FootprintRangeChart {
@@ -148,8 +150,8 @@ impl FootprintRangeChart {
             read,
             footprints: TickBarFootprints::default(),
             closed_bars: 0,
-            window_events: 0,
-            window_event_bytes: 0,
+            closed_bar_events: 0,
+            closed_bar_event_bytes: 0,
         };
         chart.read.set_collect_trades(true);
         chart.walk_history(feed, start_step, events);
@@ -227,17 +229,23 @@ impl FootprintRangeChart {
         step.next
     }
 
-    /// Feeds one draw through the footprint bridge the way the live desktop bridge does, booking
-    /// the window event the bridge closes bars with and serialising the forming event beside it.
+    /// Feeds one draw through the footprint bridge the way the live desktop bridge does: the bars
+    /// the draw closed publish either the closed-bars event the chart merges into the window it
+    /// holds or, where it holds no window of the same basis, the whole window, and the forming
+    /// event is serialised beside them.
     fn fold_draw(&mut self, draw: Option<TickBarsDraw>, events: &FootprintEventSource) {
         let Some(mut draw) = draw else {
             return;
         };
-        if self.footprints.apply_draw(&mut draw) {
-            let window_event = self
-                .footprints
-                .window_event(&events.chart, &events.settings);
-            self.book_window_event(&window_event);
+        let change = self.footprints.apply_draw(&mut draw);
+        let published =
+            self.footprints
+                .closed_bars_events(&change, &events.chart, &events.settings);
+        if let Some(window) = published.window.as_ref() {
+            self.book_window(window);
+        }
+        if let Some(closed) = published.closed.as_ref() {
+            self.book_closed_bars(closed);
         }
         let forming_event = self
             .footprints
@@ -245,13 +253,26 @@ impl FootprintRangeChart {
         let _forming_json = serialise_event(&forming_event);
     }
 
-    /// Serialises one closed-bar window event the way the bridge sends it and books the closed bars
-    /// it carries, the event and the bytes it serialises to.
-    fn book_window_event(&mut self, event: &ChartFootprintEvent) {
-        let json = serialise_event(event);
-        self.closed_bars = event.bars.len();
-        self.window_events += 1;
-        self.window_event_bytes += json.len();
+    /// Serialises one window event the way the bridge sends it and books the closed bars it
+    /// carries: the window is the whole closed set, so it sets the count the chart holds.
+    fn book_window(&mut self, window: &ChartFootprintEvent) {
+        let json = serialise_event(window);
+        self.closed_bars = window.bars.len();
+        self.book_closed_bar_event(json.len());
+    }
+
+    /// Serialises one closed-bars event the way the bridge sends it and books the bars it carries:
+    /// the chart merges them into the window it already holds, so they add to the bars held.
+    fn book_closed_bars(&mut self, closed: &ChartFootprintClosedEvent) {
+        let json = serialise_event(closed);
+        self.closed_bars += closed.bars.len();
+        self.book_closed_bar_event(json.len());
+    }
+
+    /// Books one emitted closed-bar event: the event itself and the bytes it serialised to.
+    fn book_closed_bar_event(&mut self, json_bytes: usize) {
+        self.closed_bar_events += 1;
+        self.closed_bar_event_bytes += json_bytes;
     }
 
     /// Recomputes the window event the bridge would emit for the rows the source carries.
@@ -259,14 +280,14 @@ impl FootprintRangeChart {
         let window_event = self
             .footprints
             .window_event(&events.chart, &events.settings);
-        self.book_window_event(&window_event);
+        self.book_window(&window_event);
     }
 
-    /// Drops the window events booked so far and the bytes they serialised to, keeping the closed
-    /// bars the chart holds.
-    fn reset_window_events(&mut self) {
-        self.window_events = 0;
-        self.window_event_bytes = 0;
+    /// Drops the closed-bar events booked so far and the bytes they serialised to, keeping the
+    /// closed bars the chart holds.
+    fn reset_closed_bar_events(&mut self) {
+        self.closed_bar_events = 0;
+        self.closed_bar_event_bytes = 0;
     }
 
     /// Streams the live tail into the chart, one [`LIVE_PAGE_TICKS`] page at a time: every page
@@ -360,17 +381,20 @@ fn print_phase(label: &str, elapsed: Duration, feed_bytes: usize) {
     print_row(label, elapsed, &note);
 }
 
-/// Prints the closed-bar window events the live tail booked on the charts, the closed bars the
-/// charts hold together and the JSON the events serialised to.
-fn print_window_events(charts: &[FootprintRangeChart], elapsed: Duration) {
-    let window_events: usize = charts.iter().map(|chart| chart.window_events).sum();
+/// Prints the closed-bar events the live tail booked, the closed bars the charts hold together and
+/// the JSON the events serialised to.
+fn print_closed_bar_events(charts: &[FootprintRangeChart], elapsed: Duration) {
+    let closed_bar_events: usize = charts.iter().map(|chart| chart.closed_bar_events).sum();
     let closed_bars: usize = charts.iter().map(|chart| chart.closed_bars).sum();
-    let window_event_bytes: usize = charts.iter().map(|chart| chart.window_event_bytes).sum();
+    let closed_bar_event_bytes: usize = charts
+        .iter()
+        .map(|chart| chart.closed_bar_event_bytes)
+        .sum();
     let note = format!(
-        "{window_events} window events, {closed_bars} closed bars, {:.1} MB of JSON",
-        mebibytes(window_event_bytes),
+        "{closed_bar_events} closed-bar events, {closed_bars} closed bars, {:.1} MB of JSON",
+        mebibytes(closed_bar_event_bytes),
     );
-    print_row("window events", elapsed, &note);
+    print_row("closed-bar events", elapsed, &note);
 }
 
 /// The priced feed of `tick_count` synthetic ticks, built one [`FEED_CHUNK_TICKS`] chunk at a
@@ -412,15 +436,15 @@ fn recount_window_events(charts: &mut [FootprintRangeChart], events: &FootprintE
     }
 }
 
-/// Drops the window events every chart booked so far, so the events the live tail books stand on
-/// their own.
-fn reset_charts_window_events(charts: &mut [FootprintRangeChart]) {
+/// Drops the closed-bar events every chart booked so far, so the events the live tail books stand
+/// on their own.
+fn reset_charts_closed_bar_events(charts: &mut [FootprintRangeChart]) {
     for chart in charts {
-        chart.reset_window_events();
+        chart.reset_closed_bar_events();
     }
 }
 
-/// Asserts that every chart holds more than one closed bar, the bars its window events publish.
+/// Asserts that every chart holds more than one closed bar, the bars its closed-bar events publish.
 fn assert_charts_drew_closed_bars(charts: &[FootprintRangeChart]) {
     for (index, chart) in charts.iter().enumerate() {
         let closed_bars = chart.closed_bars;
@@ -452,13 +476,13 @@ fn profile_five_range_footprint_charts_memory() {
     let mut charts = load_charts(&feed, &bridge_events);
     print_phase("history load", load_started.elapsed(), feed_bytes);
 
-    reset_charts_window_events(&mut charts);
+    reset_charts_closed_bar_events(&mut charts);
     reset_peak();
     let live_started = Instant::now();
     follow_live_charts(&mut charts, &feed, &bridge_events);
     let live_elapsed = live_started.elapsed();
     print_phase("live tail", live_elapsed, feed_bytes);
-    print_window_events(&charts, live_elapsed);
+    print_closed_bar_events(&charts, live_elapsed);
     assert_charts_drew_closed_bars(&charts);
 
     reset_peak();
