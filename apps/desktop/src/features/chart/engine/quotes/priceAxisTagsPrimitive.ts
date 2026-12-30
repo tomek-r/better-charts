@@ -35,8 +35,11 @@ export interface PriceAxisTagsState {
   bid?: number;
   /** The Last Price while its tag is drawn. */
   last?: number;
-  /** Which tag the countdown sits under; the Bid until the owner says the last price. */
-  countdownUnder?: QuoteSide;
+  /**
+   * Which price tag keeps its own price while the others stack around it; the Bid until the owner
+   * says the last price.
+   */
+  anchorSide?: QuoteSide;
   /** Whether the Bid and Ask tags are hidden; their prices are still handed in. */
   pairHidden?: boolean;
 }
@@ -189,18 +192,18 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
 
   /** Mirrors the prices in and reserves the width their tags need; answers whether anything moved. */
   private applyState(state: Readonly<PriceAxisTagsState>): boolean {
-    const countdownUnder = state.countdownUnder ?? 'bid';
+    const anchorSide = state.anchorSide ?? 'bid';
     const pairHidden = state.pairHidden === true;
     const changed =
       this.state.ask !== state.ask ||
       this.state.bid !== state.bid ||
       this.state.last !== state.last ||
-      this.countdownUnder() !== countdownUnder ||
+      this.anchorSide() !== anchorSide ||
       this.pairHidden() !== pairHidden;
     this.state.ask = state.ask;
     this.state.bid = state.bid;
     this.state.last = state.last;
-    this.state.countdownUnder = countdownUnder;
+    this.state.anchorSide = anchorSide;
     this.state.pairHidden = pairHidden;
     if (changed) {
       this.reserveAxisWidthForTags();
@@ -211,9 +214,9 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     return changed;
   }
 
-  /** Which tag the countdown sits under; the Bid until the owner says the last price. */
-  private countdownUnder(): QuoteSide {
-    return this.state.countdownUnder ?? 'bid';
+  /** Which price tag keeps its own price; the Bid until the owner says the last price. */
+  private anchorSide(): QuoteSide {
+    return this.state.anchorSide ?? 'bid';
   }
 
   /** Whether the Bid and Ask tags are hidden, their prices still handed in. */
@@ -262,7 +265,7 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     this.state.ask = undefined;
     this.state.bid = undefined;
     this.state.last = undefined;
-    this.state.countdownUnder = undefined;
+    this.state.anchorSide = undefined;
     this.state.pairHidden = undefined;
   }
 
@@ -287,19 +290,16 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
 
   /**
    * Axis coordinates of the quote's three prices, with the Ask and the Bid hidden while the Bid and
-   * ask setting hides their tags. A hidden pair still keeps the Bid's place while the countdown hangs
-   * under it and a Last Price is drawn, so the last tag clears the box the countdown fills.
+   * ask setting hides their tags: a hidden tag draws no box and so takes no room in the stack.
    */
   private tagCentres(): QuoteTagCentres {
-    const lastY = this.coordinateOf(this.state.last);
     const pairHidden = this.pairHidden();
-    const countdownUnder = this.countdownUnder();
-    const keepsBidPlace = pairHidden && lastY !== null && countdownUnder === 'bid';
     return {
       askY: pairHidden ? null : this.coordinateOf(this.state.ask),
-      bidY: pairHidden && !keepsBidPlace ? null : this.coordinateOf(this.state.bid),
-      lastY,
-      countdownUnder,
+      bidY: pairHidden ? null : this.coordinateOf(this.state.bid),
+      lastY: this.coordinateOf(this.state.last),
+      anchorSide: this.anchorSide(),
+      paneHeight: this.paneHeight,
     };
   }
 

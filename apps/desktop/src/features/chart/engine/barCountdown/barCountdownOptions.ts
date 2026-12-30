@@ -38,14 +38,17 @@ export interface BarCountdownState {
   newestBarSpan?: number;
   /** The symbol's strictly positive tick size in price units, used to measure a range bar's span in ticks. */
   tickSize?: number;
-  /** The Bid price, whose axis tag the countdown sits under unless `countdownUnder` names the last price. */
+  /** The Bid price, whose axis tag keeps its own price unless `anchorSide` names the last price. */
   anchorPrice?: number;
-  /** The other side of the spread, so the countdown can clear the Bid tag. */
+  /** The other side of the spread, so the countdown knows where the Ask tag is stacked. */
   askPrice?: number;
-  /** The Last Price while its tag is drawn, so the countdown clears the tag it hangs under. */
+  /** The Last Price while its tag is drawn, so the countdown knows where its tag is stacked. */
   lastPrice?: number;
-  /** Which axis tag the countdown sits under; the Bid until the owner says the last price. */
-  countdownUnder?: QuoteSide;
+  /**
+   * Which axis tag keeps its own price while the others stack around it; the Bid until the owner
+   * says the last price.
+   */
+  anchorSide?: QuoteSide;
   connected: boolean;
   /** History or timeframe load in flight: hide rather than show stale time. */
   suspended: boolean;

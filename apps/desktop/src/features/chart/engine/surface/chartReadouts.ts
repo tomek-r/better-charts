@@ -35,10 +35,10 @@ export interface ChartReadoutSeams {
   readonly indicators: Pick<ChartIndicators, 'hoveredBar' | 'setStatusLine' | 'seriesSource'>;
   /** The shown symbol, which the OHLC line names and the countdown tags. */
   readonly symbol: () => string;
-  /** The quote as the price axis draws it, which the countdown tag reads and sits under. */
-  readonly drawnQuote: () => QuotePrices;
-  /** Which quote tag the countdown hangs under, the Bid's or the last traded price's. */
-  readonly countdownUnder: () => QuoteSide;
+  /** The prices the countdown is placed from: the drawn quote, or only the last price while the pair labels hide. */
+  readonly countdownQuote: () => QuotePrices;
+  /** Which quote tag keeps its own price, the Bid's or the last traded price's. */
+  readonly anchorSide: () => QuoteSide;
   /** The bars a chart type draws, which close on a price move rather than at a time. */
   readonly chartTypeBars: () => ChartTypeBarSource;
   /** The pane the footprint style's zoom is written to. */
@@ -131,10 +131,10 @@ export class ChartReadouts {
       symbol: seams.symbol,
       timeframe: () => seams.data.timeframe,
       barTimeSeconds: () => seams.data.lastBar()?.time,
-      bid: () => seams.drawnQuote().bid,
-      ask: () => seams.drawnQuote().ask,
-      last: () => seams.drawnQuote().last,
-      countdownUnder: seams.countdownUnder,
+      bid: () => seams.countdownQuote().bid,
+      ask: () => seams.countdownQuote().ask,
+      last: () => seams.countdownQuote().last,
+      anchorSide: seams.anchorSide,
       newestBarTicks: () => seams.data.lastBar()?.volume,
       newestBarSpan: () => {
         const bar = seams.data.lastBar();

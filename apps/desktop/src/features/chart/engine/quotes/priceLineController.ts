@@ -58,7 +58,7 @@ export class PriceLineController {
   private lastPrice: ChartLastPriceAppearance = defaultChartScalesAppearance().lastPrice;
   /** The newest Heikin Ashi close while the price axis shows it, which the pair is drawn on; else undefined. */
   private drawnClose: number | undefined;
-  /** Whether the candles on screen are built from the last traded price, so the countdown sits under its tag. */
+  /** Whether the candles on screen are built from the last traded price, so its tag keeps its own price. */
   private candlesFollowLast = false;
   /** Repaints the overlay canvases the quote is drawn on; unset until the chart connects it. */
   private onQuoteOverlay?: () => void;
@@ -152,6 +152,19 @@ export class PriceLineController {
     return this.drawsLast() ? moved : { ask: moved.ask, bid: moved.bid };
   }
 
+  /**
+   * The prices the countdown is placed from: the drawn quote, except that while the Bid and Ask labels are
+   * hidden and the last price is drawn, only the last price comes back. With no label drawn at all the whole
+   * drawn quote comes back, so the countdown keeps the Bid's place: hiding the labels does not hide it.
+   */
+  countdownQuote(): QuotePrices {
+    const quote = this.drawnQuote();
+    if (drawsBidAskLabels(this.bidAsk.mode) || !this.drawsLast()) {
+      return quote;
+    }
+    return { last: quote.last };
+  }
+
   /** The real Bid, Ask and last price and where the axis draws them, which the dev test hook reads back. */
   quotePrices(): { real: QuotePrices; drawn: QuotePrices } {
     const { ask, bid, last } = this.state.priceLines;
@@ -169,8 +182,8 @@ export class PriceLineController {
     return { visible: this.drawsLast(), color: this.lastPrice.color };
   }
 
-  /** Which tag the countdown hangs under: the last price's while the candles end on it and its tag is drawn. */
-  countdownUnder(): QuoteSide {
+  /** Which tag keeps its own price: the last price's while the candles end on it and its tag is drawn. */
+  anchorSide(): QuoteSide {
     return this.candlesFollowLast && this.drawsLast() ? 'last' : 'bid';
   }
 
@@ -212,7 +225,7 @@ export class PriceLineController {
    */
   private quoteTagState(): PriceAxisTagsState {
     const { ask, bid, last } = this.drawnQuote();
-    const prices = { ask, bid, last, countdownUnder: this.countdownUnder() };
+    const prices = { ask, bid, last, anchorSide: this.anchorSide() };
     if (drawsBidAskLabels(this.bidAsk.mode)) {
       return { ...prices, pairHidden: false };
     }

@@ -14,10 +14,10 @@ export interface CountdownInputs {
   barTimeSeconds(): number | undefined;
   bid(): number | undefined;
   ask(): number | undefined;
-  /** The Last Price while its tag is drawn, which the countdown clears when it hangs under it. */
+  /** The Last Price while its tag is drawn, so the countdown knows where its tag is stacked. */
   last(): number | undefined;
-  /** Which axis tag the countdown sits under. */
-  countdownUnder(): QuoteSide;
+  /** Which axis tag keeps its own price while the others stack around it. */
+  anchorSide(): QuoteSide;
   /** The ticks the newest bar groups, which an N-tick interval counts its tag down from. */
   newestBarTicks(): number | undefined;
   /** Price span (high - low) of the newest bar, which a range interval counts its tag down from. */
@@ -89,7 +89,7 @@ export class CountdownController {
     state.anchorPrice = this.inputs.bid();
     state.askPrice = this.inputs.ask();
     state.lastPrice = this.inputs.last();
-    state.countdownUnder = this.inputs.countdownUnder();
+    state.anchorSide = this.inputs.anchorSide();
     state.newestBarTicks = this.inputs.newestBarTicks();
     state.newestBarSpan = this.inputs.newestBarSpan();
     state.tickSize = this.inputs.tickSize();

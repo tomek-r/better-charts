@@ -555,10 +555,13 @@ Not implemented: break even.
   has its own line and tag, separate from Bid and ask: Follow MT5 (the default)
   draws it while the candles on screen are built from the last price, Always
   wherever the broker sends one, Hidden never; its colour is its own setting whose
-  default follows the light and dark theme; the countdown sits under the last
-  price's tag while the candles are built from it and it is drawn, else under the
-  Bid's; without a last price from the broker nothing is drawn; orders use the Bid
-  and the Ask whatever is drawn. Bid/Ask labels avoid overlap/axis-width shifts;
+  default follows the light and dark theme. The gear menu's Lines submenu has a
+  Last price line box too: it hides a drawn line, and draws a hidden one as Follow
+  MT5 where that draws it, else as Always. The countdown always sits under the
+  lowest price tag drawn on the pane, while the tag of the price the candles end on
+  keeps its own place and the others stack around it; without a last price from the
+  broker no last price line is drawn; orders use the Bid and the Ask whatever is
+  drawn. Bid/Ask labels avoid overlap/axis-width shifts;
   timeframe buttons share one 44 px width, and a shown tick interval's longer label
   (`1000T`) widens the whole row together.
 - Live P&L right-aligns within the widest amount observed per position, expanding
@@ -723,7 +726,7 @@ price)" is off by default: the price axis then shows the Heikin Ashi close and t
 legend prints the Heikin Ashi values; ticked, both stay on the real prices. That setting
 is the first row of the Heikin Ashi section, before its candle colours. While it is
 unticked, the Bid line and tag are drawn on the newest Heikin Ashi close and the Ask
-line and tag the real spread above it, so the pair and the countdown under the Bid tag
+line and tag the real spread above it, so the pair and the countdown under it
 mark the close the axis shows rather than a real price it does not; the series draws no
 last-value label of its own, and the Bid and ask setting still decides which of the lines
 and tags are drawn. On a symbol whose candles are built from the last price it is the last

@@ -179,6 +179,26 @@ test('Bid and Ask tags stay readable and unmoved when the last price moves betwe
   });
 });
 
+test('the countdown stays under every price tag while the candles follow the last price', async ({ page }) => {
+  await openChart(page, {
+    symbolInfo: brokerSymbolFixture('EURUSD', 'Euro fixture', { priceBasis: 'last' }),
+  });
+  await pushEvent(page, 'bar-update', { symbol: 'EURUSD', timeframe: 'M5', candle });
+  // One point below the last, one point above it: the three price tags are inside one tag height.
+  const lastQuote = { ...quote(STUB_NOW + 15_500, '1.08521', '1.08523'), last: '1.08522' };
+  await pushEvent(page, 'quote-update', lastQuote);
+  await page.clock.runFor(100);
+
+  const boxes = (await lastFrameOps(page)).filter((op) => op.kind === 'box').sort((a, b) => a.y - b.y);
+  expect(boxes).toHaveLength(4);
+  for (let index = 1; index < boxes.length; index += 1) {
+    expect(boxes[index].y).toBe(boxes[index - 1].y + boxes[index - 1].height);
+  }
+  expect((await tagRows(page)).map((row) => row.text)).toEqual(['1.08523', '1.08522', '1.08521']);
+  // The price tags share one box width; the countdown, the lowest box, is narrower.
+  expect(boxes[3].width).toBeLessThan(boxes[0].width);
+});
+
 for (const deviceScaleFactor of [1, 2]) {
   test(`stacked Ask, Bid and countdown tags stay flush at device pixel ratio ${deviceScaleFactor}`, async ({
     baseURL,
