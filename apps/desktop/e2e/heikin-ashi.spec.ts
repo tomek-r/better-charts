@@ -8,7 +8,7 @@ import {
   type HeikinAshiAppearance,
 } from '../src/features/chart/engine/barStyle/barStyleAppearance';
 import { HeikinAshiChain, heikinAshiBars, nextHeikinAshiBar } from '../src/features/chart/engine/barStyle/heikinAshi';
-import { quoteOnDrawnClose } from '../src/features/chart/engine/quotes/drawnQuote';
+import { quoteMovedOntoClose } from '../src/features/chart/engine/quotes/drawnQuote';
 
 /**
  * The Heikin Ashi formula: the close averages the four prices, the open is the middle of the closes before
@@ -94,19 +94,19 @@ test('ticking the real prices setting repaints the Heikin Ashi chart', () => {
  */
 
 test('a quote with no drawn close stays at the real bid and ask', () => {
-  expect(quoteOnDrawnClose({ bid: 11, ask: 11.25 }, undefined)).toEqual({ ask: 11.25, bid: 11 });
+  expect(quoteMovedOntoClose({ bid: 11, ask: 11.25 }, undefined, 'bid')).toEqual({ ask: 11.25, bid: 11 });
 });
 
 test('a drawn close puts the bid on it and keeps the real spread above it', () => {
-  expect(quoteOnDrawnClose({ bid: 11, ask: 11.25 }, 10.5)).toEqual({ bid: 10.5, ask: 10.75 });
+  expect(quoteMovedOntoClose({ bid: 11, ask: 11.25 }, 10.5, 'bid')).toEqual({ bid: 10.5, ask: 10.75 });
 });
 
 test('a real bid alone is drawn on the close, with no ask to space above it', () => {
-  expect(quoteOnDrawnClose({ bid: 11 }, 10.5)).toEqual({ bid: 10.5, ask: undefined });
+  expect(quoteMovedOntoClose({ bid: 11 }, 10.5, 'bid')).toEqual({ bid: 10.5, ask: undefined });
 });
 
 test('a real ask alone leaves the drawn quote without a bid', () => {
-  expect(quoteOnDrawnClose({ ask: 11.25 }, 10.5)).toEqual({ ask: 11.25, bid: undefined });
+  expect(quoteMovedOntoClose({ ask: 11.25 }, 10.5, 'bid')).toEqual({ ask: 11.25, bid: undefined });
 });
 
 test('a Heikin Ashi chain holding no bar has no newest one', () => {

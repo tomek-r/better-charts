@@ -9,44 +9,58 @@ import {
   defaultChartScalesAppearance,
   drawsBidAskLabels,
   drawsBidAskLines,
+  drawsLastPrice,
   sameBidAskAppearance,
   type BidAskDrawingState,
   type ChartBidAskAppearance,
+  type ChartLastPriceAppearance,
+  type LastPriceDrawingState,
 } from '../surface/chartScalesAppearance';
-import { quoteOnDrawnClose, type QuotePrices } from './drawnQuote';
-import type { PriceAxisTagsPrimitive } from './priceAxisTagsPrimitive';
+import { quoteMovedOntoClose, type QuotePrices, type QuoteSide } from './drawnQuote';
+import type { PriceAxisTagsPrimitive, PriceAxisTagsState } from './priceAxisTagsPrimitive';
 import { isPositiveFinite } from '../../../../shared/finiteNumber';
+import { samePlainValue } from '../../../../shared/samePlainValue';
 
-/** What the overlay canvas needs to paint the Bid/Ask pair, read from the controller's state. */
+/** What the overlay canvas needs to paint the quote, read from the controller's state. */
 export interface QuoteLinesSnapshot {
+  /** Whether the Bid and Ask pair's lines are drawn. */
   visible: boolean;
   ask?: number;
   bid?: number;
+  /** The last traded price, present only while its line is drawn, whatever `visible` says of the pair. */
+  last?: number;
   askColor: string;
   bidColor: string;
+  lastColor: string;
 }
 
 /**
  * Owns the chart's price lines: the staged draft and every position and order bracket are native
- * Lightweight Charts price lines, while the Bid/Ask pair is painted on the quote overlay canvas so a
- * 30 Hz quote never invalidates the chart. The desired set of native lines is rebuilt on each sync
- * and then diffed against the live ones, so a line is created once and afterwards only re-priced.
+ * Lightweight Charts price lines, while the Bid/Ask pair and the last traded price are painted on the
+ * quote overlay canvas so a 30 Hz quote never invalidates the chart. The desired set of native lines is
+ * rebuilt on each sync and then diffed against the live ones, so a line is created once and afterwards only
+ * re-priced.
  *
  * The Bid/Ask pair brings its axis tags from the price-axis tags primitive, which draws them on the
  * overlay axis canvas: the library's label alignment restacks a pair this close on every tick,
  * because it splits its labels around the series' last price and that price alternates between the
- * two sides of the spread.
+ * two sides of the spread. The last traded price has its own line and tag beside them.
  *
- * What is drawn of the pair, and in which colours, is the Bid and ask setting's. While the price axis shows
- * a Heikin Ashi close instead of the real prices, the pair marks that close and keeps the real spread (see
- * `setDrawnClose`); the trading overlays keep the palette colours the trading rows give them.
+ * What is drawn of the pair, and in which colours, is the Bid and ask setting's, and what is drawn of the
+ * last traded price is the Last Price setting's. While the price axis shows a Heikin Ashi close instead of
+ * the real prices, the pair marks that close and keeps the real spread (see `setDrawnClose`); the trading
+ * overlays keep the palette colours the trading rows give them.
  */
 export class PriceLineController {
   private readonly nativePriceLines = new Map<string, IPriceLine>();
   private bidAsk: ChartBidAskAppearance = defaultChartScalesAppearance().bidAsk;
+  /** What the Last Price setting draws of the last traded price, and in which colour. */
+  private lastPrice: ChartLastPriceAppearance = defaultChartScalesAppearance().lastPrice;
   /** The newest Heikin Ashi close while the price axis shows it, which the pair is drawn on; else undefined. */
   private drawnClose: number | undefined;
-  /** Repaints the overlay canvases the pair is drawn on; unset until the chart connects it. */
+  /** Whether the candles on screen are built from the last traded price, so the countdown sits under its tag. */
+  private candlesFollowLast = false;
+  /** Repaints the overlay canvases the quote is drawn on; unset until the chart connects it. */
   private onQuoteOverlay?: () => void;
 
   constructor(
@@ -55,19 +69,21 @@ export class PriceLineController {
     private readonly priceTags: PriceAxisTagsPrimitive,
   ) {}
 
-  /** Routes the pair's repaints onto the overlay canvases that draw its lines and axis tags. */
+  /** Routes the quote's repaints onto the overlay canvases that draw its lines and axis tags. */
   setOnQuoteOverlay(callback: (() => void) | undefined): void {
     this.onQuoteOverlay = callback;
   }
 
   /** Mirrors a new quote in; answers whether it moved, so the caller skips the work an unchanged quote needs. */
-  setBidAsk(ask?: number, bid?: number): boolean {
-    if (this.state.priceLines.ask === ask && this.state.priceLines.bid === bid) {
+  setBidAsk(ask?: number, bid?: number, last?: number): boolean {
+    const prices = this.state.priceLines;
+    if (prices.ask === ask && prices.bid === bid && prices.last === last) {
       return false;
     }
-    this.state.priceLines.ask = ask;
-    this.state.priceLines.bid = bid;
-    this.syncQuoteTags(this.onQuoteOverlay !== undefined);
+    prices.ask = ask;
+    prices.bid = bid;
+    prices.last = last;
+    this.syncQuoteTags();
     this.onQuoteOverlay?.();
     return true;
   }
@@ -79,9 +95,26 @@ export class PriceLineController {
     }
     this.bidAsk = appearance;
     this.priceTags.applyOptions({ askColor: appearance.ask, bidColor: appearance.bid });
-    this.syncQuoteTags(this.onQuoteOverlay !== undefined);
-    this.sync();
-    this.onQuoteOverlay?.();
+    this.redrawQuote();
+  }
+
+  /** What the Last Price setting asks: whether its line and tag are drawn, and in which colour. */
+  setLastPriceAppearance(appearance: ChartLastPriceAppearance): void {
+    if (samePlainValue(appearance, this.lastPrice)) {
+      return;
+    }
+    this.lastPrice = appearance;
+    this.priceTags.applyOptions({ lastColor: appearance.color });
+    this.redrawQuote();
+  }
+
+  /** Mirrors in whether the candles on screen are built from the last traded price. */
+  setCandlesFollowLast(follows: boolean): void {
+    if (follows === this.candlesFollowLast) {
+      return;
+    }
+    this.candlesFollowLast = follows;
+    this.redrawQuote();
   }
 
   /**
@@ -93,32 +126,36 @@ export class PriceLineController {
       return;
     }
     this.drawnClose = close;
-    this.syncQuoteTags(this.onQuoteOverlay !== undefined);
-    this.sync();
-    this.onQuoteOverlay?.();
+    this.redrawQuote();
   }
 
-  /** The pair as the overlay canvas draws it: whether the lines show, where, and in which colours. */
+  /** The quote as the overlay canvas draws it: whether the pair's lines show, where, and in which colours. */
   quoteLines(): QuoteLinesSnapshot {
     const quote = this.drawnQuote();
     return {
       visible: drawsBidAskLines(this.bidAsk.mode),
       ask: quote.ask,
       bid: quote.bid,
+      last: quote.last,
       askColor: this.bidAsk.ask,
       bidColor: this.bidAsk.bid,
+      lastColor: this.lastPrice.color,
     };
   }
 
-  /** The quote as the axis draws it: the real Bid and Ask, or the prices the drawn close puts them at. */
+  /**
+   * The quote as the axis draws it: the real Bid, Ask and last traded price, or the prices the drawn close puts
+   * them at. The last traded price comes back only while it is drawn.
+   */
   drawnQuote(): QuotePrices {
-    return quoteOnDrawnClose(this.state.priceLines, this.drawnClose);
+    const moved = quoteMovedOntoClose(this.state.priceLines, this.drawnClose, this.closeSide());
+    return this.drawsLast() ? moved : { ask: moved.ask, bid: moved.bid };
   }
 
-  /** The real Bid and Ask and where the axis draws them, which the dev test hook reads back. */
+  /** The real Bid, Ask and last price and where the axis draws them, which the dev test hook reads back. */
   quotePrices(): { real: QuotePrices; drawn: QuotePrices } {
-    const { ask, bid } = this.state.priceLines;
-    return { real: { ask, bid }, drawn: this.drawnQuote() };
+    const { ask, bid, last } = this.state.priceLines;
+    return { real: { ask, bid, last }, drawn: this.drawnQuote() };
   }
 
   /** What is drawn of the quote right now, which the dev test hook reads back. */
@@ -127,15 +164,59 @@ export class PriceLineController {
     return { linesVisible: drawsBidAskLines(mode), labelsVisible: drawsBidAskLabels(mode), bid, ask };
   }
 
-  /** The tags mark the quote only while they are drawn; hidden, they leave the axis alone. */
-  private syncQuoteTags(overlay: boolean): void {
-    const { ask, bid } = this.drawnQuote();
-    const state = drawsBidAskLabels(this.bidAsk.mode) ? { ask, bid } : { ask: undefined, bid: undefined };
-    if (overlay) {
+  /** What is drawn of the last traded price right now, which the dev test hook reads back. */
+  lastPriceState(): LastPriceDrawingState {
+    return { visible: this.drawsLast(), color: this.lastPrice.color };
+  }
+
+  /** Which tag the countdown hangs under: the last price's while the candles end on it and its tag is drawn. */
+  countdownUnder(): QuoteSide {
+    return this.candlesFollowLast && this.drawsLast() ? 'last' : 'bid';
+  }
+
+  /** Repaints what the quote is drawn on: the axis tags, the native lines and the overlay canvases. */
+  private redrawQuote(): void {
+    this.syncQuoteTags();
+    this.sync();
+    this.onQuoteOverlay?.();
+  }
+
+  /** Whether the last traded price is drawn: its setting draws it and the broker has sent a price for it. */
+  private drawsLast(): boolean {
+    return drawsLastPrice(this.lastPrice.mode, this.candlesFollowLast) && this.hasLastPrice();
+  }
+
+  /** Whether the broker has sent a last traded price the chart can draw. */
+  private hasLastPrice(): boolean {
+    return isPositiveFinite(this.state.priceLines.last);
+  }
+
+  /** The price the drawn close lands on: the last traded price while the candles end on it, else the Bid. */
+  private closeSide(): QuoteSide {
+    return this.candlesFollowLast && this.hasLastPrice() ? 'last' : 'bid';
+  }
+
+  /** Hands the tags the quote they mark, through the overlay path while the overlay canvases repaint them. */
+  private syncQuoteTags(): void {
+    const state = this.quoteTagState();
+    if (this.onQuoteOverlay !== undefined) {
       this.priceTags.updateForOverlay(state);
       return;
     }
     this.priceTags.update(state);
+  }
+
+  /**
+   * The tags' prices: the drawn quote with its pair marked hidden while the Bid and ask setting hides the pair's
+   * tags, and no prices at all while the last traded price is not drawn either, so a hidden axis is left alone.
+   */
+  private quoteTagState(): PriceAxisTagsState {
+    const { ask, bid, last } = this.drawnQuote();
+    const prices = { ask, bid, last, countdownUnder: this.countdownUnder() };
+    if (drawsBidAskLabels(this.bidAsk.mode)) {
+      return { ...prices, pairHidden: false };
+    }
+    return this.drawsLast() ? { ...prices, pairHidden: true } : {};
   }
 
   sync(): void {

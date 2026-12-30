@@ -1,6 +1,7 @@
 import {
   BID_ASK_DRAWING_MODES,
   defaultChartScalesAppearance,
+  LAST_PRICE_MODES,
   PRICE_SCALE_MODES,
   SCALE_BUTTON_MODES,
   type ChartBidAskAppearance,
@@ -42,6 +43,10 @@ export function scalesAppearanceOf(scales: ScalesSettingValues): ChartScalesAppe
     scaleModeButtons: readOption(scales.scaleModeButtons, SCALE_BUTTON_MODES, defaults.scaleModeButtons),
     countdown: readBoolean(scales.countdown, defaults.countdown),
     bidAsk: readBidAsk(scales.bidAsk, defaults.bidAsk),
+    lastPrice: {
+      mode: readOption(scales.lastPrice, LAST_PRICE_MODES, defaults.lastPrice.mode),
+      color: readColor(scales.lastPriceColor, defaults.lastPrice.color),
+    },
     timeLabels: chartTimeLabelsOf(scales),
     invertScale: readBoolean(scales.invertScale, defaults.invertScale),
     priceScaleMode: readOption(scales.priceScaleMode, PRICE_SCALE_MODES, defaults.priceScaleMode),

@@ -15,6 +15,8 @@ import type { OverlayPass } from '../trading/tradingOverlayDrawing';
 export interface PriceLinesState {
   ask?: number;
   bid?: number;
+  /** The last traded price, missing while the broker sends none. */
+  last?: number;
   /** Instrument digits mirrored for chart precision synchronization. */
   digits: number;
   /** Quote y coordinates in chart frame; the dev hook reads them. */

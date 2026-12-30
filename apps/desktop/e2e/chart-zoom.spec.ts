@@ -173,7 +173,6 @@ test('two zooms and two steps back restore the visible range and the auto scale'
   const collected = await gotoWithStub(page);
   await openChart(page);
   const autoButton = await priceAutoButton(page);
-  await autoButton.click();
   await expect.poll(() => page.evaluate(() => window.__chartTest!.priceScale().autoScale)).toBe(true);
   // The range the auto scale fits is drawn on the library's own paint, so read it once that has landed.
   await waitTwoAnimationFrames(page);

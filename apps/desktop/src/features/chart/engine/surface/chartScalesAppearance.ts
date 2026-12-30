@@ -17,11 +17,22 @@ export const PRICE_SCALE_MODES = ['regular', 'logarithmic'] as const;
 
 export type ChartPriceScaleMode = (typeof PRICE_SCALE_MODES)[number];
 
+/** What the Last Price setting draws of the last traded price beside the quote: MT5 style, always, or never. */
+export const LAST_PRICE_MODES = ['followMt5', 'always', 'hidden'] as const;
+
+export type LastPriceMode = (typeof LAST_PRICE_MODES)[number];
+
 /** The Bid/Ask drawing the price axis offers, and each side's colour. */
 export interface ChartBidAskAppearance {
   readonly mode: BidAskDrawingMode;
   readonly bid: string;
   readonly ask: string;
+}
+
+/** The Last Price drawing the price axis offers, and its colour. */
+export interface ChartLastPriceAppearance {
+  readonly mode: LastPriceMode;
+  readonly color: string;
 }
 
 /** What the chart's scales and lines are set to, as the chart draws them. */
@@ -35,6 +46,8 @@ export interface ChartScalesAppearance {
   readonly priceScaleMode: ChartPriceScaleMode;
   /** Whether the chart's symbol is written on the price axis, under the countdown. */
   readonly symbolNameLabel: boolean;
+  /** What is drawn of the last traded price beside the quote, and in which colour. */
+  readonly lastPrice: ChartLastPriceAppearance;
 }
 
 /** Returns the default scales appearance resolved against the active theme palette. */
@@ -47,13 +60,15 @@ export function defaultChartScalesAppearance(): ChartScalesAppearance {
     invertScale: false,
     priceScaleMode: 'regular',
     symbolNameLabel: false,
+    lastPrice: { mode: 'followMt5', color: palette.textTertiary },
   };
 }
 
 /**
  * The scales and lines the chart has always drawn: the A/L row revealed on hover, the countdown
- * tag, both quote drawings on, the labels writing `Wed 30 Sep '26  08:03`, and a price axis that
- * grows upwards and spaces its prices evenly, with no symbol tag beside them.
+ * tag, both quote drawings on, the labels writing `Wed 30 Sep '26  08:03`, a price axis that
+ * grows upwards and spaces its prices evenly, with no symbol tag beside them, and the last traded
+ * price drawn beside the quote only where MT5 draws it.
  */
 export const DEFAULT_CHART_SCALES_APPEARANCE: ChartScalesAppearance = defaultChartScalesAppearance();
 
@@ -70,6 +85,20 @@ export function drawsBidAskLabels(mode: BidAskDrawingMode): boolean {
 /** Whether two Bid/Ask drawings would paint the same lines and tags. */
 export function sameBidAskAppearance(first: ChartBidAskAppearance, second: ChartBidAskAppearance): boolean {
   return samePlainValue(first, second);
+}
+
+/**
+ * Whether the price axis draws the last traded price beside the quote: the always and hidden modes
+ * decide it themselves, and the MT5 mode draws it only while the candles end on it.
+ */
+export function drawsLastPrice(mode: LastPriceMode, candlesEndOnLast: boolean): boolean {
+  if (mode === 'always') {
+    return true;
+  }
+  if (mode === 'hidden') {
+    return false;
+  }
+  return candlesEndOnLast;
 }
 
 /** Whether the price axis spaces its prices by their logarithm. */
@@ -90,6 +119,12 @@ export interface BidAskDrawingState {
   readonly ask: string;
 }
 
+/** What the chart draws of the last traded price right now, as the dev test hook reports it. */
+export interface LastPriceDrawingState {
+  readonly visible: boolean;
+  readonly color: string;
+}
+
 /** The scales and lines settings as the chart currently draws them, as the dev test hook reports them. */
 export interface ChartScalesState {
   readonly scaleModeButtons: ScaleButtonsMode;
@@ -99,4 +134,5 @@ export interface ChartScalesState {
   readonly invertScale: boolean;
   readonly priceScaleMode: ChartPriceScaleMode;
   readonly symbolNameLabelVisible: boolean;
+  readonly lastPrice: LastPriceDrawingState;
 }

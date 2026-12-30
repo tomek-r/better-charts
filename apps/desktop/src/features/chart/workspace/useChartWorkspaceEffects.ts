@@ -7,6 +7,7 @@ import { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
 import { bridgeIdentityKey } from '../../../shared/bridge/bridgeIdentity';
 import { isStaleMarketQuote, marketStatusLabel, marketStatusOf, sessionOfSymbol } from '../engine/legend/marketStatus';
 import { positiveTickSize, quoteDigits } from '../../../shared/format';
+import { parsePositiveNumber } from '../../../shared/finiteNumber';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
 import { popupOwnsKeyboard, toolFlyoutOpen } from '../../../shared/ui/popup/popupKeyboardOwnership';
 import { createMt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
@@ -372,14 +373,16 @@ export function useChartWorkspaceChartEffects(
       }
       const ask = nextQuote && Number(nextQuote.ask) > 0 ? Number(nextQuote.ask) : undefined;
       const bid = nextQuote && Number(nextQuote.bid) > 0 ? Number(nextQuote.bid) : undefined;
+      const last = parsePositiveNumber(nextQuote?.last);
       // The controller writes the shared state itself, so this only fills it while no chart is built:
       // writing it first would hide the change from the controller's unchanged-quote guard.
       if (chart.current) {
-        chart.current.applyQuote(ask, bid, nextQuote);
+        chart.current.applyQuote({ ask, bid, last }, nextQuote);
         return;
       }
       state.ask = ask;
       state.bid = bid;
+      state.last = last;
     };
     applyLiveQuote(stores.quote.getState().quote);
     return stores.quote.subscribe((next) => applyLiveQuote(next.quote));

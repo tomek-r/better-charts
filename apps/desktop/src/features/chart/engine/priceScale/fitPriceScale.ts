@@ -14,13 +14,14 @@ interface PriceFitViewport {
 /**
  * Fits the price scale to the candles a viewport ending at `to` shows.
  *
- * Auto scale is off by default, and the library keeps the current range across a
- * data replacement — the next symbol's prices would draw off the pane — so a new
- * series is fitted here, in the same task that decided the viewport, and no frame
- * is drawn with the old range on new candles. The range is the high/low extent of
- * the candles the pane shows, which is what the library's own fit reports for
- * them. It then holds until the next replacement, which is the point: a tick no
- * longer rescales the pane.
+ * It runs only while the scale is held by hand: the library keeps the old range
+ * across a data replacement — the next symbol's prices would draw off the pane —
+ * so a new series is fitted here, in the same task that decided the viewport, and
+ * no frame is drawn with the old range on new candles. The range is the high/low
+ * extent of the candles the pane shows, which is what the library's own fit
+ * reports for them. It then holds until the next replacement, which is the point:
+ * a tick no longer rescales the pane. With auto scale on, the library fits the
+ * new data by itself and this is skipped.
  */
 export function fitPriceScale(
   candles: ISeriesApi<'Candlestick'>,

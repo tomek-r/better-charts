@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { observeFillText } from './helpers/canvasText';
+import { holdPriceScale } from './helpers/libraryPriceScale';
 import { brokerSymbolFixture, gotoWithStub, pushEvent, STUB_NOW } from './helpers/tauriStub';
 import type { Candle } from '../src/shared/bridge/types';
 
@@ -119,18 +120,19 @@ test('the price-scale toggles appear only over the right price scale and toggle 
   // chart's `layout.background`, which is what fills the axis canvas), so the
   // labels and ticks behind it are masked instead of showing through.
   expect(await controls.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
-  // Auto scale is off by default; log mode is off.
-  await expect(autoButton).toHaveAttribute('aria-pressed', 'false');
+  // The chart opens on a scale fitted to its data; log mode is off.
+  await expect(autoButton).toHaveAttribute('aria-pressed', 'true');
   await expect(logButton).toHaveAttribute('aria-pressed', 'false');
 
   await logButton.click();
   await expect.poll(async () => (await scaleState(page)).mode).toBe(1);
   await expect(logButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(autoButton).toHaveAttribute('aria-pressed', 'false');
+  await expect(autoButton).toHaveAttribute('aria-pressed', 'true');
 
   await logButton.click();
   await expect.poll(async () => (await scaleState(page)).mode).toBe(0);
   await expect(logButton).toHaveAttribute('aria-pressed', 'false');
+  await expect(autoButton).toHaveAttribute('aria-pressed', 'true');
 
   // Leaving the axis hides the row again.
   await page.mouse.move(host.left + host.width / 2, host.top + host.height / 2);
@@ -184,6 +186,11 @@ for (const { gesture, symbol, base, digits } of [
     await expect.poll(async () => (await chartData(page)).length).toBe(1000);
     await page.getByRole('button', { name: '1m', exact: true }).click();
     await expect.poll(async () => (await scaleState(page)).range?.from).toBe(base - 0.4);
+    // A drag on the plot or the axis holds the scale by hand itself; the case without one holds it here,
+    // before the scale is read.
+    if (gesture === 'none') {
+      await holdPriceScale(page);
+    }
     const host = await hostRect(page);
     const scale = await scaleState(page);
     if (gesture !== 'none') {
@@ -293,13 +300,14 @@ async function dataExtent(page: Page): Promise<{ min: number; max: number }> {
   });
 }
 
-test('auto scale is off by default and each loaded series is fitted once', async ({ page }) => {
+test('a scale held by hand fits each loaded series once', async ({ page }) => {
   const collected = await gotoWithStub(page, { historyByTimeframe: { M1: shiftedCandles() } });
   await expect.poll(async () => (await chartData(page)).length, { timeout: 10_000 }).toBe(10);
   await expect.poll(async () => (await scaleState(page)).range).not.toBeNull();
+  await holdPriceScale(page);
 
-  // Off by default, and fitted to the candles that arrived — the library would
-  // otherwise leave the scale wherever it was.
+  // Held by hand, and fitted to the candles that arrived — the library would
+  // otherwise leave the scale wherever the hand left it.
   const autoButton = page.getByRole('button', { name: /^Auto scale/ });
   await expect(autoButton).toHaveAttribute('aria-pressed', 'false');
   const extent = await dataExtent(page);
@@ -307,8 +315,8 @@ test('auto scale is off by default and each loaded series is fitted once', async
   expect(fitted.from).toBeCloseTo(extent.min, 6);
   expect(fitted.to).toBeCloseTo(extent.max, 6);
 
-  // A replacement at another price level is fitted again, and auto scale stays
-  // off: the scale follows the data it was given, not the ticks.
+  // A replacement at another price level is fitted again although the scale is
+  // held by hand: the scale follows the data it was given, not the ticks.
   await page.getByRole('button', { name: '1m', exact: true }).click();
   await expect.poll(async () => (await chartData(page)).length).toBe(10);
   await expect
@@ -346,7 +354,7 @@ test('loading oil-priced candles in log mode keeps the range in actual prices', 
   await page.getByRole('button', { name: '1m', exact: true }).click();
   await expect.poll(async () => (await scaleState(page)).range).toEqual({ from: 95.9996, to: 96.0004 });
   expect((await scaleState(page)).mode).toBe(1);
-  expect((await scaleState(page)).autoScale).toBe(false);
+  expect((await scaleState(page)).autoScale).toBe(true);
   const extent = await dataExtent(page);
   expect(extent).toEqual({ min: 95.9996, max: 96.0004 });
   await page.mouse.move(host.left + host.width - 20, host.top + host.height / 2);

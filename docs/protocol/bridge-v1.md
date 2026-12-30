@@ -758,7 +758,9 @@ unsigned integers. Older EAs omit them, and the EA sends an empty MT5 string as
 builds the symbol's bars from the bid and 1 from the last price; older EAs omit
 it, which Rust reads as the bid; any other value rejects the record. The host
 builds tick, seconds and range bars and the footprint's trades from the same
-price.
+price. The host publishes it to the frontend with the symbol as `priceBasis`,
+`"last"` for mode 1 and `"bid"` otherwise, which decides whether the chart draws
+the last price beside the bid and ask.
 `quote_sessions` (EA 1.025+, additive) lists every `SymbolInfoSessionQuote` row
 of every weekday, in MT5's order, as `{day, from_s, to_s}`: `day` 0 is Sunday
 (at most 6), `from_s` and `to_s` are seconds after that day's midnight with

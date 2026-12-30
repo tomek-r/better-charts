@@ -74,7 +74,7 @@ export class PaneScaleRow {
     this.root.setAttribute('aria-label', labels.group);
     this.autoButton = control(AUTO_GLYPH, labels.auto);
     this.logButton = control(LOG_GLYPH, labels.log);
-    // Both buttons start unpressed and both fields say so, so the first read of a scale writes nothing.
+    // Both buttons and fields start unpressed; the first read writes whichever state its scale holds.
     markPressed(this.autoButton, this.autoScale);
     markPressed(this.logButton, this.logarithmic);
     this.autoButton.addEventListener('click', onAuto);

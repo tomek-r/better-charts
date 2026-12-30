@@ -246,6 +246,7 @@ function createReadouts(input: ChartPresentationInput, canvasBackground: () => s
     indicators: input.chartIndicators,
     symbol: input.symbol,
     drawnQuote: () => input.priceLines.drawnQuote(),
+    countdownUnder: () => input.priceLines.countdownUnder(),
     chartTypeBars: () => input.chartTypeBars,
     pane: input.view,
     isRemoved: input.isRemoved,

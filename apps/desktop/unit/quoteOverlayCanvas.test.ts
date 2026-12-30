@@ -162,7 +162,7 @@ function mountOverlay(overrides: Partial<QuoteOverlaySource> = {}): MountedOverl
     axisWidth: () => 60,
     priceToY: (price) => 300 - price,
     overlayState,
-    quoteLines: () => ({ visible: true, ask: 280, bid: 270, askColor: '#f00', bidColor: '#0f0' }),
+    quoteLines: () => ({ visible: true, ask: 280, bid: 270, askColor: '#f00', bidColor: '#0f0', lastColor: '#00f' }),
     paintAxisTags: (context, paneHeight) => {
       axisPaintCalls.push({ context, paneHeight });
     },
@@ -240,6 +240,22 @@ describe('QuoteOverlayCanvas', () => {
     expect(mounted.linesCanvas.style.width).toBe('400px');
     expect(mounted.linesCanvas.style.height).toBe('300px');
     expect(mounted.lines.transforms).toEqual([[1, 0, 0, 1, 0, 0]]);
+  });
+
+  it('draws the last price on its own line while the Bid and Ask lines are hidden', () => {
+    const mounted = mountOverlay({
+      quoteLines: () => ({
+        visible: false,
+        ask: 280,
+        bid: 270,
+        last: 250,
+        askColor: '#f00',
+        bidColor: '#0f0',
+        lastColor: '#00f',
+      }),
+    });
+    mounted.overlay.paintNow();
+    expect(mounted.lines.strokes).toEqual([{ y: 50.5, endX: 400, color: '#00f', dash: [4, 4], lineWidth: 1 }]);
   });
 
   it('clips the quote lines out of the trading hit shapes with an even-odd rule', () => {
