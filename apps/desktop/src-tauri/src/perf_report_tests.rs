@@ -27,8 +27,11 @@ use trading_core::volume_profile::{TICK_FLAG_ASK, TICK_FLAG_BID};
 
 use crate::bar_cache::{profiled_cache, BAR_CACHE_FILE_NAME};
 use crate::bridge::live_ticks::{LiveTickStream, MAX_STREAM_TICKS};
-use crate::chart_tick_read::{ChartTickRead, DrawPhase, CHART_READ_PAGE_TICKS};
+use crate::chart_tick_read::{BarTrades, ChartTickRead, DrawPhase, CHART_READ_PAGE_TICKS};
 use crate::tick_store::profiled_blocks;
+
+#[cfg(target_os = "linux")]
+mod footprint_memory;
 
 /// The chart symbol every synthetic tick quotes.
 const SYMBOL: &str = "US100.pro";
@@ -319,7 +322,7 @@ fn run_lifecycle(priced: &[PricedTick], newest_ms: i64, page_bound: u32) -> Life
     let rebuild_started = Instant::now();
     if let Some(draw) = read.rebuild_range_footprint_draw() {
         measured.rebuild_bars = draw.bars.len();
-        measured.rebuild_trades = draw.bar_trades.iter().map(Vec::len).sum();
+        measured.rebuild_trades = draw.bar_trades.iter().map(BarTrades::len).sum();
     }
     measured.rebuild_elapsed = rebuild_started.elapsed();
     measured
@@ -803,16 +806,15 @@ fn profile_eight_range_charts_memory() {
 
 /// Soak test verifying that live structures stay bounded over long-running streams:
 /// - `LiveTickStream` with a pinned `retain_from_ms` stays at or below `MAX_STREAM_TICKS`
-/// - `TickBarFootprints` fed 600,000 live trades across 600 closed bars stays at or below
-///   `FOOTPRINT_TICK_BUDGET`
+/// - `TickBarFootprints` fed 600,000 live trades across 600 bars keeps every trade, its encoded
+///   closed bars and forming bar under `MAX_SOAK_BYTES_PER_TRADE` bytes a trade
 /// - 8 concurrent `400R` range `ChartTickRead`s fed 100,000 live ticks each keep their held
 ///   storage under `6.0` bytes a tick.
 #[test]
 #[ignore]
 fn profile_live_soak_memory_stays_bounded() {
     use crate::chart_footprint::tick_bars::TickBarFootprints;
-    use crate::chart_tick_read::TickBarsDraw;
-    use crate::footprint_feed::FOOTPRINT_TICK_BUDGET;
+    use crate::chart_tick_read::{BarTrades, TickBarsDraw};
     use trading_core::footprint::TickSide;
 
     const SOAK_STREAM_FRAMES: usize = 1_250;
@@ -821,6 +823,7 @@ fn profile_live_soak_memory_stays_bounded() {
     const SOAK_TRADES_PER_BAR: usize = 1_000;
     const SOAK_LIVE_TICKS_PER_CHART: usize = 100_000;
     const MAX_SOAK_BYTES_PER_TICK: f64 = 6.0;
+    const MAX_SOAK_BYTES_PER_TRADE: f64 = 8.0;
 
     /// The mebibytes `bytes` holds, counted through a `u32` so no cast rounds them.
     fn mebibytes(bytes: usize) -> f64 {
@@ -856,7 +859,7 @@ fn profile_live_soak_memory_stays_bounded() {
         stream.len()
     );
 
-    // 2. TickBarFootprints under 600k live trades across 600 bars.
+    // 2. TickBarFootprints keeps all 600k live trades across 600 bars.
     let mut footprints = TickBarFootprints::default();
     let footprint_started = Instant::now();
     for bar_index in 0..SOAK_FOOTPRINT_BARS {
@@ -881,16 +884,22 @@ fn profile_live_soak_memory_stays_bounded() {
         let mut draw = TickBarsDraw {
             phase: DrawPhase::Live,
             bars: vec![bar],
-            bar_trades: vec![trades],
+            bar_trades: vec![BarTrades::from(trades.as_slice())],
             more: true,
         };
         footprints.apply_draw(&mut draw);
     }
     let footprint_elapsed = footprint_started.elapsed();
+    let soak_trades = SOAK_FOOTPRINT_BARS * SOAK_TRADES_PER_BAR;
+    assert_eq!(
+        footprints.total_trades(),
+        soak_trades,
+        "every one of the {soak_trades} live trades is held"
+    );
+    let footprint_bytes_per_trade = per_count(footprints.held_trade_bytes(), soak_trades);
     assert!(
-        footprints.total_trades() <= FOOTPRINT_TICK_BUDGET,
-        "TickBarFootprints grew to {} trades past FOOTPRINT_TICK_BUDGET ({FOOTPRINT_TICK_BUDGET})",
-        footprints.total_trades()
+        footprint_bytes_per_trade < MAX_SOAK_BYTES_PER_TRADE,
+        "TickBarFootprints holds {footprint_bytes_per_trade:.2} bytes/trade, past {MAX_SOAK_BYTES_PER_TRADE}"
     );
 
     // 3. 8 concurrent 400R range ChartTickReads fed 100k live ticks each.
@@ -982,7 +991,7 @@ fn profile_live_soak_memory_stays_bounded() {
         "tick_bar_footprints",
         footprint_elapsed,
         &format!(
-            "trades={} (budget={FOOTPRINT_TICK_BUDGET})",
+            "trades={} ({footprint_bytes_per_trade:.2} bytes/trade)",
             footprints.total_trades()
         ),
     );

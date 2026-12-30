@@ -7,6 +7,7 @@ import { FOOTPRINT_NEUTRAL_COLOR } from '../src/features/chart/engine/barStyle/v
 import { VALUE_AREA_OVERHANG } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintValueArea';
 import { footprintVolumeText } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintVolumeText';
 import type {
+  ChartFootprintClosedEvent,
   ChartFootprintEvent,
   ChartFootprintFormingEvent,
   ChartFootprintRow,
@@ -15,6 +16,7 @@ import type {
 } from '../src/shared/bridge/types';
 import { palette } from '../src/shared/theme/palette';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
+import { chooseBarStyle } from './helpers/barStyleMenu';
 import { observeFillText } from './helpers/canvasText';
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { chooseOption } from './helpers/select';
@@ -231,6 +233,10 @@ const TWO_BAR_FOOTPRINT_EVENT: ChartFootprintEvent = {
   bars: [{ ...FOOTPRINT_EVENT.bars[0], openMs: PREVIOUS_BAR_OPEN_MS }, FOOTPRINT_EVENT.bars[0]],
 };
 
+/** The bar before the newest bar of that window, and the newest bar itself, which its bars list in that order. */
+const OLDER_FIXTURE_BAR = TWO_BAR_FOOTPRINT_EVENT.bars[0];
+const NEWEST_FIXTURE_BAR = TWO_BAR_FOOTPRINT_EVENT.bars[1];
+
 /** The forming bar the host re-read, whose rows trade another volume than the window's copy of it. */
 function formingFootprintEvent(): ChartFootprintFormingEvent {
   return {
@@ -256,6 +262,14 @@ function republishedFootprintEvent(): ChartFootprintEvent {
 function completeBarsFootprintEvent(): ChartFootprintEvent {
   const republished = republishedFootprintEvent();
   return { ...republished, bars: republished.bars.slice(0, -1) };
+}
+
+/**
+ * The closed bars the host publishes right after the window of the same draw: the footprints of the bars that draw
+ * finished, oldest first.
+ */
+function closedFootprintEvent(bars: ChartFootprintEvent['bars']): ChartFootprintClosedEvent {
+  return { symbol: 'EURUSD', timeframe: 'M5', ticksPerRow: TICKS_PER_ROW, bars };
 }
 
 /** The M5 window the stacked-zone fixture draws, and the place in it of the bar the footprint belongs to. */
@@ -344,13 +358,6 @@ const INCOMPLETE_BEFORE_LABEL = chartTimeLabelOf(NEWEST_BAR_OPEN_MS);
 const EXPECTED_NOTICE = `Footprint: incomplete tick data before ${INCOMPLETE_BEFORE_LABEL}`;
 /** The notice the legend shows once the host's read stopped inside the bar before the newest instead. */
 const EARLIER_NOTICE = `Footprint: incomplete tick data before ${chartTimeLabelOf(PREVIOUS_BAR_OPEN_MS)}`;
-
-/** Picks `label` in the chart header's bar type menu. */
-async function chooseBarStyle(page: Page, label: string): Promise<void> {
-  await page.getByRole('button', { name: 'Bar type', exact: true }).click();
-  const menu = page.getByRole('menu', { name: 'Bar type' });
-  await menu.getByRole('menuitemradio', { name: label, exact: true }).click();
-}
 
 /** The settings every `set_chart_footprint` call carried, oldest first, as the stub recorded them. */
 async function footprintSettings(page: Page): Promise<unknown[]> {
@@ -1070,6 +1077,47 @@ test('a window that lists only the complete bars keeps the forming bar footprint
   // A window another symbol publishes describes a chart that is not this one, so the kept footprint still stands.
   await pushEvent(page, 'chart-footprint', { ...completeBarsFootprintEvent(), symbol: 'NAS100' });
   expect(await footprintOfPoint(page, NEWEST_POINT)).toEqual(formed);
+  expectNoErrors(collected);
+});
+
+test('a closed-bars event rewrites the bars it lists and keeps every other footprint', async ({ page }) => {
+  const { collected } = await openFootprintWindow(page);
+  const newest = await footprintOfPoint(page, NEWEST_POINT);
+  expect(newest).not.toBeNull();
+  const olderBar = footprintTrading(OLDER_FIXTURE_BAR, REPUBLISHED_ROW_VOLUME);
+
+  await pushEvent(page, 'chart-footprint-closed', closedFootprintEvent([olderBar]));
+
+  await expect.poll(() => rowVolumeOfPoint(page, OLDER_POINT)).toBe(REPUBLISHED_ROW_VOLUME);
+  // The event lists the bar before the newest alone, so that bar takes its rows and the newest keeps the window's.
+  expect(await footprintOfPoint(page, NEWEST_POINT)).toEqual(newest);
+  expect(await footprintPointCount(page)).toBe(TWO_BAR_FOOTPRINT_EVENT.bars.length);
+  expectNoErrors(collected);
+});
+
+test('a closed-bars event finishes the bar that was forming', async ({ page }) => {
+  const { collected } = await openFootprintWindow(page);
+  await pushEvent(page, 'chart-footprint-forming', formingFootprintEvent());
+  await expect.poll(() => newestRowVolume(page)).toBe(FORMED_ROW_VOLUME);
+
+  // The bar's draw finished, so the host's closed footprint for it replaces the forming one it was drawn with.
+  const finishedBar = footprintTrading(NEWEST_FIXTURE_BAR, REPUBLISHED_ROW_VOLUME);
+  await pushEvent(page, 'chart-footprint-closed', closedFootprintEvent([finishedBar]));
+
+  await expect.poll(() => newestRowVolume(page)).toBe(REPUBLISHED_ROW_VOLUME);
+  expectNoErrors(collected);
+});
+
+test('a closed-bars event of another symbol or timeframe changes nothing', async ({ page }) => {
+  const { collected, drawn } = await openFootprintWindow(page);
+  const closed = closedFootprintEvent(republishedFootprintEvent().bars);
+
+  await pushEvent(page, 'chart-footprint-closed', { ...closed, symbol: 'NAS100' });
+  await pushEvent(page, 'chart-footprint-closed', { ...closed, timeframe: 'M15' });
+
+  await waitTwoAnimationFrames(page);
+  const unchanged = await barStyle(page);
+  expect(unchanged.points).toEqual(drawn.points);
   expectNoErrors(collected);
 });
 

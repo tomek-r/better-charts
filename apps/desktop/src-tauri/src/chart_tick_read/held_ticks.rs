@@ -55,6 +55,7 @@ const VARINT_CONTINUATION: u8 = 0x80;
 const MAX_VARINT_BYTES: usize = 19;
 
 /// One chunk of a hold's ticks, encoded in the order they were kept.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct TickChunk {
     /// How many ticks the chunk encodes.
     len: usize,
@@ -170,7 +171,7 @@ impl TickChunk {
     /// The bytes the chunk is allocated in: the bytes its ticks encode in and the trades kept whole
     /// beside them.
     #[cfg(test)]
-    fn allocated_bytes(&self) -> usize {
+    pub(super) fn allocated_bytes(&self) -> usize {
         self.bytes.capacity()
             + self.overrides.capacity() * std::mem::size_of::<(usize, FootprintTick)>()
     }

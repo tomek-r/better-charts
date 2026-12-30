@@ -4,11 +4,18 @@
  *
  * The chart footprint is off until `setChartFootprint` turns it on, and the host publishes nothing
  * while it is off. Listen before enabling: the window's read can finish before the command resolves.
+ * A draw of a tick, seconds or range chart then follows the window with the bars it finished, which
+ * merge into the footprints the window put in place.
  */
 import { useEffect, type RefObject } from 'react';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { SubscriptionScope } from '../../shared/bridge/subscriptionScope';
-import type { ChartFootprintEvent, ChartFootprintFormingEvent, ChartFootprintRequest } from '../../shared/bridge/types';
+import type {
+  ChartFootprintClosedEvent,
+  ChartFootprintEvent,
+  ChartFootprintFormingEvent,
+  ChartFootprintRequest,
+} from '../../shared/bridge/types';
 import { errorText } from '../../shared/errorText';
 import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
 import type { ChartBridge } from '../bridge/chartBridge';
@@ -21,6 +28,7 @@ import { chartFootprintRequest } from './chartFootprintRequest';
 import { readBarFootprint } from './footprintRead';
 
 const CHART_FOOTPRINT_EVENT = 'chart-footprint';
+const CHART_FOOTPRINT_CLOSED_EVENT = 'chart-footprint-closed';
 const CHART_FOOTPRINT_FORMING_EVENT = 'chart-footprint-forming';
 
 /**
@@ -48,6 +56,14 @@ function listenChartFootprint(
   return listenFootprintPayload(bridge, CHART_FOOTPRINT_EVENT, onFootprint);
 }
 
+/** Listens for the bars a draw of a tick, seconds or range chart finished, oldest first. */
+function listenChartFootprintClosed(
+  bridge: ChartBridge,
+  onClosed: (closed: ChartFootprintClosedEvent) => void,
+): Promise<UnlistenFn> {
+  return listenFootprintPayload(bridge, CHART_FOOTPRINT_CLOSED_EVENT, onClosed);
+}
+
 /** Listens for the forming bar's footprint, after each whole re-read of its ticks. */
 function listenChartFootprintForming(
   bridge: ChartBridge,
@@ -63,7 +79,7 @@ export interface ChartFootprintSource {
   readonly appearance: VolumeFootprintAppearance | null;
   readonly symbol: string | undefined;
   readonly timeframe: string | undefined;
-  /** The chart's own bridge, which carries the footprint command and both footprint events. */
+  /** The chart's own bridge, which carries the footprint command and its three footprint events. */
   readonly bridge: ChartBridge;
 }
 
@@ -114,7 +130,7 @@ export function useChartFootprint({ chart, appearance, symbol, timeframe, bridge
         write(shown.footprints);
       }
     };
-    // The window's whole read: every bar's footprint arrives together, so the series takes them as one set.
+    // Every footprint the hook holds goes to the series as one set, so one write lands them all together.
     const publish = () => {
       withFootprintView((view) => {
         view.setFootprints([...byBar.values()]);
@@ -143,6 +159,17 @@ export function useChartFootprint({ chart, appearance, symbol, timeframe, bridge
       }
       publish();
     };
+    // The bars a finished draw lists replace the footprints held for them and leave every other bar's, since the host
+    // names only the bars that draw finished. The notice speaks of the window's read, so it stays as it is.
+    const acceptClosed = (event: ChartFootprintClosedEvent) => {
+      if (event.symbol !== symbol || event.timeframe !== timeframe || event.bars.length === 0) {
+        return;
+      }
+      for (const bar of event.bars) {
+        byBar.set(bar.openMs, readBarFootprint(bar));
+      }
+      publish();
+    };
     const acceptForming = (event: ChartFootprintFormingEvent) => {
       const bar = event.bar;
       if (bar === null || event.symbol !== symbol || event.timeframe !== timeframe) {
@@ -159,10 +186,19 @@ export function useChartFootprint({ chart, appearance, symbol, timeframe, bridge
         notifyError(errorText(error));
       }
     };
-    // Subscribe first: the host's own read can finish before the command that starts it answers.
-    void listenChartFootprint(bridge, acceptFootprint).then((unlisten) => subscriptions.add(unlisten), report);
-    void listenChartFootprintForming(bridge, acceptForming).then((unlisten) => subscriptions.add(unlisten), report);
-    void setChartFootprint(bridge, request).catch(report);
+    // Every listener stands before the footprint turns on: a window event missed while one still registered
+    // would lose its bars for good, because a closed event carries only the bars a draw finished, not a window.
+    const enableFootprint = async () => {
+      await subscriptions.register([
+        listenChartFootprint(bridge, acceptFootprint),
+        listenChartFootprintClosed(bridge, acceptClosed),
+        listenChartFootprintForming(bridge, acceptForming),
+      ]);
+      if (live) {
+        await setChartFootprint(bridge, request);
+      }
+    };
+    void enableFootprint().catch(report);
     return () => {
       live = false;
       subscriptions.dispose();

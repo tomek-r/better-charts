@@ -22,7 +22,7 @@
 //! Everything here expects the caller to hold `session_work`, which every caller already does: both
 //! commands and the ticks answer all run inside that gate.
 
-use super::footprint_ticks::quote_read_end_ms;
+use super::footprint_ticks::{drop_footprint_feed, footprint_needed, quote_read_end_ms};
 use super::indicator_slots::KeyedRoute;
 use super::state::ChartTickReads;
 use super::{
@@ -31,9 +31,12 @@ use super::{
     IndicatorTicksRequest, OutboundSlot, TickHistorySnapshot,
 };
 use crate::chart_footprint::events::{
-    FootprintChart, CHART_FOOTPRINT_EVENT, CHART_FOOTPRINT_FORMING_EVENT,
+    FootprintChart, CHART_FOOTPRINT_CLOSED_EVENT, CHART_FOOTPRINT_EVENT,
+    CHART_FOOTPRINT_FORMING_EVENT,
 };
-use crate::chart_footprint::tick_bars::{TickBarFootprintEvents, TickBarFootprints};
+use crate::chart_footprint::tick_bars::{
+    ClosedBarsChange, TickBarFootprintEvents, TickBarFootprints,
+};
 use crate::chart_tick_read::{
     chart_read_page_bound, frame_page_bound, open_ms_of, ChartTickRead, ReadStep, TickBarsDraw,
     TickWindow, MAX_PANE_BARS,
@@ -193,30 +196,32 @@ impl HeldChartTickRead {
     }
 
     /// Folds `draw` into the footprints and names the events to publish for it: the closed bars'
-    /// window when the draw changed them, and the forming bar when the draw holds bars. Nothing while
-    /// the footprint is off, the symbol has no tick size, or no settings stand.
+    /// window when the draw replaced every bar or the chart cannot merge the bars it finished into the
+    /// window it holds, those finished bars when it can, and the forming bar when the draw holds bars.
+    /// Nothing while the footprint is off, the symbol has no tick size, or no settings stand.
     fn footprint_events(
         &mut self,
         state: &BridgeState,
         draw: &mut TickBarsDraw,
     ) -> TickBarFootprintEvents {
-        let closed_changed = if self.stores_draw_trades(state) {
+        let closed_change = if self.stores_draw_trades(state) {
             self.footprints.apply_draw(draw)
         } else {
             // A range read whose footprint is off carries no trade to store, so nothing of this draw
             // is kept: the ticks the read holds rebuild the series' footprints when the footprint
             // turns on.
             self.footprints = TickBarFootprints::default();
-            false
+            ClosedBarsChange::Replaced
         };
         let Some((chart, settings)) = self.footprint_chart_settings(state) else {
             return TickBarFootprintEvents::default();
         };
-        TickBarFootprintEvents {
-            window: closed_changed.then(|| self.footprints.window_event(&chart, &settings)),
-            forming: (!draw.bars.is_empty())
-                .then(|| self.footprints.forming_event(&chart, &settings)),
-        }
+        let mut events = self
+            .footprints
+            .closed_bars_events(&closed_change, &chart, &settings);
+        events.forming =
+            (!draw.bars.is_empty()).then(|| self.footprints.forming_event(&chart, &settings));
+        events
     }
 
     /// Whether `draw`'s trades are stored at all: every draw of a read that draws other bars than a
@@ -491,10 +496,17 @@ pub(crate) async fn stop_chart_tick_bars(
     stop_chart_tick_bars_inner(&chart)
 }
 
-/// The body of [`stop_chart_tick_bars`].
+/// The body of [`stop_chart_tick_bars`]: drops the chart's tick read, and reads the stored window
+/// again when dropping it makes the MT5 window's ticks needed once more, as a chart that drew a
+/// tick-built series now reads its MT5 timeframe's bars again. Nothing is read when they were needed
+/// already.
 pub(crate) fn stop_chart_tick_bars_inner(state: &BridgeState) -> Result<(), String> {
     let _gate = session_gate(state)?;
+    let needed_before = footprint_needed(state);
     drop_chart_tick_read(state);
+    if !needed_before && footprint_needed(state) {
+        super::accept::read_stored_window(state);
+    }
     Ok(())
 }
 
@@ -690,6 +702,7 @@ fn publish_walk_step(
         super::retain_live_reads(state);
     }
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
+    drop_window_feed_when_ticks_serve_nobody(state);
 }
 
 /// Folds one answered page of the live tail in: the bars its ticks changed publish as a live draw, and
@@ -787,6 +800,7 @@ pub(crate) fn abandon_chart_tick_read(
     };
     forget_outgoing_once_drawn(state);
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
+    drop_window_feed_when_ticks_serve_nobody(state);
     true
 }
 
@@ -806,9 +820,22 @@ pub(crate) fn drop_chart_tick_read(state: &BridgeState) {
     *chart_tick_reads(state) = None;
 }
 
+/// Whether the chart draws a tick-built series: its current read has drawn its opening, or the read
+/// the chart drew before still stands on screen until the new one draws.
+pub(crate) fn draws_tick_bars(state: &BridgeState) -> bool {
+    let slot = chart_tick_reads(state);
+    slot.as_ref().is_some_and(|reads| {
+        reads.current.read.has_drawn()
+            || reads
+                .outgoing
+                .as_ref()
+                .is_some_and(|outgoing| outgoing.read.has_drawn())
+    })
+}
+
 /// Publishes the bars one step draws and queues the page it asks next, with no read locked: the
 /// chart hears its bars before the wire hears the next window. The footprint events of the step go
-/// out with its bars, the closed window before the forming bar.
+/// out with its bars: the closed bars' window, then the bars a draw finished, then the forming bar.
 fn publish_step(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,
@@ -839,10 +866,13 @@ fn queue_step_page(state: &BridgeState, key: &str, next: Option<ChartTickPage>, 
 }
 
 /// Publishes the footprint events one batch of tick-built bars carries: the closed bars' window, then
-/// the newest bar forming.
+/// the bars a draw finished, then the newest bar forming.
 fn publish_footprint_events(events: &Arc<dyn BridgeEvents>, footprints: TickBarFootprintEvents) {
     if let Some(window) = footprints.window {
         bridge_emit(events, CHART_FOOTPRINT_EVENT, window);
+    }
+    if let Some(closed) = footprints.closed {
+        bridge_emit(events, CHART_FOOTPRINT_CLOSED_EVENT, closed);
     }
     if let Some(forming) = footprints.forming {
         bridge_emit(events, CHART_FOOTPRINT_FORMING_EVENT, forming);
@@ -869,6 +899,7 @@ pub(crate) fn publish_tick_bar_footprints(state: &BridgeState, events: &Arc<dyn 
         };
         TickBarFootprintEvents {
             window: Some(held.footprints.window_event(&chart, &settings)),
+            closed: None,
             forming: Some(held.footprints.forming_event(&chart, &settings)),
         }
     };
@@ -962,6 +993,15 @@ fn forget_outgoing_once_drawn(state: &BridgeState) {
     };
     if reads.current.read.has_drawn() {
         reads.outgoing = None;
+    }
+}
+
+/// Drops the MT5 window's footprint feed once the chart draws a tick-built series and nothing reads
+/// the window's ticks any more: the series computes its footprints from its own ticks, so the feed's
+/// ticks serve nobody unless an observer of the active chart's ticks needs them.
+fn drop_window_feed_when_ticks_serve_nobody(state: &BridgeState) {
+    if draws_tick_bars(state) && !footprint_needed(state) {
+        drop_footprint_feed(state);
     }
 }
 

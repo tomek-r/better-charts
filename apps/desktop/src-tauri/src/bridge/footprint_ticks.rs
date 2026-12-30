@@ -5,8 +5,11 @@
 //! A footprint counts the trades inside each bar, which the chart's bars do not carry. Every open
 //! chart owns its feed: the host reads the chart's loaded window's ticks newest bar first, groups them
 //! by the bar they fall in and keeps every bar it took whole for the chart footprint and, on the active
-//! chart alone, for the observer another build may install. The forming bar stays precise the same
-//! way: an accepted quote of the chart symbol re-reads the active chart's forming bar's ticks to the
+//! chart alone, for the observer another build may install. A chart that draws a tick-built series
+//! computes its footprints from its own ticks, so the window's ticks serve it no longer: the host
+//! drops the feed the window read filled once such a series draws, and reads the window's ticks only
+//! while an observer of the active chart needs them. The forming bar stays precise the same way: an
+//! accepted quote of the chart symbol re-reads the active chart's forming bar's ticks to the
 //! broker's time, at most once per `FORMING_REREAD_INTERVAL`, under a reserved key of its own, and
 //! only from the last millisecond a whole re-read reached, so an hourly or daily bar costs two pages a
 //! second instead of its whole tick history. A bar is either read whole or not at all: a bar a read
@@ -32,7 +35,8 @@
 //! read — and again when the read finishes, and the forming bar after each whole live re-read, with
 //! the window again when the bar the chart left keeps its counted footprint or lands whole. It never
 //! starts a read of its own, so a chart that asked for no footprint — and the active chart while no
-//! observer needs its ticks — costs nothing.
+//! observer needs its ticks — costs nothing, and a chart that draws a tick-built series reads no
+//! window's ticks for its footprint, which that series computes from the ticks that built its bars.
 //!
 //! Every answered window page and every finished window read prints one `[bridge] INFO` timing line
 //! (under `MT5_BRIDGE_PROFILE_LOG=1`, like the tick profile's lines): the bars and ticks the page
@@ -42,8 +46,8 @@
 //! chart load, the quote and the ticks answer all run inside that gate.
 
 use super::{
-    cached_price_basis, log_info, log_warn, queue_indicator_ticks, queue_tick_page, BridgeEvents,
-    BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
+    cached_price_basis, draws_tick_bars, log_info, log_warn, queue_indicator_ticks,
+    queue_tick_page, BridgeEvents, BridgeState, IndicatorTicksRequest, TickHistorySnapshot,
 };
 use crate::chart_footprint;
 use crate::chart_footprint::events::FootprintChart;
@@ -78,12 +82,18 @@ fn footprint_read(key: &str) -> Option<FootprintRead> {
     }
 }
 
-/// Whether the chart's ticks are read at all: the chart asked for a footprint of its own, or, only
-/// on the active chart, an observer of its ticks needs them.
+/// Whether the chart's ticks are read at all: the chart asked for a footprint of the MT5 window its
+/// bars draw, which the window's ticks serve only while no tick-built series is on screen — such a
+/// series computes its own — or, only on the active chart, an observer of its ticks needs them.
 pub(crate) fn footprint_needed(state: &BridgeState) -> bool {
-    if chart_footprint::is_on(state) {
+    if chart_footprint::is_on(state) && !draws_tick_bars(state) {
         return true;
     }
+    observer_needs_ticks(state)
+}
+
+/// Whether an observer another build installed reads the active chart's ticks.
+fn observer_needs_ticks(state: &BridgeState) -> bool {
     state.is_active_chart()
         && state
             .footprint_observer
