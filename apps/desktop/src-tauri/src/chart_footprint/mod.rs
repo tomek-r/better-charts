@@ -317,10 +317,12 @@ pub(crate) fn set_request(
     Ok(footprint.is_on())
 }
 
-/// Turns the chart's footprint on with `request`, or off with `None`, and reads the window's ticks
-/// when it turned on. Turning it on also publishes the footprints of the bars a drawn tick interval
-/// holds, which the window's ticks alone could never name: every open chart owns its footprint, so
-/// the tick bars the chart the handle works on draws are the ones published.
+/// Turns the chart's footprint on with `request`, or off with `None`, and asks for the window's ticks
+/// when it turned on: the tick read starts only while the chart draws no tick-built series (ticks,
+/// seconds, range) or while an observer of the active chart needs the ticks. Turning it on also
+/// publishes the footprints of the bars a drawn tick interval holds, the ones computed from that
+/// series' own ticks, which the window's ticks alone could never name: every open chart owns its
+/// footprint, so the tick bars the chart the handle works on draws are the ones published.
 pub(crate) fn apply(
     state: &BridgeState,
     events: &Arc<dyn BridgeEvents>,

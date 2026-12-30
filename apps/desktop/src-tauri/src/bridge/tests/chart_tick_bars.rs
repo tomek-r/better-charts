@@ -8,8 +8,11 @@ use crate::chart_footprint::events::{
 use crate::chart_footprint::{self, ChartFootprintRequest, ChartFootprintRowSize};
 use crate::chart_tick_read::{CHART_READ_PAGE_TICKS, MAX_PANE_BARS, MILLISECONDS_PER_SECOND};
 use rust_decimal::Decimal;
+use std::collections::BTreeMap;
 use std::time::Instant;
-use trading_core::footprint::{footprint_trade, TradeRule, TradeWeighting, TICK_FLAG_LAST};
+use trading_core::footprint::{
+    footprint_trade, FootprintTick, TradeRule, TradeWeighting, TICK_FLAG_LAST,
+};
 use trading_core::protocol::{MarketTick, PriceBasis, TickStream};
 use trading_core::quote_sessions::QuoteSchedule;
 use trading_core::tick_bars::{priced_ticks, whole_tick_bars, TickBar, TickGrouping};
@@ -54,6 +57,9 @@ const NEXT_TICKS_PER_BAR: u32 = 20;
 
 /// The symbol the chart switches to, which has no interval before it whose bars stay on screen.
 const SWITCHED_SYMBOL: &str = "GER40";
+
+/// The timeframe of the MT5 window a chart can load beside a tick-built series.
+const MT5_TIMEFRAME: &str = "M1";
 
 /// A bridge with a live session on the chart's symbol.
 fn tick_chart_state() -> (BridgeState, Arc<RecordedEvents>) {
@@ -301,6 +307,92 @@ fn drawn_tick_chart(feed: &[MarketTick]) -> (BridgeState, Arc<RecordedEvents>) {
     show(&state).expect("a live chart symbol");
     answer_first_page(&state, &events, feed);
     answer_remaining_pages(&state, &events, feed);
+    (state, recorded)
+}
+
+/// One MT5 window's bar of the chart symbol opening at `time_ms`, quoting a hundred on both sides.
+fn mt5_candle(time_ms: i64) -> MarketCandle {
+    MarketCandle {
+        time_ms,
+        open: "100".into(),
+        high: "100".into(),
+        low: "100".into(),
+        close: "100".into(),
+        tick_volume: 1,
+        spread: 0,
+        real_volume: 0,
+    }
+}
+
+/// The MT5 window stored for the chart symbol beside a tick-built series: two bars a minute apart,
+/// the newest at the instant the tick read opens at, so a quote of it asks for the forming bar.
+fn mt5_window() -> MarketSnapshot {
+    MarketSnapshot {
+        symbol: Some(SYMBOL.into()),
+        timeframe: Some(MT5_TIMEFRAME.into()),
+        complete: true,
+        candles: vec![mt5_candle(NOW_MS - MINUTE_MS), mt5_candle(NOW_MS)],
+    }
+}
+
+/// Answers every page of the MT5 window's footprint read out of `window`: one tick at the open of
+/// each bar a page covers, so the feed holds the window's bars whole.
+fn answer_mt5_window_read(
+    state: &BridgeState,
+    events: &Arc<dyn BridgeEvents>,
+    window: &[MarketCandle],
+) {
+    while let Some(claimed) = claim_next_tick_request(state, &state.next_request_id, Instant::now())
+    {
+        assert_eq!(claimed.request.key, CHART_FOOTPRINT_KEY);
+        let request = ticks_slots(state)
+            .take_only_awaited(&claimed.request_id)
+            .expect("the claimed page is awaited");
+        let ticks: Vec<MarketTick> = window
+            .iter()
+            .filter(|bar| (request.page.from_ms..request.page.to_ms).contains(&bar.time_ms))
+            .map(|bar| tick(bar.time_ms))
+            .collect();
+        let answered = page(request.page.from_ms, request.page.to_ms, true, &ticks);
+        assert!(accept_footprint_page(
+            state,
+            events,
+            CHART_FOOTPRINT_KEY,
+            &answered
+        ));
+    }
+}
+
+/// The bars the MT5 footprint feed of the chart `state` handles holds whole.
+fn mt5_complete_bars(state: &BridgeState) -> usize {
+    state.footprint_feed.lock().unwrap().complete_bar_count()
+}
+
+/// An observer of the active chart's ticks, which needs them.
+struct NeedingTicksObserver;
+
+impl FootprintObserver for NeedingTicksObserver {
+    fn needs_ticks(&self) -> bool {
+        true
+    }
+
+    fn ticks_changed(&self, _ticks: &BTreeMap<i64, Vec<FootprintTick>>) {}
+}
+
+/// A bridge whose chart has drawn its tick pane beside the MT5 window with the footprint on: the
+/// window's feed filled whole before the tick chart drew, and the events the chart published.
+fn footprint_tick_chart_beside_mt5_window() -> (BridgeState, Arc<RecordedEvents>) {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    let window = mt5_window();
+    let window_events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
+    publish_market(&window_events, &state, SESSION, window.clone());
+    answer_mt5_window_read(&state, &window_events, &window.candles);
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    show(&state).expect("a live chart symbol");
+    answer_first_page(&state, &events, &opening);
+    answer_remaining_pages(&state, &events, &opening);
     (state, recorded)
 }
 
@@ -1212,6 +1304,141 @@ fn turning_the_footprint_on_publishes_the_footprints_of_the_drawn_tick_chart() {
         times.last().copied(),
         "the newest drawn bar still forms"
     );
+}
+
+#[test]
+fn the_tick_opening_draw_drops_the_mt5_feed_and_a_quote_reads_no_mt5_footprint() {
+    let (state, recorded) = footprint_tick_chart_beside_mt5_window();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    assert_eq!(
+        mt5_complete_bars(&state),
+        0,
+        "the tick opening draw dropped the MT5 window's feed"
+    );
+
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(
+        accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some(),
+        "the chart's own quote is accepted"
+    );
+    let (request_id, _, _) = claim_live_tail_page(&state);
+    answer_live_page(&state, &events, &request_id, &live_feed(quote_time_ms));
+    assert_no_tick_request(&state);
+
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    assert_eq!(
+        windows.len(),
+        1,
+        "the tick opening published its window once"
+    );
+    assert_eq!(windows[0]["symbol"], SYMBOL);
+    assert_eq!(windows[0]["timeframe"], INTERVAL);
+    assert_eq!(
+        recorded.named(CHART_FOOTPRINT_CLOSED_EVENT).len(),
+        1,
+        "the live draw published the bars it closed"
+    );
+    let forming = recorded.named(CHART_FOOTPRINT_FORMING_EVENT);
+    assert_eq!(
+        forming.len(),
+        2,
+        "the opening and the live draw each published the forming bar"
+    );
+    assert_eq!(forming[1]["timeframe"], INTERVAL);
+}
+
+#[test]
+fn turning_the_footprint_on_while_a_tick_chart_is_drawn_reads_no_mt5_window() {
+    let (state, recorded) = drawn_tick_chart(&ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS));
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    publish_market(&events, &state, SESSION, mt5_window());
+
+    footprint_on(&state, &events);
+
+    assert_no_tick_request(&state);
+    let windows = recorded.named(CHART_FOOTPRINT_EVENT);
+    let window = windows
+        .last()
+        .expect("turning the footprint on publishes the drawn tick bars' window");
+    assert_eq!(window["symbol"], SYMBOL);
+    assert_eq!(window["timeframe"], INTERVAL);
+}
+
+#[test]
+fn the_mt5_footprint_read_goes_out_before_the_tick_opening_draws() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    show(&state).expect("a live chart symbol");
+    publish_market(&events, &state, SESSION, mt5_window());
+    take_walk_page(&state);
+
+    let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the window's footprint read goes out while the tick chart draws no bars");
+    assert_eq!(queued.request.key, CHART_FOOTPRINT_KEY);
+}
+
+#[test]
+fn stopping_a_drawn_tick_chart_with_the_footprint_on_reads_the_stored_window() {
+    let (state, recorded) = drawn_tick_chart(&ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS));
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    footprint_on(&state, &events);
+    publish_market(&events, &state, SESSION, mt5_window());
+
+    stop_chart_tick_bars_inner(&state).expect("the session holds the chart's reads");
+
+    let queued = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the stored window's read is queued again");
+    assert_eq!(queued.request.key, CHART_FOOTPRINT_KEY);
+}
+
+#[test]
+fn stopping_a_drawn_tick_chart_with_the_footprint_off_queues_nothing() {
+    let (state, recorded) = drawn_tick_chart(&ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS));
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    publish_market(&events, &state, SESSION, mt5_window());
+
+    stop_chart_tick_bars_inner(&state).expect("the session holds the chart's reads");
+
+    assert_no_tick_request(&state);
+}
+
+#[test]
+fn an_observer_keeps_the_mt5_window_read_going_and_stopping_starts_no_second_read() {
+    let (state, recorded) = tick_chart_state();
+    let events: Arc<dyn BridgeEvents> = recorded.clone();
+    let observer: Arc<dyn FootprintObserver> = Arc::new(NeedingTicksObserver);
+    assert!(state.footprint_observer.set(observer).is_ok());
+    footprint_on(&state, &events);
+    let window = mt5_window();
+    let window_events: Arc<dyn BridgeEvents> = Arc::new(RecordedEvents::default());
+    publish_market(&window_events, &state, SESSION, window.clone());
+    answer_mt5_window_read(&state, &window_events, &window.candles);
+    let opening = ticks_back(NOW_MS, TICK_SPACING_MS, PANE_TICKS);
+    show(&state).expect("a live chart symbol");
+    answer_first_page(&state, &events, &opening);
+    answer_remaining_pages(&state, &events, &opening);
+    assert!(
+        mt5_complete_bars(&state) > 0,
+        "the drawn tick series keeps the window's feed for the observer that needs its ticks"
+    );
+
+    let quote_time_ms = NOW_MS + QUOTE_MOVE_MS;
+    assert!(accept_quote(&events, &state, SESSION, quote_at(SYMBOL, quote_time_ms)).is_some());
+    let footprint_live = claim_next_tick_request(&state, &state.next_request_id, Instant::now())
+        .expect("the quote still asks for the forming bar's MT5 footprint");
+    assert_eq!(footprint_live.request.key, CHART_FOOTPRINT_LIVE_KEY);
+    ticks_slots(&state)
+        .take_only_awaited(&footprint_live.request_id)
+        .expect("the claimed page is awaited");
+    let (tick_live, _, _) = claim_live_tail_page(&state);
+    ticks_slots(&state)
+        .take_only_awaited(&tick_live)
+        .expect("the claimed live page is awaited");
+
+    stop_chart_tick_bars_inner(&state).expect("the session holds the chart's reads");
+
+    assert_no_tick_request(&state);
 }
 
 /// The `openMs` of every footprint bar in `bars`, oldest first.

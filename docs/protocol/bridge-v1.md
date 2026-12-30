@@ -2131,8 +2131,13 @@ footprint is off.
 
 On a tick-built interval (ticks, seconds or range) the host computes each drawn
 bar's footprint from the very ticks that built it and names the interval code as
-`timeframe` (for example `"T10"`, `"S5"` or `"R40"`). A tick-built bar is always
-built of its whole ticks, so no bar is incomplete: `chart-footprint` carries the
+`timeframe` (for example `"T10"`, `"S5"` or `"R40"`). While such a series is drawn
+the host reads no MT5 footprint for that chart: the ticks that built its bars are the
+only source of its footprints, the MT5 window's ticks are kept only while an observer
+of the active chart's ticks needs them, a quote queues no read under
+`chart-footprint` or `chart-footprint-live`, and stopping the tick interval reads
+the stored window again. A tick-built bar is always built of its whole ticks, so no
+bar is incomplete: `chart-footprint` carries the
 closed bars only, with `incomplete` always empty and `incompleteBefore` always
 `null`, and it goes out for the whole window after the opening draw, after a
 rebuilt series (a range chart that loaded older bars), when the footprint is

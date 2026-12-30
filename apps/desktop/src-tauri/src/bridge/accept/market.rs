@@ -64,8 +64,9 @@ pub(crate) fn publish_market_inner(
     }
     // The chart footprint computes over the window the bridge just accepted for this session, on the
     // chart the handle works on: a background chart's window restarts no other chart's read, and its
-    // own footprint reads it when it is on. A snapshot without a symbol or timeframe (the handshake's
-    // empty reset) has no chart to compute over, so it reads nothing.
+    // own footprint reads it when it is on and the chart draws no tick-built series. A snapshot with
+    // no symbol or timeframe (the handshake's empty reset) has no chart to compute over, so it reads
+    // nothing.
     read_footprint(state, &snapshot);
     bridge_emit(
         events,
@@ -181,7 +182,8 @@ pub(crate) fn accept_bar_update(
 }
 
 /// Reads the stored window's ticks for the chart footprint and any observer of them: a chart that
-/// turned its footprint on after the window loaded asks for them the moment it does.
+/// turned its footprint on after the window loaded asks for them the moment it does, unless it draws
+/// a tick-built series, whose footprints its own ticks name.
 pub(crate) fn read_footprint_ticks(state: &BridgeState) {
     let _session_work = state
         .session_work
@@ -198,10 +200,11 @@ pub(crate) fn read_stored_window(state: &BridgeState) {
 }
 
 /// Resolves the chart footprint's row width from `market`'s window and starts the read of that
-/// window's ticks when the chart asked for a footprint or, on the active chart, an observer needs
-/// them. A chart that needs neither costs no tick, and the row width comes from the window just
-/// accepted, never from a live tick, so the rows do not move while the chart reads them. The caller
-/// holds `session_work`.
+/// window's ticks when the chart asked for a footprint of the window's bars and draws no tick-built
+/// series — such a series computes its own — or, on the active chart, an observer needs them. A chart
+/// that needs neither costs no tick, and the row width comes from the window just accepted, never
+/// from a live tick, so the rows do not move while the chart reads them. The caller holds
+/// `session_work`.
 fn read_footprint(state: &BridgeState, market: &MarketSnapshot) {
     let Some(symbol) = market.symbol.as_deref() else {
         return;

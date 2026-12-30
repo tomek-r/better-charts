@@ -748,9 +748,14 @@ counted pages (per-price totals) instead of the raw ticks; an EA that does not k
 raw tick path unchanged. On a tick-built interval (ticks, seconds or range) the host
 computes each drawn bar's footprint from the very ticks that built it and names the
 interval code as timeframe (a tick-built bar is always built of its whole ticks, so
-nothing is incomplete). It publishes `chart-footprint` (closed bars) for the whole
-window after the opening draw, after a rebuilt series (a range chart that loaded older
-bars), when the footprint is turned on and when its settings change, and
+nothing is incomplete). While that series is drawn the host reads no MT5 footprint for
+the chart: the window's ticks are kept only while an observer of the active chart's
+ticks needs them, so the opening draw drops the feed the window read filled, a quote
+queues no read under `chart-footprint` or `chart-footprint-live`, and stopping the tick
+interval reads the stored window again. Its bars' footprints never change, because the
+ticks that built them are their only source. It publishes `chart-footprint` (closed bars)
+for the whole window after the opening draw, after a rebuilt series (a range chart that
+loaded older bars), when the footprint is turned on and when its settings change, and
 `chart-footprint-closed` with only the bars a live or an older draw finished, right
 before `chart-footprint-forming`; where the tick size or the settings differ from the
 last `chart-footprint` of that chart, the whole window goes out instead. A consumer

@@ -22,7 +22,7 @@
 //! Everything here expects the caller to hold `session_work`, which every caller already does: both
 //! commands and the ticks answer all run inside that gate.
 
-use super::footprint_ticks::quote_read_end_ms;
+use super::footprint_ticks::{drop_footprint_feed, footprint_needed, quote_read_end_ms};
 use super::indicator_slots::KeyedRoute;
 use super::state::ChartTickReads;
 use super::{
@@ -496,10 +496,17 @@ pub(crate) async fn stop_chart_tick_bars(
     stop_chart_tick_bars_inner(&chart)
 }
 
-/// The body of [`stop_chart_tick_bars`].
+/// The body of [`stop_chart_tick_bars`]: drops the chart's tick read, and reads the stored window
+/// again when dropping it makes the MT5 window's ticks needed once more, as a chart that drew a
+/// tick-built series now reads its MT5 timeframe's bars again. Nothing is read when they were needed
+/// already.
 pub(crate) fn stop_chart_tick_bars_inner(state: &BridgeState) -> Result<(), String> {
     let _gate = session_gate(state)?;
+    let needed_before = footprint_needed(state);
     drop_chart_tick_read(state);
+    if !needed_before && footprint_needed(state) {
+        super::accept::read_stored_window(state);
+    }
     Ok(())
 }
 
@@ -695,6 +702,7 @@ fn publish_walk_step(
         super::retain_live_reads(state);
     }
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
+    drop_window_feed_when_ticks_serve_nobody(state);
 }
 
 /// Folds one answered page of the live tail in: the bars its ticks changed publish as a live draw, and
@@ -792,6 +800,7 @@ pub(crate) fn abandon_chart_tick_read(
     };
     forget_outgoing_once_drawn(state);
     publish_step(state, events, CHART_TICK_BARS_KEY, step, page_bound);
+    drop_window_feed_when_ticks_serve_nobody(state);
     true
 }
 
@@ -809,6 +818,19 @@ fn forget_live_page(state: &BridgeState) {
 /// that chart computes from here, and the other open charts keep their reads.
 pub(crate) fn drop_chart_tick_read(state: &BridgeState) {
     *chart_tick_reads(state) = None;
+}
+
+/// Whether the chart draws a tick-built series: its current read has drawn its opening, or the read
+/// the chart drew before still stands on screen until the new one draws.
+pub(crate) fn draws_tick_bars(state: &BridgeState) -> bool {
+    let slot = chart_tick_reads(state);
+    slot.as_ref().is_some_and(|reads| {
+        reads.current.read.has_drawn()
+            || reads
+                .outgoing
+                .as_ref()
+                .is_some_and(|outgoing| outgoing.read.has_drawn())
+    })
 }
 
 /// Publishes the bars one step draws and queues the page it asks next, with no read locked: the
@@ -971,6 +993,15 @@ fn forget_outgoing_once_drawn(state: &BridgeState) {
     };
     if reads.current.read.has_drawn() {
         reads.outgoing = None;
+    }
+}
+
+/// Drops the MT5 window's footprint feed once the chart draws a tick-built series and nothing reads
+/// the window's ticks any more: the series computes its footprints from its own ticks, so the feed's
+/// ticks serve nobody unless an observer of the active chart's ticks needs them.
+fn drop_window_feed_when_ticks_serve_nobody(state: &BridgeState) {
+    if draws_tick_bars(state) && !footprint_needed(state) {
+        drop_footprint_feed(state);
     }
 }
 
