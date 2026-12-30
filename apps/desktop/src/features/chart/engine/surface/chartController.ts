@@ -18,6 +18,7 @@ import { BarSeriesController } from '../bars/barSeriesController';
 import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { HistoryViewportMode } from '../bars/historyViewportMode';
 import { PriceLineController } from '../quotes/priceLineController';
+import type { QuotePrices } from '../quotes/drawnQuote';
 import { detachQuoteOverlay, type QuoteOverlayCanvas } from '../quotes/quoteOverlayCanvas';
 import type { TradingDisplayOptions } from '../trading/tradingDisplayOptions';
 import { TradingMarksDisplay } from '../trading/tradingMarksDisplay';
@@ -429,6 +430,8 @@ export class ChartController {
    * how the axis, the pointer and the footer write time.
    */
   setScalesAppearance = (appearance: ChartScalesAppearance): void => this.scales.applyAppearance(appearance);
+  /** Tells the chart whether the candles on screen are built from the last traded price, which only the app knows. */
+  setCandlesFollowLast = (follows: boolean): void => this.scales.setCandlesFollowLast(follows);
   /** Sets what the chart shows of the account's trading, which the Trading tab of the settings chooses. */
   setTradingDisplayOptions = (options: TradingDisplayOptions): void => this.tradingMarks.setOptions(options);
   /** Hides or shows every trading mark at once, leaving the settings' own positions and orders switch as it was. */
@@ -467,14 +470,14 @@ export class ChartController {
    * because the clock counts from then; the prices draw at once while visible, and a hidden chart
    * holds only the newest.
    */
-  applyQuote = (ask: number | undefined, bid: number | undefined, quote?: QuoteSnapshot): void => {
+  applyQuote = (prices: QuotePrices, quote?: QuoteSnapshot): void => {
     if (quote) {
       this.readouts.setQuoteClock(quote);
     }
-    this.liveUpdates.quote({ ask, bid, clockMoved: quote !== undefined });
+    this.liveUpdates.quote({ ...prices, clockMoved: quote !== undefined });
   };
   /** The quote's prices alone, on the same hot path as applyQuote: an unchanged pair repaints nothing. */
-  setBidAskPrices = (ask?: number, bid?: number): void => this.applyQuote(ask, bid);
+  setBidAskPrices = (ask?: number, bid?: number): void => this.applyQuote({ ask, bid });
   setQuoteClock(quote?: QuoteSnapshot): void {
     this.readouts.setQuoteClock(quote);
     this.scales.syncCountdown();

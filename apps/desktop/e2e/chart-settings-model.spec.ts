@@ -20,7 +20,7 @@ import {
   withTimeZone,
   withTradingValue,
 } from '../src/features/chart/chartSettings/chartSettings';
-import { priceBasisOf } from '../src/features/chart/chartSettings/chartPrice';
+import { candlesFollowLast, priceBasisOf } from '../src/features/chart/chartSettings/chartPrice';
 import { SCALES_SETTINGS, scalesFields } from '../src/features/chart/chartSettings/scalesSettings';
 import type { QuoteLinesValue, SizedLineValue } from '../src/features/chart/chartSettings/settingFields';
 import { EXCHANGE_TIME_ZONE } from '../src/features/chart/timeZone/chartTimeZones';
@@ -162,6 +162,21 @@ test("following MT5 names no price basis, so the host reads the symbol's chart m
   expect(priceBasisOf('mt5')).toBeNull();
   expect(priceBasisOf('bid')).toBe('bid');
   expect(priceBasisOf('last')).toBe('last');
+});
+
+/** Ten-tick bars, which this app builds from the symbol's raw ticks rather than MT5. */
+const TICKS = 'T10';
+
+test('candles follow the last trade only where the chart builds them from it', () => {
+  expect(candlesFollowLast('mt5', 'M1', 'last')).toBe(true);
+  expect(candlesFollowLast('mt5', 'M1', 'bid')).toBe(false);
+  expect(candlesFollowLast('mt5', 'M1', undefined)).toBe(false);
+  // A regular timeframe comes from MT5 already built, so a pinned price never reaches its candles.
+  expect(candlesFollowLast('bid', 'M1', 'last')).toBe(true);
+  expect(candlesFollowLast('last', 'M1', 'bid')).toBe(false);
+  expect(candlesFollowLast('last', TICKS, 'bid')).toBe(true);
+  expect(candlesFollowLast('bid', TICKS, 'last')).toBe(false);
+  expect(candlesFollowLast('mt5', TICKS, 'last')).toBe(true);
 });
 
 test('every bar style declares at least one field with unique keys', () => {
@@ -344,6 +359,8 @@ const SCALES_DEFAULTS: Readonly<Record<string, unknown>> = {
   scaleModeButtons: 'mouseOver',
   countdown: true,
   bidAsk: { mode: 'lineAndLabel', bid: palette.down, ask: palette.up },
+  lastPrice: 'followMt5',
+  lastPriceColor: palette.textTertiary,
   dayOfWeek: true,
   dateFormat: 'dayMonthYear',
   hourFormat: 'h24',
@@ -383,6 +400,8 @@ test('a chart scales override wins per field over the template it starts from', 
     scaleModeButtons: 'always',
     countdown: true,
     bidAsk: SCALES_DEFAULTS.bidAsk,
+    lastPrice: SCALES_DEFAULTS.lastPrice,
+    lastPriceColor: SCALES_DEFAULTS.lastPriceColor,
     dayOfWeek: true,
     dateFormat: 'iso',
     hourFormat: 'h24',
@@ -398,6 +417,8 @@ test('a stored scales layer keeps the fields it can read and drops the rest', ()
       scaleModeButtons: 'sometimes',
       countdown: false,
       bidAsk: { mode: 'blink', bid: palette.down, ask: palette.up },
+      lastPrice: 'sometimes',
+      lastPriceColor: 'nope',
       dayOfWeek: true,
       dateFormat: 'julian',
       hourFormat: 'h36',

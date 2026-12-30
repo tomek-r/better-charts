@@ -284,7 +284,8 @@ test('the Symbol tab builds the chart from the last price once chosen, and OK ke
   const chartPrice = dialog.getByRole('button', { name: 'Chart price', exact: true });
   await expect(chartPrice).toHaveText('Follow MT5');
   const chartPriceHint =
-    "Applies to tick, seconds, and range intervals. Regular timeframes use MT5's symbol chart mode.";
+    "No effect on this timeframe: MT5 builds its bars from the symbol's chart mode. " +
+    'Applies to tick, seconds and range intervals.';
   await expect(dialog.getByText(chartPriceHint, { exact: true })).toBeVisible();
   await expect(chartPrice).toHaveAccessibleDescription(chartPriceHint);
   await chartPrice.click();
@@ -507,7 +508,15 @@ test('the Scales and lines tab lists the price scale, its labels and lines, and 
   for (const name of ['Countdown to bar close', 'Day of week on labels']) {
     await expect(dialog.getByRole('checkbox', { name, exact: true })).toBeVisible();
   }
-  for (const name of ['Scale modes (A and L)', 'Bid and ask display', 'Bid colour', 'Ask colour', 'Date format']) {
+  for (const name of [
+    'Scale modes (A and L)',
+    'Bid and ask display',
+    'Bid colour',
+    'Ask colour',
+    'Last price',
+    'Last price colour',
+    'Date format',
+  ]) {
     await expect(dialog.getByRole('button', { name, exact: true })).toBeVisible();
   }
   await expect(dialog.getByRole('button', { name: 'Time hours format', exact: true })).toBeVisible();

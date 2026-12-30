@@ -3,14 +3,18 @@ import { errorText } from '../../../shared/errorText';
 import { useFieldSetterSelector } from '../../../shared/store/fieldStore';
 import { useAppTheme } from '../../../shared/theme/appTheme';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
-import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
+import {
+  useBridgeChartState,
+  useBridgeConnectionSelector,
+  useBridgeMarketSelector,
+} from '../../bridge/bridgeSelectors';
 import { useBridgeSessionHandles } from '../../bridge/BridgeSessionProvider';
 import { useChartFootprint } from '../../footprint/useChartFootprint';
 import { useChartResources } from '../ChartWorkspaceProvider';
 import { chartScopeKey, useChartScope } from '../useChartScope';
 import { barStyleAppearanceOf, volumeFootprintAppearance } from './barStyleAppearanceSetting';
 import { chartAppearanceOf } from './canvasAppearanceSetting';
-import { priceBasisOf } from './chartPrice';
+import { candlesFollowLast, priceBasisOf } from './chartPrice';
 import { useChartSettings } from './ChartSettingsProvider';
 import { loadedSettings, rethemeSettings, type ChartSettingsRecord } from './chartSettingsRecord';
 import { scalesAppearanceOf } from './scalesAppearanceSetting';
@@ -35,6 +39,10 @@ export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }
   const setState = useFieldSetterSelector(fieldStore, ({ setState: writeState }) => writeState);
   const { resolved: resolvedTheme } = useAppTheme();
   const prevThemeRef = useRef(resolvedTheme);
+  const symbolPriceBasis = useBridgeMarketSelector(({ instrument }) =>
+    instrument?.symbol === symbol ? instrument?.priceBasis : undefined,
+  );
+  const followsLast = candlesFollowLast(settings.chartPrice, timeframe, symbolPriceBasis);
 
   // Re-resolve un-overridden chart defaults and repaint canvas overlays when the resolved app theme changes.
   useEffect(() => {
@@ -124,10 +132,17 @@ export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }
 
   // The scales object is the dependency, so every preview and every keep reaches the chart: the A/L
   // row, the price scale's direction and spacing, the symbol and countdown tags, the Bid/Ask quote,
-  // the time axis labels, the pointer and the footer clock.
+  // the last price, the time axis labels, the pointer and the footer clock.
   useEffect(() => {
     chart.current?.setScalesAppearance(scalesAppearanceOf(settings.scales));
   }, [chart, settings.scales]);
+
+  // The last price is drawn beside the quote only while the candles end on it, so the chart is told
+  // whether its candles are built from it: a price the user pinned counts only on the tick-built
+  // intervals, while a regular timeframe comes from MT5 already built from the symbol's chart mode.
+  useEffect(() => {
+    chart.current?.setCandlesFollowLast(followsLast);
+  }, [chart, followsLast]);
 
   // The status line object is the dependency, so every preview and every keep reaches the chart's
   // OHLC line and indicator legend rows.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { IPriceLine, ISeriesApi, SeriesAttachedParameter, Time } from 'lightweight-charts';
+import type { IPriceLine, ISeriesApi } from 'lightweight-charts';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
 import type {
   ChartIndicator,
@@ -18,13 +18,8 @@ import {
   type ChartPointerRouterDeps,
 } from '../src/features/chart/engine/trading/chartPointerRouter';
 import { lightPalette, setActivePalette } from '../src/shared/theme/palette';
+import { attachPriceTags } from './helpers/attachedPriceTags';
 import { InertResizeObserver } from './helpers/inertResizeObserver';
-
-/** The axis width the fake chart holds, wide enough that no quote tick widens it. */
-const SETTLED_AXIS_WIDTH = 60;
-const PANE_HEIGHT = 400;
-const FONT_SIZE = 11;
-const FONT_FAMILY = 'sans-serif';
 
 /** The fake paint clock: frames the primitive scheduled, each with the id it may be cancelled by. */
 let frames: { id: number; run: FrameRequestCallback }[] = [];
@@ -55,27 +50,6 @@ function paint(): void {
   for (const frame of due) {
     frame.run(0);
   }
-}
-
-/** Attaches the tags to a fake chart whose price axis starts at the settled width; counts full repaints. */
-function attachPriceTags(tags: PriceAxisTagsPrimitive, onRequestUpdate: () => void = () => undefined): void {
-  const priceScale = {
-    options: () => ({ minimumWidth: SETTLED_AXIS_WIDTH }),
-    applyOptions: () => undefined,
-    width: () => SETTLED_AXIS_WIDTH,
-  };
-  const series = {
-    priceScale: () => priceScale,
-    priceFormatter: () => ({ format: (price: number) => price.toFixed(4) }),
-    priceToCoordinate: (price: number) => price,
-  };
-  const pane = { getSeries: () => [series], getHeight: () => PANE_HEIGHT };
-  const chart = {
-    panes: () => [pane],
-    options: () => ({ layout: { fontSize: FONT_SIZE, fontFamily: FONT_FAMILY } }),
-  };
-  const params = { chart, series, requestUpdate: onRequestUpdate };
-  tags.attached(params as unknown as SeriesAttachedParameter<Time>);
 }
 
 test('a settled axis width stops scheduling a post-paint read on every quote', () => {
@@ -170,8 +144,10 @@ test('with a quote overlay connected, quotes schedule only overlay paints and ne
   const host = createPriceLineHost();
   const priceTags = new PriceAxisTagsPrimitive();
   let fullRepaints = 0;
-  attachPriceTags(priceTags, () => {
-    fullRepaints += 1;
+  attachPriceTags(priceTags, {
+    onRequestUpdate: () => {
+      fullRepaints += 1;
+    },
   });
   const lines = new PriceLineController(host.candles, overlayStateWithPosition(), priceTags);
   let overlayPaints = 0;

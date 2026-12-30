@@ -54,6 +54,7 @@ function expectThemeResolvedSettings(settings: ChartSettings, expected: ThemePal
   expect(settings.statusLine.background).toEqual({ visible: true, color: expected.overlay });
   expect(settings.barStyles.candles.body).toEqual({ visible: true, up: expected.up, down: expected.down });
   expect(settings.scales.bidAsk).toEqual({ mode: 'lineAndLabel', bid: expected.down, ask: expected.up });
+  expect(settings.scales.lastPriceColor).toBe(expected.textTertiary);
 }
 
 afterEach(() => {
@@ -83,6 +84,7 @@ test('rethemeSettings switches un-overridden defaults while preserving explicit 
     overrides: {
       canvas: { background: customBackground },
       barStyles: { candles: { body: customCandleBody } },
+      scales: { lastPriceColor: '#778899' },
     },
   });
 
@@ -108,6 +110,7 @@ test('rethemeSettings switches un-overridden defaults while preserving explicit 
     bid: lightPalette.down,
     ask: lightPalette.up,
   });
+  expect(lightState?.kept.scales.lastPriceColor).toBe('#778899');
 });
 
 test('chartSettingsOverrides against active light template does not bake light defaults into overrides', () => {
@@ -128,6 +131,7 @@ test('ChartSettingsEffects rethemes settings, refreshes chart overlays, and keep
     setPriceBarsHidden: vi.fn(),
     setChartAppearance: vi.fn(),
     setScalesAppearance: vi.fn(),
+    setCandlesFollowLast: vi.fn(),
     statusLine: () => ({ setAppearance: vi.fn() }),
     setTradingDisplayOptions: vi.fn(),
   } as unknown as ChartController;

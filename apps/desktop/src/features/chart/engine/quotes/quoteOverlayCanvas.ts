@@ -208,6 +208,7 @@ export class QuoteOverlayCanvas {
     const lines = this.source.quoteLines();
     const askY = this.quoteY(lines.ask, height);
     const bidY = this.quoteY(lines.bid, height);
+    const lastY = this.quoteY(lines.last, height);
     this.source.overlayState.priceLines.hit = { askY, bidY };
     const context = this.linesCanvas.getContext('2d');
     if (context === null) {
@@ -215,18 +216,22 @@ export class QuoteOverlayCanvas {
     }
     syncCanvasSize(this.linesCanvas, context, this.linesSize, width, height, dpr);
     context.clearRect(0, 0, width, height);
-    if (!lines.visible) {
-      return;
-    }
     const painted: PaintedQuoteLine[] = [];
-    if (askY !== undefined) {
-      painted.push({ y: askY, color: lines.askColor });
+    if (lines.visible) {
+      this.pushQuoteLine(painted, askY, lines.askColor);
+      this.pushQuoteLine(painted, bidY, lines.bidColor);
     }
-    if (bidY !== undefined) {
-      painted.push({ y: bidY, color: lines.bidColor });
-    }
+    // The last price keeps its own line whatever the Bid and ask setting does with the pair.
+    this.pushQuoteLine(painted, lastY, lines.lastColor);
     if (painted.length > 0) {
       this.strokeQuoteLines(context, width, height, painted);
+    }
+  }
+
+  /** Adds one quote line to the ones to stroke, when its price has a coordinate on the canvas. */
+  private pushQuoteLine(painted: PaintedQuoteLine[], y: number | undefined, color: string): void {
+    if (y !== undefined) {
+      painted.push({ y, color });
     }
   }
 

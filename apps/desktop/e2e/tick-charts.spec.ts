@@ -271,6 +271,9 @@ test('choosing Last for the chart price rebuilds the shown tick interval from th
   const showsBefore = (await invocationsOf(page, 'show_chart_tick_bars')).length;
 
   const dialog = await openChartSettingsTab(page, 'Symbol');
+  const chartPriceHint =
+    "Applies to the tick, seconds and range intervals. Regular timeframes use MT5's symbol chart mode.";
+  await expect(dialog.getByText(chartPriceHint, { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Chart price', exact: true }).click();
   await page.getByRole('option', { name: 'Last', exact: true }).click();
   await dialog.getByRole('button', { name: 'OK' }).click();

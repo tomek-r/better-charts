@@ -382,7 +382,7 @@ async function quotePrices(page: Page) {
 async function expectQuoteOnRealPrices(page: Page): Promise<void> {
   await expect.poll(async () => (await quotePrices(page)).real.bid).toBeDefined();
   const { real, drawn } = await quotePrices(page);
-  expect(drawn).toEqual(real);
+  expect({ bid: drawn.bid, ask: drawn.ask }).toEqual({ bid: real.bid, ask: real.ask });
 }
 
 test('a heikin ashi chart draws the Bid and Ask on its own close while real prices are off the scale', async ({

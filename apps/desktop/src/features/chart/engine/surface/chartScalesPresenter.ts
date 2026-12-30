@@ -15,7 +15,15 @@ interface ScalesTargets {
   /** The A/L row of toggles and the native price scale they act on. */
   readonly priceScale: PriceScaleController;
   readonly countdown: Pick<CountdownController, 'setShown' | 'shown' | 'sync'>;
-  readonly quotes: Pick<PriceLineController, 'setBidAskAppearance' | 'bidAskState' | 'sync'>;
+  readonly quotes: Pick<
+    PriceLineController,
+    | 'setBidAskAppearance'
+    | 'bidAskState'
+    | 'sync'
+    | 'setLastPriceAppearance'
+    | 'lastPriceState'
+    | 'setCandlesFollowLast'
+  >;
   /** The price-axis tags: the Bid/Ask labels and the chart's symbol name. */
   readonly tags: Pick<PriceAxisTagsPrimitive, 'applyOptions' | 'symbolNameLabel' | 'setSymbol' | 'releaseAxisWidth'>;
   readonly timeLabels: Pick<ChartTimeZoneDisplay, 'setLabels' | 'labels'>;
@@ -45,8 +53,11 @@ export class ChartScalesPresenter {
     });
     countdown.setShown(appearance.countdown);
     quotes.setBidAskAppearance(appearance.bidAsk);
+    quotes.setLastPriceAppearance(appearance.lastPrice);
     tags.applyOptions({ symbolNameLabel: appearance.symbolNameLabel });
     timeLabels.setLabels(appearance.timeLabels);
+    // The last price drawn or hidden moves the countdown to another tag.
+    countdown.sync();
   }
 
   /** What the chart draws of its scales and lines, read back from the collaborator that owns each part. */
@@ -57,6 +68,7 @@ export class ChartScalesPresenter {
       scaleModeButtons: priceScale.scaleModeButtons(),
       countdownVisible: countdown.shown(),
       bidAsk: quotes.bidAskState(),
+      lastPrice: quotes.lastPriceState(),
       timeLabels: timeLabels.labels(),
       invertScale: shape.invertScale,
       priceScaleMode: priceScaleModeOf(shape.logarithmic),
@@ -113,5 +125,11 @@ export class ChartScalesPresenter {
    */
   syncCountdown(): void {
     this.targets.countdown.sync();
+  }
+
+  /** Records whether the candles on screen follow the last traded price, then syncs the countdown. */
+  setCandlesFollowLast(follows: boolean): void {
+    this.targets.quotes.setCandlesFollowLast(follows);
+    this.syncCountdown();
   }
 }

@@ -16,6 +16,7 @@ const DEFAULTS = {
   scaleModeButtons: 'mouseOver',
   countdown: true,
   bidAsk: { mode: 'lineAndLabel', bid: palette.down, ask: palette.up },
+  lastPrice: { mode: 'followMt5', color: palette.textTertiary },
   timeLabels: { dayOfWeek: true, dateFormat: 'dayMonthYear', hourFormat: 'h24' },
   invertScale: false,
   priceScaleMode: 'regular',
@@ -44,6 +45,8 @@ test('every scales setting reads back the value it names', () => {
     scaleModeButtons: 'always',
     countdown: false,
     bidAsk: { mode: 'label', bid: '#112233', ask: '#445566' },
+    lastPrice: 'always',
+    lastPriceColor: '#778899',
     dayOfWeek: false,
     dateFormat: 'monthDayNumeric',
     hourFormat: 'h12',
@@ -55,6 +58,7 @@ test('every scales setting reads back the value it names', () => {
     scaleModeButtons: 'always',
     countdown: false,
     bidAsk: { mode: 'label', bid: '#112233', ask: '#445566' },
+    lastPrice: { mode: 'always', color: '#778899' },
     timeLabels: { dayOfWeek: false, dateFormat: 'monthDayNumeric', hourFormat: 'h12' },
     invertScale: true,
     priceScaleMode: 'logarithmic',
@@ -66,6 +70,17 @@ test('a field with no stored value keeps the default of that field alone', () =>
   expect(scalesAppearanceOf({ dateFormat: 'iso' })).toEqual({
     ...DEFAULTS,
     timeLabels: { dayOfWeek: true, dateFormat: 'iso', hourFormat: 'h24' },
+  });
+});
+
+test('a last price mode or colour that does not read falls back on its own', () => {
+  expect(scalesAppearanceOf({ lastPrice: 'blink', lastPriceColor: '#778899' })).toEqual({
+    ...DEFAULTS,
+    lastPrice: { mode: 'followMt5', color: '#778899' },
+  });
+  expect(scalesAppearanceOf({ lastPrice: 'always', lastPriceColor: 42 })).toEqual({
+    ...DEFAULTS,
+    lastPrice: { mode: 'always', color: palette.textTertiary },
   });
 });
 

@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react';
-import { useBridgeConnectionSelector } from '../../../bridge/bridgeSelectors';
+import { useBridgeChartState, useBridgeConnectionSelector } from '../../../bridge/bridgeSelectors';
+import { isTickBuiltInterval } from '../../../../shared/bridge/chartIntervals';
 import { EXCHANGE_TIME_ZONE, chartTimeZoneOptions } from '../../timeZone/chartTimeZones';
 import { Select, type SelectOption } from '../../../../shared/ui/select/Select';
 import { CHART_PRICE_OPTIONS, isChartPrice, type ChartPrice } from '../chartPrice';
@@ -48,9 +49,14 @@ function TimeZoneSettingRow({ zone, onChange }: { zone: string; onChange: (zone:
 /** The row's visible label, which is also the select's accessible name. */
 const CHART_PRICE_LABEL = 'Chart price';
 
-/** Explains which intervals the chart price applies to, so the choice is not mistaken for every timeframe. */
-const CHART_PRICE_HINT =
-  "Applies to tick, seconds, and range intervals. Regular timeframes use MT5's symbol chart mode.";
+/** Explains which intervals the chart price applies to while a tick-built one is on screen. */
+const TICK_BUILT_PRICE_HINT =
+  "Applies to the tick, seconds and range intervals. Regular timeframes use MT5's symbol chart mode.";
+
+/** Explains that the choice does nothing here, because MT5 built these bars from its own chart mode. */
+const REGULAR_TIMEFRAME_PRICE_HINT =
+  "No effect on this timeframe: MT5 builds its bars from the symbol's chart mode. " +
+  'Applies to tick, seconds and range intervals.';
 
 /** The price the chart builds its tick-made intervals from, and what choosing another does. */
 interface ChartPriceSettingRowProps {
@@ -62,6 +68,9 @@ interface ChartPriceSettingRowProps {
 function ChartPriceSettingRow({ price, onChange }: ChartPriceSettingRowProps) {
   // The hint under the row explains which intervals the price applies to, so the select points at it.
   const hintId = useId();
+  // The timeframe on screen decides whether the choice reaches the candles at all.
+  const { timeframe } = useBridgeChartState();
+  const hint = isTickBuiltInterval(timeframe) ? TICK_BUILT_PRICE_HINT : REGULAR_TIMEFRAME_PRICE_HINT;
   // The select answers with a plain string, so anything but a price this build offers is not an edit.
   const choosePrice = (answer: string) => {
     if (isChartPrice(answer)) {
@@ -81,7 +90,7 @@ function ChartPriceSettingRow({ price, onChange }: ChartPriceSettingRowProps) {
         />
       </div>
       <p id={hintId} className="chart-settings-hint">
-        {CHART_PRICE_HINT}
+        {hint}
       </p>
     </>
   );

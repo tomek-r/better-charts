@@ -1,4 +1,5 @@
 import { palette } from '../../../../shared/theme/palette';
+import type { QuoteSide } from '../quotes/drawnQuote';
 
 /** Label styling; values are CSS colours resolved at draw time. */
 export interface BarCountdownOptions {
@@ -37,10 +38,14 @@ export interface BarCountdownState {
   newestBarSpan?: number;
   /** The symbol's strictly positive tick size in price units, used to measure a range bar's span in ticks. */
   tickSize?: number;
-  /** Price whose axis tag the countdown sits under (the Bid line). */
+  /** The Bid price, whose axis tag the countdown sits under unless `countdownUnder` names the last price. */
   anchorPrice?: number;
   /** The other side of the spread, so the countdown can clear the Bid tag. */
   askPrice?: number;
+  /** The Last Price while its tag is drawn, so the countdown clears the tag it hangs under. */
+  lastPrice?: number;
+  /** Which axis tag the countdown sits under; the Bid until the owner says the last price. */
+  countdownUnder?: QuoteSide;
   connected: boolean;
   /** History or timeframe load in flight: hide rather than show stale time. */
   suspended: boolean;
