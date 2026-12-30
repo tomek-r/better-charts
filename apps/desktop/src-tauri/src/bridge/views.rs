@@ -5,8 +5,8 @@ use trading_core::{
     margin_projection::MarginRisk,
     protocol::{
         AccountSnapshot, BrokerSymbol, MarketCandle, MarketTick, OpenPosition, OrderCommandError,
-        OrderCommandUpdate, OrderKind, OrderSide, PendingOrder, PortfolioSnapshot, QuoteUpdate,
-        TimeInForce,
+        OrderCommandUpdate, OrderKind, OrderSide, PendingOrder, PortfolioSnapshot, PriceBasis,
+        QuoteUpdate, TimeInForce,
     },
 };
 
@@ -268,6 +268,9 @@ pub(crate) struct BrokerSymbolView {
     pub(crate) calc_mode: Option<u32>,
     /// Raw `SYMBOL_SECTOR`; `null` when unknown.
     pub(crate) sector: Option<u32>,
+    /// The price MT5 builds the symbol's bars from (`SYMBOL_CHART_MODE`): `last`
+    /// for mode 1, `bid` for every other mode and from EAs older than 1.020.
+    pub(crate) price_basis: PriceBasis,
     pub(crate) volume_min: String,
     pub(crate) volume_max: String,
     pub(crate) volume_step: String,
@@ -282,6 +285,8 @@ pub(crate) struct BrokerSymbolView {
 
 impl From<BrokerSymbol> for BrokerSymbolView {
     fn from(value: BrokerSymbol) -> Self {
+        // Read the basis before the fields move out of the symbol.
+        let price_basis = value.price_basis();
         Self {
             symbol: value.symbol,
             description: value.description,
@@ -298,6 +303,7 @@ impl From<BrokerSymbol> for BrokerSymbolView {
             currency_base: value.currency_base,
             calc_mode: value.calc_mode,
             sector: value.sector,
+            price_basis,
             volume_min: value.volume_min,
             volume_max: value.volume_max,
             volume_step: value.volume_step,
@@ -766,6 +772,29 @@ mod tests {
                 serde_json::Value::Null,
                 "{field} must be null"
             );
+        }
+    }
+
+    #[test]
+    fn broker_symbol_view_publishes_the_bar_price_basis_as_camel_case() {
+        let last_view = BrokerSymbolView::from(BrokerSymbol {
+            chart_mode: Some(1),
+            ..broker_symbol(Some("USD"))
+        });
+        let last = serde_json::to_value(&last_view).unwrap();
+        assert_eq!(last["priceBasis"], "last");
+        assert!(last.get("price_basis").is_none());
+
+        // Mode 0, and the field an EA older than 1.020 omits, both build the bars
+        // from the bid.
+        for chart_mode in [Some(0), None] {
+            let bid_view = BrokerSymbolView::from(BrokerSymbol {
+                chart_mode,
+                ..broker_symbol(Some("USD"))
+            });
+            let bid = serde_json::to_value(&bid_view).unwrap();
+            assert_eq!(bid["priceBasis"], "bid", "{chart_mode:?} must be the bid");
+            assert!(bid.get("price_basis").is_none());
         }
     }
 }

@@ -419,6 +419,11 @@ export interface BrokerSymbol {
   calcMode?: number | null;
   /** Raw SYMBOL_SECTOR; null/absent = not reported (EAs before 1.016). */
   sector?: number | null;
+  /**
+   * The price MT5 builds the symbol's bars from (SYMBOL_CHART_MODE); absent only in a symbol
+   * saved by an earlier version of the app, which reads as the bid.
+   */
+  priceBasis?: 'bid' | 'last' | null;
   volumeMin: string;
   volumeMax: string;
   volumeStep: string;

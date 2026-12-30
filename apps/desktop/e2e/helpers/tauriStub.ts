@@ -347,6 +347,7 @@ export function brokerSymbolFixture(
     isin: null,
     calcMode: 0,
     sector: null,
+    priceBasis: 'bid',
     volumeMin: '0.01',
     volumeMax: '100',
     volumeStep: '0.01',
