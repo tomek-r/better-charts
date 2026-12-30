@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { bidAskDrawingModeOf, bidAskDrawingsOf } from '../src/features/chart/scalesAndLinesMenu/bidAskDrawingMode';
+import { toggledLastPriceMode } from '../src/features/chart/scalesAndLinesMenu/lastPriceDrawingMode';
 import { palette } from '../src/shared/theme/palette';
 import { OBJECT_SETTINGS_ICON_PATHS } from '../src/shared/ui/icons/objectSettingsIcon';
 import { RESIZE_HANDLE_SELECTOR, paneSeparatorCenter } from './helpers/chartHost';
@@ -44,7 +45,7 @@ const MENU_ROW_LABELS = [
 /** The rows each submenu draws, in the order they are drawn. */
 const SUBMENU_ROW_LABELS: Readonly<Record<'Labels' | 'Lines', readonly string[]>> = {
   Labels: ['Symbol name label', 'Bid and ask labels', 'Countdown to bar close'],
-  Lines: ['Bid and ask lines'],
+  Lines: ['Bid and ask lines', 'Last price line'],
 };
 /** The hover band the app draws over a pane separator, and the panel every chart menu hangs in. */
 const BAND_SELECTOR = '.chart-pane-separator-band';
@@ -603,5 +604,20 @@ test('the four line and label pairs are stored as the four quote drawings', () =
   for (const { drawings, mode } of pairs) {
     expect(bidAskDrawingModeOf(drawings)).toBe(mode);
     expect(bidAskDrawingsOf(mode)).toEqual(drawings);
+  }
+});
+
+test('the last price box hides a drawn line and draws a hidden one', () => {
+  const flips = [
+    { mode: 'followMt5', candlesEndOnLast: true, toggled: 'hidden' },
+    { mode: 'followMt5', candlesEndOnLast: false, toggled: 'always' },
+    { mode: 'always', candlesEndOnLast: true, toggled: 'hidden' },
+    { mode: 'always', candlesEndOnLast: false, toggled: 'hidden' },
+    { mode: 'hidden', candlesEndOnLast: true, toggled: 'followMt5' },
+    { mode: 'hidden', candlesEndOnLast: false, toggled: 'always' },
+  ] as const;
+
+  for (const { mode, candlesEndOnLast, toggled } of flips) {
+    expect(toggledLastPriceMode(mode, candlesEndOnLast)).toBe(toggled);
   }
 });
