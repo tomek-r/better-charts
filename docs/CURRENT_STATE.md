@@ -628,9 +628,11 @@ saved there.
   same symbol. Time brings the others to a clicked moment. Date range makes them follow the active chart's
   visible dates.
 - **Tabs.** The + button opens the symbol search and puts the pick in a new tab. Tabs can be renamed, moved and
-  closed by mouse and keyboard; the last one stays. Visited tabs stay mounted and live in the bridge up to the
-  eight-chart cap (evicting the least-recently-used hidden tab when another tab would push past eight charts), so
-  switching between cached tabs is instant with no reload of bars, ticks, drawings or indicators.
+  closed by mouse and keyboard; the last one stays. Closing a tab asks first; "Don't ask again" in the question
+  and the "Ask before closing a tab" switch in App settings, Appearance are one setting, kept on this device.
+  Visited tabs stay mounted and live in the bridge up to the eight-chart cap (evicting the least-recently-used
+  hidden tab when another tab would push past eight charts), so switching between cached tabs is instant with no
+  reload of bars, ticks, drawings or indicators.
   A hidden tab's charts keep receiving prices but draw each bar once, when it closes, and draw the newest
   price in one step when the tab returns. Their footprints are held while the tab is hidden and drawn once
   with those bars on the return, and their canvases hold no memory until then.

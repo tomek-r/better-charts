@@ -11,6 +11,12 @@ export const GBPUSD_CHART_ID = 'chart-gbpusd';
 export const USDJPY_FIRST_CHART_ID = 'chart-usdjpy-1';
 export const USDJPY_SECOND_CHART_ID = 'chart-usdjpy-2';
 
+/** The label of the two-chart USDJPY tab `openThreeTabs` opens. */
+export const TWO_CHART_USDJPY_LABEL = 'USDJPY · 2';
+
+/** The labels of the tabs `openThreeTabs` opens, in bar order. */
+export const THREE_TAB_LABELS = ['EURUSD', 'GBPUSD', TWO_CHART_USDJPY_LABEL];
+
 const BROKER_SYMBOLS = [
   brokerSymbolFixture('EURUSD', 'Euro / US Dollar'),
   brokerSymbolFixture('GBPUSD', 'British Pound / US Dollar'),
@@ -30,12 +36,27 @@ export async function tabLabels(page: Page): Promise<string[]> {
   return (await tabList(page).getByRole('tab').allTextContents()).map((label) => label.trim());
 }
 
+/** Waits until the bar shows exactly `labels`, in bar order. */
+export async function expectTabLabels(page: Page, labels: readonly string[]): Promise<void> {
+  await expect.poll(() => tabLabels(page)).toEqual(labels);
+}
+
 export function chartTab(page: Page, label: string): Locator {
   return tabList(page).getByRole('tab', { name: label, exact: true });
 }
 
 export function closeTabButton(page: Page, label: string): Locator {
   return page.getByRole('button', { name: `Close ${label}`, exact: true });
+}
+
+export function closeTabDialog(page: Page): Locator {
+  return page.getByRole('dialog', { name: 'Close tab?' });
+}
+
+/** Closes a tab the way a user does, answering the question it asks. */
+export async function closeTab(page: Page, label: string): Promise<void> {
+  await closeTabButton(page, label).first().click();
+  await closeTabDialog(page).getByRole('button', { name: 'Close tab' }).click();
 }
 
 /** The group `groupId`, active when it is the one the spec puts on screen. */
