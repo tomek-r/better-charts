@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { MIN_OLDER_CHUNK_BARS, olderChunkBars } from '../src/features/bridge/market/chartTickBars';
 import { clearPriceAxisPaints, recordPriceAxisText } from './helpers/canvasText';
+import { holdPriceScale } from './helpers/libraryPriceScale';
 import { openChart } from './helpers/openChart';
 import {
   BREAKING_FEED,
@@ -204,6 +205,7 @@ test('a rebuilt range draw settles the older ask, so the next scroll asks for th
 
 test('rebuilding range bars on an older scroll keeps the price scale steady', async ({ page }) => {
   const openingBars = await openRangeChart(page, REBUILT_FEED);
+  await holdPriceScale(page);
   const priceScaleBefore = await page.evaluate(() => window.__chartTest!.priceScale());
 
   await scrollUntilOlderRead(page);
@@ -213,27 +215,39 @@ test('rebuilding range bars on an older scroll keeps the price scale steady', as
   expect(priceScaleAfter).toEqual(priceScaleBefore);
 });
 
-test('a short range opening keeps fitting the price scale while older pages fill the pane', async ({ page }) => {
-  await openRangeChart(page, REBUILT_FEED, { openingBarsCap: SHORT_OPENING_BARS });
-  await waitForOpeningFill(page);
-  const visibleSpan = await visibleBarsPriceSpan(page);
+// The short opening fits the scale as the pages fill the pane whether auto scale holds it or a hand does.
+for (const { state, beforePick } of [
+  { state: 'auto scale on', beforePick: null },
+  { state: 'the scale held by hand', beforePick: holdPriceScale },
+] as const) {
+  test(`a short range opening keeps fitting the price scale while older pages fill the pane, with ${state}`, async ({
+    page,
+  }) => {
+    await openRangeChart(page, REBUILT_FEED, {
+      openingBarsCap: SHORT_OPENING_BARS,
+      ...(beforePick === null ? {} : { beforePick: () => beforePick(page) }),
+    });
+    await waitForOpeningFill(page);
+    const visibleSpan = await visibleBarsPriceSpan(page);
 
-  // The pages that fill the pane end on the newest bars, whose prices sit far above the opening's few: the scale
-  // has to cover every bar the pane shows, not the narrow band the opening fitted it to.
-  await expect
-    .poll(
-      async () => {
-        const priceRange = (await page.evaluate(() => window.__chartTest!.priceScale())).range;
-        return priceRange !== null && priceRange.from <= visibleSpan.low && priceRange.to >= visibleSpan.high;
-      },
-      { timeout: 15_000 },
-    )
-    .toBe(true);
-});
+    // The pages that fill the pane end on the newest bars, whose prices sit far above the opening's few: the scale
+    // has to cover every bar the pane shows, not the narrow band the opening fitted it to.
+    await expect
+      .poll(
+        async () => {
+          const priceRange = (await page.evaluate(() => window.__chartTest!.priceScale())).range;
+          return priceRange !== null && priceRange.from <= visibleSpan.low && priceRange.to >= visibleSpan.high;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+  });
+}
 
 test('once older pages have filled a short opening, an older scroll keeps the price scale steady', async ({ page }) => {
   await openRangeChart(page, REBUILT_FEED, { openingBarsCap: SHORT_OPENING_BARS });
   await waitForOpeningFill(page);
+  await holdPriceScale(page);
   const barsOnceFilled = await chartBars(page);
   const priceScaleOnceFilled = await page.evaluate(() => window.__chartTest!.priceScale());
 

@@ -7,6 +7,7 @@ import { PaneLayoutWatcher } from './paneLayoutWatcher';
 import { PaneScaleRow, type PaneScaleLabels } from './paneScaleRow';
 import { PRICE_SCALE_ID } from './priceScaleId';
 import { scaleAllowsLogarithmic, writeScaleMode, type ChartPane } from './priceScaleMode';
+import { VerticalDragWatch, type PressPoint } from './verticalDragWatch';
 
 /** The panes list the price pane first, so its row comes first and is never removed. */
 const PRICE_PANE_INDEX = 0;
@@ -69,10 +70,11 @@ export class PriceScaleController {
   private readonly indicatorRows: IndicatorPaneRows;
   private readonly settingsButton: ChartSettingsCornerButton;
   private readonly layout: PaneLayoutWatcher;
+  private readonly verticalDrag: VerticalDragWatch;
   /** How the rows reach the screen: revealed by the pointer, kept on screen, or never drawn. */
   private modeButtons: ScaleButtonsMode = 'mouseOver';
   /** The auto scale the app was last told about; only a real change is announced. */
-  private autoScale = false;
+  private autoScale = true;
 
   constructor(
     private readonly host: HTMLElement,
@@ -94,6 +96,7 @@ export class PriceScaleController {
     host.addEventListener('dblclick', this.onDoubleClick);
     this.settingsButton = new ChartSettingsCornerButton(host, chart);
     this.layout = new PaneLayoutWatcher(host, chart, this.followPaneLayout);
+    this.verticalDrag = new VerticalDragWatch(host, this.onVerticalDrag);
     this.sync();
   }
 
@@ -194,6 +197,7 @@ export class PriceScaleController {
     this.host.removeEventListener('pointerup', this.onPointerUp);
     this.host.removeEventListener('dblclick', this.onDoubleClick);
     this.layout.destroy();
+    this.verticalDrag.destroy();
     this.priceRow.destroy();
     this.indicatorRows.destroy();
     this.settingsButton.destroy();
@@ -262,6 +266,29 @@ export class PriceScaleController {
   private readonly toggleAutoScale = (): void => {
     this.setAutoScale(!this.axis.options().autoScale);
   };
+
+  /**
+   * Holds the range by hand when a mostly vertical drag starts on the price pane's plot: the library
+   * does not move an auto-scaled pane up or down, so such a drag would do nothing. A press on an axis,
+   * the time axis or an indicator pane changes nothing here.
+   */
+  private readonly onVerticalDrag = (press: PressPoint): void => {
+    if (!this.pressOnPricePlot(press)) {
+      return;
+    }
+    this.setAutoScale(false);
+  };
+
+  /** Inside the price pane vertically and left of its price axis: the plot a vertical drag pans. */
+  private pressOnPricePlot(press: PressPoint): boolean {
+    const pane = this.chart.panes()[PRICE_PANE_INDEX]?.getHTMLElement() ?? null;
+    if (pane === null) {
+      return false;
+    }
+    const rect = pane.getBoundingClientRect();
+    const insideHeight = press.clientY >= rect.top && press.clientY <= rect.bottom;
+    return insideHeight && press.clientX < rect.right - this.axis.width();
+  }
 
   /** The mode is a saved setting, so the toggle asks the app for the other one and writes nothing itself. */
   private readonly requestOtherMode = (): void => {

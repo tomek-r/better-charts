@@ -465,11 +465,15 @@ Not implemented: break even.
   histogram bars (including the part outside the range, e.g. the down bars left of
   the start line) and on the painted value labels column; with no profile painted
   (previewing, no bins) only the handles and the band select it.
-- Price scale fits on load, then holds until rescaled; axis hover exposes `A`/`L`.
-  Load includes the older pages that fill a pane an opening drew only partly
-  (a short tick or range opening): each refits the scale to the bars on screen
-  until the pane holds no gap or the user presses or wheels on the chart; older
-  pages after that, including range rebuilds, keep the scale where it is.
+- Auto scale is on when a chart opens and fits the visible bars; dragging the
+  price axis, a zoom frame or dragging the chart mostly up or down turns it off,
+  then the scale holds and each load fits it once. Load includes the older pages
+  that fill a pane an opening drew only partly (a short tick or range opening):
+  while auto scale is off, each refits the scale to the bars on screen until the
+  pane holds no gap or the user presses or wheels on the chart; older pages
+  after that, including range rebuilds, keep the scale where it is. Sideways
+  drags leave auto scale on; `A`, a double-click on the axis and Reset chart
+  view turn it on. Axis hover exposes `A`/`L`.
   Every pane has its own `A`/`L` at the foot of its own axis, and the price
   pane's row sits above the indicator panes: the price pane's `L` is the saved
   scale type, while an indicator pane's choices are not saved and last until
