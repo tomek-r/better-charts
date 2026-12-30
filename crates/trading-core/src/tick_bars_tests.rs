@@ -1842,6 +1842,54 @@ fn streaming_the_range_fold_collects_the_trades_the_whole_fold_collects() {
 }
 
 #[test]
+fn the_range_bar_walk_hands_every_trade_to_the_bar_it_folds_into() {
+    let range = range_size(TEN_TICK_RANGE);
+    let schedule = QuoteSchedule::default();
+
+    for walk in [gap_and_break_walk(), multi_range_gap_walk()] {
+        let walk = traded(walk);
+        let whole = whole_tick_bar_fold(&walk, TickGrouping::Range(range), &schedule);
+
+        let mut named_bars = Vec::new();
+        let mut trades_by_bar: Vec<Vec<FootprintTick>> = Vec::new();
+        let bars = whole_range_bars_with_trades(walk.iter().copied(), range, |bar_index, trade| {
+            named_bars.push(bar_index);
+            if trades_by_bar.len() <= bar_index {
+                trades_by_bar.resize(bar_index + 1, Vec::new());
+            }
+            trades_by_bar[bar_index].push(trade);
+        });
+        trades_by_bar.resize(bars.len(), Vec::new());
+
+        assert_eq!(
+            bars, whole.bars,
+            "the walk builds the bars the whole fold builds"
+        );
+        assert_eq!(
+            trades_by_bar, whole.bar_trades,
+            "each bar holds the trades the whole fold folds into it"
+        );
+        assert!(
+            named_bars.windows(2).all(|pair| pair[0] <= pair[1]),
+            "the bars are named oldest first"
+        );
+    }
+}
+
+#[test]
+fn a_range_bar_walk_without_ticks_names_no_bar() {
+    let range = range_size(TEN_TICK_RANGE);
+    let mut named_bars = 0_usize;
+
+    let bars = whole_range_bars_with_trades(std::iter::empty::<PricedTick>(), range, |_, _| {
+        named_bars += 1;
+    });
+
+    assert!(bars.is_empty(), "no ticks build no bar");
+    assert_eq!(named_bars, 0, "no tick names a bar");
+}
+
+#[test]
 fn streaming_no_price_builds_no_range_bar() {
     let range = range_size(TEN_TICK_RANGE);
 

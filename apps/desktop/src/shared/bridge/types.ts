@@ -784,6 +784,22 @@ export interface ChartFootprintEvent {
   incomplete: number[];
 }
 
+/**
+ * Payload of `chart-footprint-closed`: the bars a live or older draw of a tick, seconds or range chart finished,
+ * oldest first; a finished bar without a footprint is left out. The host sends it only after the
+ * `chart-footprint` window with the same rows, and right before the `chart-footprint-forming` event of the same draw.
+ */
+export interface ChartFootprintClosedEvent {
+  /** The open chart the event belongs to. */
+  chartId?: string;
+  symbol: string;
+  timeframe: string;
+  /** The row width the host resolved, in the symbol's ticks. */
+  ticksPerRow: number;
+  /** One footprint per bar the draw finished; a bar it holds no footprint for is not listed. */
+  bars: BarFootprint[];
+}
+
 /** Payload of `chart-footprint-forming`: the forming bar after each whole re-read of its ticks. */
 export interface ChartFootprintFormingEvent {
   /** The open chart the event belongs to. */
