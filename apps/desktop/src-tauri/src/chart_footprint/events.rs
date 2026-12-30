@@ -82,9 +82,9 @@ pub(crate) struct ChartFootprintClosedEvent {
     pub(crate) timeframe: String,
     pub(crate) ticks_per_row: u32,
     /// The finished bars' footprints, oldest first: only the bars the chart does not hold yet, so the
-    /// payload of a close carries the one bar it closed however deep the window is. A bar whose trades
-    /// the store no longer holds, and a bar the engine can row no level of (no tick size, no trade),
-    /// is left out.
+    /// payload of a close carries the one bar it closed however deep the window is. An open time the
+    /// store holds no closed bar at, and a bar the engine can row no level of (no tick size, no
+    /// trade), is left out.
     pub(crate) bars: Vec<BarFootprint>,
 }
 

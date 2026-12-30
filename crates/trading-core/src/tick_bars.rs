@@ -880,8 +880,23 @@ pub fn whole_range_bar_fold_from_iter(
     range: RangeSize,
     collect_trades: bool,
 ) -> TickBarFold {
-    let steps = ticks.into_iter().map(|tick| tick_step(&tick));
-    fold_range_steps(None, steps, range, collect_trades)
+    fold_range_steps(None, tick_steps(ticks), range, collect_trades)
+}
+
+/// The range bars `ticks` yields build, oldest first, the last still forming, handing each trade to
+/// `keep_trade` beside the index of the bar it folds into: the very bars
+/// [`whole_range_bar_fold_from_iter`] builds, so a caller that keeps the trades of a long series
+/// compactly holds no vector of them.
+///
+/// A trade belongs to the newest bar the walk holds, and a breaking tick's to the bar it opens, so
+/// the indexes never go down and a bar without a trade is never named. No ticks build no bar and
+/// name none.
+pub fn whole_range_bars_with_trades(
+    ticks: impl IntoIterator<Item = PricedTick>,
+    range: RangeSize,
+    keep_trade: impl FnMut(usize, FootprintTick),
+) -> Vec<TickBar> {
+    walk_range_steps(None, tick_steps(ticks), range, keep_trade)
 }
 
 /// How many bars `forming` then `ticks` build as range bars, and the bar the series still holds
@@ -995,47 +1010,52 @@ fn fold_range_bars(
     fold_range_steps(forming, steps, range, collect_trades)
 }
 
-/// The range bars `forming` then `steps` build, oldest first, the last still forming, keeping the
-/// trade of every step's tick only while `collect_trades`: the one walk a fold off ticks and a fold
-/// off the prices a read holds in columns both read.
+/// The range bars `forming` then `steps` build, oldest first, the last still forming, handing the
+/// trade of every step's tick to `keep_trade` beside the index of the bar it folds into: the one
+/// walk a fold off ticks and a fold off the prices a read holds in columns both read. Every bar
+/// is timed by [`push_timed_bar`], the forming one last.
+///
+/// A trade folds into the newest bar the walk holds, whose index is the count of the bars already
+/// closed: the indexes never go down, and a bar without a trade is never named.
+fn walk_range_steps(
+    forming: Option<TickBar>,
+    steps: impl IntoIterator<Item = (RangeStep, Option<FootprintTick>)>,
+    range: RangeSize,
+    mut keep_trade: impl FnMut(usize, FootprintTick),
+) -> Vec<TickBar> {
+    let span = range.span();
+    let mut closed_bars = Vec::new();
+    let mut forming = forming.map(|bar| FormingRangeBar::of_bar(bar, span));
+    for (step, trade) in steps {
+        if let Some(closed) = fold_range_step(&mut forming, step, span) {
+            push_timed_bar(&mut closed_bars, closed);
+        }
+        if let Some(trade) = trade {
+            keep_trade(closed_bars.len(), trade);
+        }
+    }
+    if let Some(newest_bar) = forming.map(|forming| forming.bar) {
+        push_timed_bar(&mut closed_bars, newest_bar);
+    }
+    closed_bars
+}
+
+/// The range bars `forming` then `steps` build, oldest first, the last still forming, with the trade
+/// of every step's tick recorded on the bar it folds into while `collect_trades` keeps the trades at
+/// all: the walk [`walk_range_steps`] makes, folded with the trades it kept.
 fn fold_range_steps(
     forming: Option<TickBar>,
     steps: impl IntoIterator<Item = (RangeStep, Option<FootprintTick>)>,
     range: RangeSize,
     collect_trades: bool,
 ) -> TickBarFold {
-    let span = range.span();
-    let mut closed_bars = Vec::new();
     let mut bar_trades = Vec::new();
-    let mut forming = forming.map(|bar| FormingRangeBar::of_bar(bar, span));
-    for (step, trade) in steps {
-        if let Some(closed) = fold_range_step(&mut forming, step, span) {
-            push_timed_bar(&mut closed_bars, closed);
-        }
+    let bars = walk_range_steps(forming, steps, range, |bar_index, trade| {
         if collect_trades {
-            record_trade(&mut bar_trades, closed_bars.len(), trade);
+            record_trade(&mut bar_trades, bar_index, Some(trade));
         }
-    }
-    finished_range_fold(
-        closed_bars,
-        bar_trades,
-        forming.map(|forming| forming.bar),
-        collect_trades,
-    )
-}
-
-/// Ends a range walk: pushes the bar it still holds forming after the ones it closed, and lines the
-/// trades it kept up one entry per bar while `collect_trades` collected any.
-fn finished_range_fold(
-    mut closed_bars: Vec<TickBar>,
-    bar_trades: Vec<Vec<FootprintTick>>,
-    newest_bar: Option<TickBar>,
-    collect_trades: bool,
-) -> TickBarFold {
-    if let Some(newest_bar) = newest_bar {
-        push_timed_bar(&mut closed_bars, newest_bar);
-    }
-    fold_of(closed_bars, bar_trades, collect_trades)
+    });
+    fold_of(bars, bar_trades, collect_trades)
 }
 
 /// One step of a range walk: the instant and the price of a tick, which are all a range bar reads.
@@ -1080,9 +1100,17 @@ fn streamed_step(pair: (i64, Decimal)) -> (RangeStep, Option<FootprintTick>) {
     (RangeStep::of_pair(pair), None)
 }
 
-/// The walk step of `tick`, with the trade it carries for a fold that keeps trades.
+/// The walk step of `tick`, with the trade it carries for a walk that keeps trades.
 fn tick_step(tick: &PricedTick) -> (RangeStep, Option<FootprintTick>) {
     (RangeStep::of_tick(tick), tick.trade)
+}
+
+/// The walk steps of `ticks`, streamed one at a time, each with the trade it carries for a walk that
+/// keeps trades.
+fn tick_steps(
+    ticks: impl IntoIterator<Item = PricedTick>,
+) -> impl Iterator<Item = (RangeStep, Option<FootprintTick>)> {
+    ticks.into_iter().map(|tick| tick_step(&tick))
 }
 
 /// The forming bar of a range walk, with the bounds its span reaches cached beside it: every step

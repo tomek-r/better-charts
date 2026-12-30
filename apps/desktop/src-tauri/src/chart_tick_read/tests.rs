@@ -1513,7 +1513,7 @@ fn a_range_read_folds_live_ticks_into_its_newest_bar_and_keeps_them_for_a_rebuil
         PAGE_BOUND,
     );
     let opening = step.draw.expect("the newest page fills the pane");
-    assert_eq!(opening.bar_trades.len(), opening.bars.len());
+    assert_eq!(opening.raw_bar_trades().len(), opening.bars.len());
 
     let live_window = read
         .follow_quote(LIVE_QUOTE_END_MS, PAGE_BOUND)
@@ -1561,9 +1561,9 @@ fn a_range_read_folds_live_ticks_into_its_newest_bar_and_keeps_them_for_a_rebuil
     );
 
     let live = step.draw.expect("the live ticks change bars");
-    assert_eq!(live.bar_trades.len(), live.bars.len());
+    assert_eq!(live.raw_bar_trades().len(), live.bars.len());
     assert!(
-        live.bar_trades.concat().is_empty(),
+        live.raw_bar_trades().concat().is_empty(),
         "the live ticks carry no trade"
     );
     assert_eq!(live.phase, DrawPhase::Live);
@@ -1605,8 +1605,8 @@ fn a_range_read_folds_live_ticks_into_its_newest_bar_and_keeps_them_for_a_rebuil
         bar_facts(&range_bars(&whole_series, ten_tick_range())),
         "the live ticks survive the rebuild instead of ending where the opening read ended"
     );
-    assert_eq!(rebuilt.bar_trades.len(), rebuilt.bars.len());
-    assert_eq!(rebuilt.bar_trades.concat(), trades_of(&whole_series));
+    assert_eq!(rebuilt.raw_bar_trades().len(), rebuilt.bars.len());
+    assert_eq!(rebuilt.raw_bar_trades().concat(), trades_of(&whole_series));
 
     let live_window = read
         .follow_quote(LIVE_QUOTE_END_MS + MILLISECONDS_PER_SECOND, PAGE_BOUND)
@@ -1679,17 +1679,18 @@ fn an_n_tick_opening_draw_carries_each_bars_trades_and_its_live_draw_the_added_o
     let (mut read, opening, ticks) = traded_opening(TEN_TICKS, OPENING_TRADE_TICKS);
 
     assert_eq!(opening.bars.len(), MAX_PANE_BARS);
-    assert_eq!(opening.bar_trades.len(), MAX_PANE_BARS);
+    let opening_trades = opening.raw_bar_trades();
+    assert_eq!(opening_trades.len(), MAX_PANE_BARS);
     for (index, bar) in opening.bars.iter().enumerate() {
         assert_eq!(
             bar.volume,
-            u64::try_from(opening.bar_trades[index].len())
+            u64::try_from(opening_trades[index].len())
                 .expect("a bar's trade count fits its volume"),
             "bar {index} carries every trade its ticks made"
         );
     }
     assert_eq!(
-        opening.bar_trades.concat(),
+        opening_trades.concat(),
         trades_of(&ticks[HELD_BACK_TICKS..])
     );
 
@@ -1722,7 +1723,7 @@ fn an_n_tick_opening_draw_carries_each_bars_trades_and_its_live_draw_the_added_o
     assert_eq!(live.phase, DrawPhase::Live);
     assert_eq!(live.bars.len(), 3);
     assert_eq!(
-        live.bar_trades,
+        live.raw_bar_trades(),
         vec![
             Vec::new(),
             trades_of(&live_ticks[..usize::try_from(TEN_TICKS).expect("tick count fits usize")]),
@@ -1753,10 +1754,10 @@ fn an_n_tick_older_draw_carries_the_trades_of_the_ticks_it_joins() {
     let older = step.draw.expect("the older page draws its bars");
     assert_eq!(older.phase, DrawPhase::Older);
     assert_eq!(older.bars.len(), 3);
-    assert_eq!(older.bar_trades.len(), older.bars.len());
+    assert_eq!(older.raw_bar_trades().len(), older.bars.len());
     let mut expected = trades_of(&older_ticks);
     expected.extend(trades_of(&opening_ticks[..HELD_BACK_TICKS]));
-    assert_eq!(older.bar_trades.concat(), expected);
+    assert_eq!(older.raw_bar_trades().concat(), expected);
 }
 
 #[test]
@@ -2094,12 +2095,12 @@ fn assert_repeated_millisecond_matches_opening_on_all_ticks(
         .bars
         .split_last()
         .expect("the opening draws the bars of its ticks");
-    let (replaced_trades, earlier_trades) = opening_draw
-        .bar_trades
+    let opening_trades = opening_draw.raw_bar_trades();
+    let (replaced_trades, earlier_trades) = opening_trades
         .split_last()
         .expect("every drawn bar carries its trades");
-    let (first_live_trades, later_live_trades) = live
-        .bar_trades
+    let live_trades = live.raw_bar_trades();
+    let (first_live_trades, later_live_trades) = live_trades
         .split_first()
         .expect("the live draw carries the trades of its changed bar");
     let mut published_bars = earlier_bars.to_vec();
@@ -2121,7 +2122,8 @@ fn assert_repeated_millisecond_matches_opening_on_all_ticks(
         "the live page repeating the millisecond draws the bars of all the ticks"
     );
     assert_eq!(
-        published_trades, all_draw.bar_trades,
+        published_trades,
+        all_draw.raw_bar_trades(),
         "the live page repeating the millisecond draws the trades of all the ticks"
     );
 }
@@ -3022,7 +3024,7 @@ fn range_read_skips_trades_while_trade_collection_is_off_and_rebuilds_them_on_de
         "the opening page draws the bars of its ticks"
     );
     assert!(
-        opening.bar_trades.is_empty(),
+        opening.raw_bar_trades().is_empty(),
         "a read whose trade collection is off keeps no trade of its range bars"
     );
 
@@ -3032,7 +3034,7 @@ fn range_read_skips_trades_while_trade_collection_is_off_and_rebuilds_them_on_de
     assert_eq!(rebuilt.phase, DrawPhase::Opening);
     assert_eq!(rebuilt.bars.len(), opening.bars.len());
     assert_eq!(
-        rebuilt.bar_trades.iter().flatten().count(),
+        rebuilt.raw_bar_trades().iter().flatten().count(),
         RANGE_PAGE_TICKS,
         "the rebuild on demand carries every trade the held ticks have"
     );
@@ -3056,7 +3058,7 @@ fn range_read_skips_trades_while_trade_collection_is_off_and_rebuilds_them_on_de
     let rebuilt = step.draw.expect("the older page rebuilds the series");
     assert_eq!(rebuilt.phase, DrawPhase::Rebuilt);
     assert_eq!(
-        rebuilt.bar_trades.iter().flatten().count(),
+        rebuilt.raw_bar_trades().iter().flatten().count(),
         2 * RANGE_PAGE_TICKS,
         "the rebuilt series carries the trades of both pages' ticks"
     );
@@ -3085,7 +3087,71 @@ fn range_read_skips_trades_while_trade_collection_is_off_and_rebuilds_them_on_de
     );
     let opening = step.draw.expect("the newest page fills the pane");
     assert!(
-        !opening.bar_trades.is_empty(),
+        !opening.raw_bar_trades().is_empty(),
         "a tick-bar read draws the trades of its ticks whatever trade collection is set to"
+    );
+}
+
+#[test]
+fn a_rebuilt_range_series_carries_the_bars_and_trades_of_a_whole_fold() {
+    let (mut read, step) = ChartTickRead::start(
+        TickGrouping::Range(ten_tick_range()),
+        QuoteSchedule::default(),
+        NOW_MS,
+        PAGE_BOUND,
+        MAX_PANE_BARS,
+    );
+    let newest = step.next.expect("the read asks for its newest window");
+    let opening_ticks = traded(stepped_ticks(
+        newest.from_ms,
+        Decimal::new(NEWEST_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    ));
+    let step = read.accept_page(
+        newest.from_ms,
+        newest.to_ms,
+        true,
+        opening_ticks.len(),
+        &opening_ticks,
+        PAGE_BOUND,
+    );
+    assert!(
+        step.draw.is_some(),
+        "the newest page fills the pane before the older page rebuilds it"
+    );
+
+    let older_step = read.request_older(MAX_PANE_BARS, PAGE_BOUND);
+    let older_window = older_step.next.expect("the older read asks for its window");
+    let older_ticks = traded(stepped_ticks(
+        older_window.from_ms,
+        Decimal::new(OLDER_PAGE_PRICE, 0),
+        RANGE_PAGE_TICKS,
+    ));
+    let step = read.accept_page(
+        older_window.from_ms,
+        older_window.to_ms,
+        true,
+        older_ticks.len(),
+        &older_ticks,
+        PAGE_BOUND,
+    );
+    let rebuilt = step.draw.expect("the older page rebuilds the series");
+
+    let mut whole_series = older_ticks;
+    whole_series.extend(opening_ticks);
+    let fold = whole_tick_bar_fold(
+        &whole_series,
+        TickGrouping::Range(ten_tick_range()),
+        &QuoteSchedule::default(),
+    );
+    assert_eq!(rebuilt.phase, DrawPhase::Rebuilt);
+    assert_eq!(
+        rebuilt.bars, fold.bars,
+        "the rebuilt bars are the bars of the whole series folded"
+    );
+    assert_eq!(
+        rebuilt.raw_bar_trades(),
+        fold.bar_trades,
+        "the rebuilt trades are the trades of the whole series folded, oldest first"
     );
 }

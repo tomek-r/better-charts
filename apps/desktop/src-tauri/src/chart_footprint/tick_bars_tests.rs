@@ -1,12 +1,15 @@
-//! The trades of every bar a chart tick read draws, and the footprints computed from them.
+//! The trades of every bar a chart tick read draws, the closed bars' kept encoded and the forming
+//! bar's kept raw, and the footprints computed from them.
 
 use super::super::events::FootprintChart;
 use super::super::BarRange;
 use super::{ClosedBarsChange, TickBarFootprintEvents, TickBarFootprints};
-use crate::chart_tick_read::{DrawPhase, TickBarsDraw};
+use crate::chart_tick_read::{open_ms_of, BarTrades, DrawPhase, TickBarsDraw};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
-use trading_core::footprint::{BarFootprint, FootprintSettings, FootprintTick, TickSide};
+use trading_core::footprint::{
+    bar_footprint, BarFootprint, FootprintSettings, FootprintTick, TickSide,
+};
 use trading_core::tick_bars::TickBar;
 
 /// The decimal `value` names.
@@ -54,12 +57,16 @@ fn bar(time_s: i64, price: &str) -> TickBar {
     }
 }
 
-/// A draw of `phase` holding `bar_trades` under `bars`.
+/// A draw of `phase` holding `bar_trades` under `bars`, every bar's raw trades encoded as the read
+/// carries them.
 fn draw(phase: DrawPhase, bars: Vec<TickBar>, bar_trades: Vec<Vec<FootprintTick>>) -> TickBarsDraw {
     TickBarsDraw {
         phase,
         bars,
-        bar_trades,
+        bar_trades: bar_trades
+            .iter()
+            .map(|trades| BarTrades::from(trades.as_slice()))
+            .collect(),
         more: true,
     }
 }
@@ -196,7 +203,7 @@ fn merge_bars(held: &mut BTreeMap<i64, BarFootprint>, bars: Vec<BarFootprint>) {
 }
 
 /// The open time of every closed footprint, in the order the footprints hold them.
-fn closed_open_ms(footprints: &mut TickBarFootprints) -> Vec<i64> {
+fn closed_open_ms(footprints: &TickBarFootprints) -> Vec<i64> {
     footprints
         .closed_footprints(mintick(), &settings())
         .iter()
@@ -308,7 +315,7 @@ fn an_older_draw_puts_its_bars_in_front_of_the_closed_ones() {
         "every bar of an older draw is closed"
     );
     assert_eq!(
-        closed_open_ms(&mut footprints),
+        closed_open_ms(&footprints),
         [98_000, 99_000, 100_000, 101_000]
     );
 }
@@ -325,7 +332,7 @@ fn a_rebuilt_draw_replaces_every_bar() {
 
     assert_eq!(change, ClosedBarsChange::Replaced);
     assert_eq!(
-        closed_open_ms(&mut footprints),
+        closed_open_ms(&footprints),
         [200_000],
         "only the rebuilt closed bar stands"
     );
@@ -349,7 +356,7 @@ fn a_bar_without_trades_is_left_out_of_the_closed_footprints() {
     ));
 
     assert_eq!(
-        closed_open_ms(&mut footprints),
+        closed_open_ms(&footprints),
         [100_000],
         "the bar at 101 without trades names no footprint"
     );
@@ -451,27 +458,9 @@ fn changing_the_settings_recomputes_the_closed_footprints() {
 }
 
 #[test]
-fn trimming_to_budget_evicts_oldest_closed_bars_and_keeps_the_newest_bar() {
+fn opening_and_rebuilt_draws_reset_the_held_trades() {
     let mut footprints = footprints_with_opening();
-    assert_eq!(footprints.total_trades(), 4);
-
-    footprints.trim_to_budget(2);
-
-    assert_eq!(footprints.total_trades(), 1);
-    assert!(
-        closed_open_ms(&mut footprints).is_empty(),
-        "both older closed bars were evicted to stay within the budget"
-    );
-    let forming = footprints
-        .forming_footprint(mintick(), &settings())
-        .expect("the newest forming bar stays");
-    assert_eq!(forming.open_ms, 102_000);
-}
-
-#[test]
-fn opening_and_rebuilt_draws_reset_total_trades_and_drop_stale_cache() {
-    let mut footprints = footprints_with_opening();
-    assert_eq!(closed_open_ms(&mut footprints), vec![100_000, 101_000]);
+    assert_eq!(closed_open_ms(&footprints), vec![100_000, 101_000]);
 
     footprints.apply_draw(&mut draw(
         DrawPhase::Rebuilt,
@@ -480,45 +469,126 @@ fn opening_and_rebuilt_draws_reset_total_trades_and_drop_stale_cache() {
     ));
 
     assert_eq!(footprints.total_trades(), 2);
-    assert_eq!(closed_open_ms(&mut footprints), vec![200_000]);
+    assert_eq!(closed_open_ms(&footprints), vec![200_000]);
+}
+
+/// The trades each large closed bar holds: the case proves every closed bar keeps its trades,
+/// however many the chart holds.
+const LARGE_CLOSED_BAR_TRADES: usize = 100_000;
+/// The closed bars the large-store opening draws before its forming bar.
+const LARGE_CLOSED_BAR_COUNT: usize = 5;
+/// The prices the large-store trades cycle through: few, so their encoding stays small.
+const LARGE_PRICES: [&str; 2] = ["1.0", "1.1"];
+
+/// `count` buy trades of one, a millisecond apart from `first_ms`, their price cycling through
+/// `prices`.
+fn trades_of_bar(first_ms: i64, prices: &[Decimal], count: usize) -> Vec<FootprintTick> {
+    (0..count)
+        .map(|index| {
+            let offset = i64::try_from(index).expect("a trade index an i64 counts");
+            FootprintTick {
+                time_ms: first_ms + offset,
+                price: prices[index % prices.len()],
+                volume: Decimal::ONE,
+                side: TickSide::Buy,
+            }
+        })
+        .collect()
 }
 
 #[test]
-fn trimming_to_exact_total_trades_budget_evicts_nothing() {
-    let mut footprints = footprints_with_opening();
-    assert_eq!(footprints.total_trades(), 4);
-
-    footprints.trim_to_budget(4);
-
-    assert_eq!(
-        footprints.total_trades(),
-        4,
-        "a bar is only evicted once the trades held exceed the budget"
-    );
-    assert_eq!(closed_open_ms(&mut footprints), vec![100_000, 101_000]);
-}
-
-#[test]
-fn trimming_a_single_bar_to_a_budget_of_one_keeps_every_trade() {
+fn a_store_past_five_hundred_thousand_trades_keeps_its_oldest_closed_bar() {
+    let prices: Vec<Decimal> = LARGE_PRICES.iter().map(|price| dec(price)).collect();
+    let mut bars: Vec<TickBar> = (0..LARGE_CLOSED_BAR_COUNT)
+        .map(|index| {
+            bar(
+                100 + i64::try_from(index).expect("a bar index an i64 counts"),
+                "1.0",
+            )
+        })
+        .collect();
+    let mut bar_trades: Vec<Vec<FootprintTick>> = bars
+        .iter()
+        .map(|bar| trades_of_bar(open_ms_of(bar), &prices, LARGE_CLOSED_BAR_TRADES))
+        .collect();
+    bars.push(bar(105, "1.0"));
+    bar_trades.push(vec![trade(105_000, "1.0")]);
     let mut footprints = TickBarFootprints::default();
-    footprints.apply_draw(&mut draw(
-        DrawPhase::Opening,
-        vec![bar(100, "1.0")],
-        vec![vec![
-            trade(100_000, "1.0"),
-            trade(100_001, "1.0"),
-            trade(100_002, "1.0"),
-        ]],
-    ));
-    assert_eq!(footprints.total_trades(), 3);
+    footprints.apply_draw(&mut draw(DrawPhase::Opening, bars, bar_trades));
 
-    footprints.trim_to_budget(1);
+    footprints.apply_draw(&mut draw(
+        DrawPhase::Live,
+        vec![bar(105, "1.0"), bar(106, "1.0")],
+        vec![vec![trade(105_001, "1.1")], vec![trade(106_000, "1.0")]],
+    ));
 
     assert_eq!(
         footprints.total_trades(),
-        3,
-        "the one bar the chart still forms holds more trades than the budget and stays whole"
+        LARGE_CLOSED_BAR_COUNT * LARGE_CLOSED_BAR_TRADES + 3
     );
+    let closed = footprints.closed_footprints(mintick(), &settings());
+    let oldest = closed.first().expect("the oldest closed bar stays");
+    assert_eq!(oldest.open_ms, open_ms_of(&bar(100, "1.0")));
+    assert_eq!(oldest.buy_trades, 100_000);
+}
+
+#[test]
+fn the_footprints_equal_the_bar_footprints_of_every_bars_raw_trades() {
+    let mut footprints = footprints_with_opening();
+    footprints.apply_draw(&mut live_draw());
+    footprints.apply_draw(&mut live_draw_of_103_alone());
+    footprints.apply_draw(&mut older_draw());
+
+    let raw_bars = [
+        (98_000, vec![trade(98_000, "1.0")]),
+        (99_000, vec![trade(99_000, "1.0")]),
+        (100_000, vec![trade(100_000, "1.0")]),
+        (101_000, vec![trade(101_000, "1.0"), trade(101_001, "1.1")]),
+        (102_000, vec![trade(102_000, "1.0"), trade(102_001, "1.1")]),
+        (103_000, vec![trade(103_000, "1.0"), trade(103_001, "1.1")]),
+    ];
+    let (forming, closed_bars) = raw_bars.split_last().expect("the newest bar still forms");
+
+    for ticks_per_row in [1, 2, 5] {
+        let row_settings = settings_with(ticks_per_row);
+        let expected_closed: Vec<BarFootprint> = closed_bars
+            .iter()
+            .map(|(open_ms, trades)| {
+                bar_footprint(*open_ms, trades, mintick(), &row_settings)
+                    .expect("a bar of trades names a footprint")
+            })
+            .collect();
+        assert_eq!(
+            footprints.closed_footprints(mintick(), &row_settings),
+            expected_closed,
+            "every closed bar's footprint at {ticks_per_row} ticks per row"
+        );
+        let (forming_open_ms, forming_trades) = forming;
+        assert_eq!(
+            footprints.forming_footprint(mintick(), &row_settings),
+            bar_footprint(*forming_open_ms, forming_trades, mintick(), &row_settings),
+            "the forming bar's footprint at {ticks_per_row} ticks per row"
+        );
+    }
+}
+
+#[test]
+fn an_older_draw_into_an_empty_store_forms_its_newest_bar() {
+    let mut footprints = TickBarFootprints::default();
+
+    let change = footprints.apply_draw(&mut older_draw());
+
+    assert_eq!(
+        change,
+        ClosedBarsChange::Finished(vec![98_000, 99_000]),
+        "every bar of an older draw is finished"
+    );
+    assert_eq!(closed_open_ms(&footprints), [98_000]);
+    let forming = footprints
+        .forming_footprint(mintick(), &settings())
+        .expect("the newest older bar forms");
+    assert_eq!(forming.open_ms, 99_000);
+    assert_eq!(forming.buy_trades, 1);
 }
 
 #[test]
