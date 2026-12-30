@@ -74,9 +74,9 @@ async function observePriceAxisText(page: Page): Promise<void> {
     const onPriceAxis = (context: CanvasRenderingContext2D) =>
       context.canvas.width <= axisMaxCssWidth * devicePixelRatio &&
       context.canvas.height > axisMinCssHeight * devicePixelRatio;
-    return (context, text, x, y) => {
+    return (context, text, x, y, at) => {
       if (onPriceAxis(context)) {
-        paints.push({ text: String(text), at: performance.now(), x, y });
+        paints.push({ text: String(text), at, x, y });
       }
     };
   });

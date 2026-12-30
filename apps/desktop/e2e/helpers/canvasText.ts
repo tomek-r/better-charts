@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-type FillTextObserver = (context: CanvasRenderingContext2D, text: string, x: number, y: number) => void;
+type FillTextObserver = (context: CanvasRenderingContext2D, text: string, x: number, y: number, at: number) => void;
 
 /**
  * Observes every `fillText` the page's canvases paint, before the real draw. The
@@ -13,8 +13,21 @@ export async function observeFillText(page: Page, createObserver: () => FillText
   const install = (create: () => FillTextObserver) => {
     const observe = create();
     const fillText = CanvasRenderingContext2D.prototype.fillText;
+    let paintedAt: number | undefined;
+    // A tag draws all its glyphs in one callback, so they share one stamp even when the clock ticks between them.
+    const stampOfCallback = (): number => {
+      if (paintedAt !== undefined) {
+        return paintedAt;
+      }
+      const stamp = performance.now();
+      paintedAt = stamp;
+      Promise.resolve().then(() => {
+        paintedAt = undefined;
+      });
+      return stamp;
+    };
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
-      observe(this, text, x, y);
+      observe(this, text, x, y, stampOfCallback());
       if (maxWidth === undefined) {
         fillText.call(this, text, x, y);
       } else {
@@ -25,7 +38,7 @@ export async function observeFillText(page: Page, createObserver: () => FillText
   await page.addInitScript(`(${install.toString()})(${createObserver.toString()})`);
 }
 
-/** One `fillText` on the price-axis canvas, stamped with the frame's time. */
+/** One `fillText` on the price-axis canvas, stamped with the time of the callback that painted it. */
 export interface AxisPaint {
   text: string;
   at: number;
@@ -38,10 +51,10 @@ export async function recordPriceAxisText(page: Page): Promise<void> {
   await observeFillText(page, () => {
     const paints: AxisPaint[] = [];
     (window as unknown as { __axisText: AxisPaint[] }).__axisText = paints;
-    return (context, text, x, y) => {
+    return (context, text, x, y, at) => {
       // The price axis is the narrow, tall column right of the pane.
       if (context.canvas.width <= 100 && context.canvas.height > 100) {
-        paints.push({ text: String(text), at: performance.now(), x, y });
+        paints.push({ text: String(text), at, x, y });
       }
     };
   });
@@ -73,10 +86,10 @@ export async function recordCanvasText(page: Page): Promise<void> {
   await observeFillText(page, () => {
     const paints: CanvasPaint[] = [];
     (window as unknown as { __canvasText: CanvasPaint[] }).__canvasText = paints;
-    return (context, text, x, y) => {
+    return (context, text, x, y, at) => {
       paints.push({
         text: String(text),
-        at: performance.now(),
+        at,
         x,
         y,
         canvasWidth: context.canvas.width,
