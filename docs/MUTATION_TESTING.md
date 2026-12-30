@@ -54,12 +54,20 @@ fixture such as `page`.
 
 ## Pull requests
 
-`.github/workflows/mutation.yml` mutates the source files the pull request changes: the whole file, or only the
-changed lines for the Tauri crate. A pull request that changes only tests or documentation skips it.
+`.github/workflows/mutation.yml` mutates what the pull request changes: the whole file for `trading-core` and
+`sqlite-store`, and only the changed lines for the Tauri crate and the frontend. A pull request that changes only
+tests or documentation skips it.
 
-- **Rust** (`trading-core` and `sqlite-store`) fails on a survivor. Add a test, or remove the redundant check it
-  points at.
-- **Tauri** only reports: survivors in the changed lines are in the job summary. It does not fail on them, because
-  some of that code would start MT5 or scan the machine, which no test may do.
-- **Frontend** only reports: the score is in the job summary and the full report is an artifact. It does not fail,
-  because code that only browser tests check looks untested to it.
+When 60% or more of the mutants of the changed lines survive or have no test covering them, the run fails and asks
+for tests. The share is counted over all the changed lines of the pull request together, not per file, so one badly
+covered file alone does not fail a pull request whose other changes are well covered; the four Tauri shards are
+counted together in one job after them. A mutant that ran into the time limit counts as noticed; ignored mutants
+and mutants that did not compile or run are left out. The limit itself is one constant in
+`scripts/mutation_limit.py`.
+
+- **Rust** (`trading-core` and `sqlite-store`) stays stricter: one survivor fails the job, whatever the share. Add a
+  test, or remove the redundant check it points at.
+- **Tauri**: a single survivor does not fail, because some of that code would start MT5 or scan the machine, which no
+  test may do. The share does, and the survivors are listed in the job summary.
+- **Frontend**: a single survivor does not fail, because code that only browser tests check looks untested to it.
+  The share does; the score is in the job summary and the full report is an artifact.
