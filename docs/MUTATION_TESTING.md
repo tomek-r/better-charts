@@ -58,7 +58,7 @@ fixture such as `page`.
 `sqlite-store`, and only the changed lines for the Tauri crate and the frontend. A pull request that changes only
 tests or documentation skips it.
 
-When 60% or more of the mutants of the changed lines survive or have no test covering them, the run fails and asks
+When more than 40% of the mutants of the changed lines survive or have no test covering them, the run fails and asks
 for tests. The share is counted over all the changed lines of the pull request together, not per file, so one badly
 covered file alone does not fail a pull request whose other changes are well covered; the four Tauri shards are
 counted together in one job after them. A mutant that ran into the time limit counts as noticed; ignored mutants

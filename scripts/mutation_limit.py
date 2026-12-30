@@ -16,7 +16,7 @@ Ignored, CompileError, RuntimeError and Pending are left out of the share.
 `cargo` reads every caught.txt, timeout.txt and missed.txt below the folder, at any depth: caught and timed out
 mutants were noticed, missed ones were not, and unviable.txt is left out.
 
-The exit code is 1 when the share reaches the limit or when a report cannot be counted, and 0 otherwise.
+The exit code is 1 when the share is over the limit or when a report cannot be counted, and 0 otherwise.
 """
 
 from __future__ import annotations
@@ -28,8 +28,8 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-# Share of the counted mutants that may go unnoticed, in whole percent. At or above it the run fails.
-UNNOTICED_LIMIT_PERCENT = 60
+# Share of the counted mutants that may go unnoticed, in whole percent. Above it the run fails.
+UNNOTICED_LIMIT_PERCENT = 40
 
 PERCENT = 100
 # Shares are printed with one decimal, so they are computed in tenths of a percent.
@@ -119,8 +119,8 @@ def cargo_counts(folder: Path) -> tuple[int, int]:
 
 
 def _is_over_limit(unnoticed: int, counted: int) -> bool:
-    """Whether the unnoticed share reaches the limit, compared in whole numbers."""
-    return counted > 0 and unnoticed * PERCENT >= UNNOTICED_LIMIT_PERCENT * counted
+    """Whether the unnoticed share is over the limit, compared in whole numbers."""
+    return counted > 0 and unnoticed * PERCENT > UNNOTICED_LIMIT_PERCENT * counted
 
 
 def _percent_text(unnoticed: int, counted: int) -> str:
@@ -164,16 +164,22 @@ def self_test() -> None:
         else:
             raise AssertionError(f"expected a report error naming {expected_text!r}")
 
+    # A share of exactly the limit passes, a larger one fails.
+    assert not _is_over_limit(39, 100)
+    assert not _is_over_limit(40, 100)
+    assert not _is_over_limit(4, 10)
+    assert not _is_over_limit(2, 5)
+    assert _is_over_limit(401, 1000)
+    assert _is_over_limit(41, 100)
+    assert _is_over_limit(5, 10)
     # The limit compares whole numbers, so a rounded share cannot tip the result.
-    assert not _is_over_limit(59, 100)
-    assert not _is_over_limit(599, 1000)
-    assert _percent_text(599, 1000) == "59.9"
-    assert _is_over_limit(6, 10)
-    assert _is_over_limit(3, 5)
-    assert _is_over_limit(7, 10)
-    # No counted mutant means no share reaches the limit.
+    assert not _is_over_limit(399, 1000)
+    assert _percent_text(399, 1000) == "39.9"
+    assert _is_over_limit(4001, 10000)
+    assert _percent_text(4001, 10000) == "40.0"
+    # No counted mutant means no share is over the limit.
     assert not _is_over_limit(0, 0)
-    assert _share_line(6, 10) == "6 of 10 mutants went unnoticed (60.0%), the limit is 60%"
+    assert _share_line(5, 10) == "5 of 10 mutants went unnoticed (50.0%), the limit is 40%"
 
     with tempfile.TemporaryDirectory() as folder_text:
         folder = Path(folder_text)
