@@ -194,6 +194,109 @@ for (const action of ['close', 'cancel'] as const) {
   });
 }
 
+/** The chips the hint cases hover, named as the stage's geometry helper lists them. */
+const CHIP_HINT_CASES = [
+  { list: 'posCloses', name: 'position close', hint: 'Close position' },
+  { list: 'posReverses', name: 'position reverse', hint: 'Reverse position' },
+  { list: 'slClears', name: 'stop loss clear', hint: 'Remove stop loss' },
+] as const;
+
+/** How far inside the host frame a point clear of every trading row stays. */
+const EMPTY_POINT_INSET_PX = 4;
+
+/** How far above the highest painted trading row an empty chart point stays. */
+const EMPTY_POINT_CLEARANCE_PX = 40;
+
+/** How far a press drags off a chip to abandon its click. */
+const CHIP_ABANDON_DRAG_PX = 40;
+
+test.describe('trading chip hints', () => {
+  type ChipList = (typeof CHIP_HINT_CASES)[number]['list'];
+  const hostOf = (page: Page) => page.locator('.chart-host');
+  const hintOf = async (page: Page) => await hostOf(page).getAttribute('title');
+
+  async function chipOf(page: Page, list: ChipList) {
+    return (await tradingLineGeometry(page))[list][0];
+  }
+  async function hoverChip(page: Page, list: ChipList) {
+    const chip = await chipOf(page, list);
+    await page.mouse.move(chip.x, chip.y);
+    return chip;
+  }
+  /** A point in the pane above every painted trading row. */
+  async function emptyPoint(page: Page) {
+    const box = (await hostOf(page).boundingBox())!;
+    const geometry = await tradingLineGeometry(page);
+    const rows = [
+      ...geometry.posCloses,
+      ...geometry.posReverses,
+      ...geometry.slClears,
+      ...geometry.orderCancels,
+      ...geometry.slLines,
+    ];
+    const topRow = Math.min(...rows.map((row) => row.y));
+    return {
+      x: box.x + box.width / 2,
+      y: Math.max(box.y + EMPTY_POINT_INSET_PX, topRow - EMPTY_POINT_CLEARANCE_PX),
+    };
+  }
+  /** A point outside the chart host, so moving there fires its pointerleave. */
+  async function outsidePoint(page: Page) {
+    const box = (await hostOf(page).boundingBox())!;
+    if (box.x > 0) {
+      return { x: box.x / 2, y: box.y + box.height / 2 };
+    }
+    if (box.y > 0) {
+      return { x: box.x + box.width / 2, y: box.y / 2 };
+    }
+    return { x: box.x + box.width / 2, y: box.y + box.height + 1 };
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await readyWithTradingLines(page);
+  });
+
+  for (const { list, name, hint } of CHIP_HINT_CASES) {
+    test(`hovering the ${name} chip shows its hint`, async ({ page }) => {
+      await hoverChip(page, list);
+      await expect.poll(async () => await hintOf(page)).toBe(hint);
+    });
+  }
+
+  test('hovering a chip sends no order command', async ({ page }) => {
+    for (const { list } of CHIP_HINT_CASES) {
+      await hoverChip(page, list);
+    }
+    await expectNoOrderCommand(page);
+  });
+
+  test('moving to an empty part of the chart removes the hint', async ({ page }) => {
+    await hoverChip(page, 'posCloses');
+    await expect.poll(async () => await hintOf(page)).toBe('Close position');
+    const point = await emptyPoint(page);
+    await page.mouse.move(point.x, point.y);
+    await expect.poll(async () => await hintOf(page)).toBeNull();
+  });
+
+  test('leaving the chart removes the hint', async ({ page }) => {
+    await hoverChip(page, 'posCloses');
+    await expect.poll(async () => await hintOf(page)).toBe('Close position');
+    const point = await outsidePoint(page);
+    await page.mouse.move(point.x, point.y);
+    await expect.poll(async () => await hintOf(page)).toBeNull();
+  });
+
+  test('a press on the chip removes the hint', async ({ page }) => {
+    const chip = await hoverChip(page, 'posCloses');
+    await expect.poll(async () => await hintOf(page)).toBe('Close position');
+    await page.mouse.down();
+    await expect.poll(async () => await hintOf(page)).toBeNull();
+    await page.mouse.move(chip.x - CHIP_ABANDON_DRAG_PX, chip.y - CHIP_ABANDON_DRAG_PX);
+    await page.mouse.up();
+    await expectNoOrderCommand(page);
+  });
+});
+
 test.describe('staged stop-loss handle drag', () => {
   async function stageUnitsOrder(page: Page) {
     await gotoRiskBandStub(page);

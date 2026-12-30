@@ -47,7 +47,8 @@ export function defaultStatusLineAppearance(): ChartStatusLineAppearance {
     indicatorInputs: true,
     indicatorValues: true,
     indicatorLegendCollapsed: false,
-    background: { visible: false, color: palette.overlay },
+    // Bars and footprint cells run under the line, so the background keeps the values readable.
+    background: { visible: true, color: palette.overlay },
   };
 }
 

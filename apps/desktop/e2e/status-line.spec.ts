@@ -34,6 +34,10 @@ const BOLLINGER_SEARCH = 'bollinger';
 /** The background a test configures for the status line, and the colour the browser then paints it in. */
 const BACKGROUND_HEX = '#123456';
 const BACKGROUND_RGB = 'rgb(18, 52, 86)';
+/** The dark theme's overlay: the background the legend paints by default, as the browser reports it. */
+const DEFAULT_BACKGROUND_RGBA = 'rgba(18, 24, 35, 0.91)';
+/** What a legend row that paints no background reports, as the browser computes it. */
+const TRANSPARENT_BACKGROUND_RGBA = 'rgba(0, 0, 0, 0)';
 /** Two price-pane indicators, so the legend has a row under the OHLC line and one under that. */
 const SMA_ENTRY = { instanceId: 'sma-1', definitionId: 'sma', settings: {} };
 const EMA_ENTRY = { instanceId: 'ema-1', definitionId: 'ema', settings: {} };
@@ -146,6 +150,39 @@ function paintedRows(page: Page): Promise<PaintedRow[]> {
   });
 }
 
+/** The console errors a stubbed page collected while a test opened the chart. */
+type ChartConsoleErrors = Awaited<ReturnType<typeof gotoWithStub>>;
+
+/**
+ * Opens the chart with the two price-pane indicators under the OHLC line and the Status line overrides a test
+ * needs, leaves the pointer off the chart so no row is hovered, and reads the rows the legend paints.
+ */
+async function openIndicatorLegend(
+  page: Page,
+  statusLine: Record<string, unknown> | undefined,
+): Promise<{ collected: ChartConsoleErrors; rows: PaintedRow[] }> {
+  const indicators = [SMA_ENTRY, EMA_ENTRY];
+  const chartOverrides =
+    statusLine === undefined ? { [EURUSD_CHART]: { indicators } } : { [EURUSD_CHART]: { statusLine, indicators } };
+  const collected = await gotoWithStub(page, { chartSettingOverrides: chartOverrides });
+  await openChart(page);
+  // Off the chart, so no row is hovered and every row paints the configured background rather than its own.
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.chart-indicator-legend-row')).toHaveCount(indicators.length);
+
+  const rows = await paintedRows(page);
+  // The OHLC row and the two indicator rows under it.
+  expect(rows).toHaveLength(indicators.length + 1);
+  return { collected, rows };
+}
+
+/** Asserts that every legend row carries the given background. */
+function expectLegendBackground(rows: readonly PaintedRow[], background: string): void {
+  for (const row of rows) {
+    expect(row.background).toBe(background);
+  }
+}
+
 test('the bar change reads in the price digits with the percent of its reference', () => {
   expect(formatPriceChange(1.0852, 1.085, 4)).toBe('+0.0002 (+0.02%)');
   expect(formatPriceChange(99, 100, 2)).toBe('\u22121.00 (\u22121.00%)');
@@ -247,20 +284,9 @@ test('the status line background runs on from the OHLC row into the indicator ro
   page,
 }) => {
   const statusLine = { background: { visible: true, color: BACKGROUND_HEX } };
-  const indicators = [SMA_ENTRY, EMA_ENTRY];
-  const chartOverrides = { [EURUSD_CHART]: { statusLine, indicators } };
-  const collected = await gotoWithStub(page, { chartSettingOverrides: chartOverrides });
-  await openChart(page);
-  // Off the chart, so no row is hovered and every row paints the configured background rather than its own.
-  await page.mouse.move(0, 0);
-  await expect(page.locator('.chart-indicator-legend-row')).toHaveCount(indicators.length);
-
-  const rows = await paintedRows(page);
+  const { collected, rows } = await openIndicatorLegend(page, statusLine);
   // The OHLC row and the two indicator rows under it, each of them painted in the configured colour.
-  expect(rows).toHaveLength(indicators.length + 1);
-  for (const row of rows) {
-    expect(row.background).toBe(BACKGROUND_RGB);
-  }
+  expectLegendBackground(rows, BACKGROUND_RGB);
   // Their boxes meet, so the background is one block down the legend with no chart showing between two rows.
   for (let index = 1; index < rows.length; index += 1) {
     expect(Math.abs(rows[index].top - rows[index - 1].bottom)).toBeLessThanOrEqual(TOUCHING_TOLERANCE_PX);
@@ -268,6 +294,21 @@ test('the status line background runs on from the OHLC row into the indicator ro
   // The chevron wears the same background, so no chart shows through it.
   await expect(page.locator('.chart-indicator-legend-toggle')).toHaveCSS('background-color', BACKGROUND_RGB);
   await expect(page.locator('.chart-legend')).toHaveCSS('padding-bottom', OHLC_LINE_BOTTOM_PADDING);
+  expectNoErrors(collected);
+});
+
+test('the legend paints the default background behind the OHLC row and the indicator rows under it', async ({
+  page,
+}) => {
+  const { collected, rows } = await openIndicatorLegend(page, undefined);
+  expectLegendBackground(rows, DEFAULT_BACKGROUND_RGBA);
+  expectNoErrors(collected);
+});
+
+test('a chart that saved the background off keeps every legend row transparent', async ({ page }) => {
+  const statusLine = { background: { visible: false, color: BACKGROUND_HEX } };
+  const { collected, rows } = await openIndicatorLegend(page, statusLine);
+  expectLegendBackground(rows, TRANSPARENT_BACKGROUND_RGBA);
   expectNoErrors(collected);
 });
 

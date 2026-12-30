@@ -9,15 +9,12 @@ import { releaseCapture } from './pointerCapture';
 /** The chips one position's entry row paints, in the order it paints them. */
 type PositionChipKind = 'posClose' | 'posPartial' | 'posReverse';
 
+/** Every chip the trading overlay paints: a position's row chips, an order's cancel and a level's remove. */
+export type TradingChipKind = PositionChipKind | 'orderCancel' | 'slClear' | 'tpClear';
+
 /** Grab targets of OUR position/order overlay (capture-phase handlers here). */
-type OverlayGrab =
-  | { kind: 'posClose'; id: string }
-  | { kind: 'posPartial'; id: string }
-  | { kind: 'posReverse'; id: string }
-  | { kind: 'orderCancel'; id: string }
-  | { kind: 'slClear'; id: string }
-  | { kind: 'tpClear'; id: string }
-  | { kind: 'line'; line: 'order' | 'sl' | 'tp'; id: string };
+export type OverlayGrab =
+  { kind: TradingChipKind; id: string } | { kind: 'line'; line: 'order' | 'sl' | 'tp'; id: string };
 
 /** Owns live overlay previews, modifications, and release-only chip actions. */
 export function createTradingOverlayGestures(host: HTMLElement, workspace: TradingGestureWorkspace) {
@@ -45,7 +42,7 @@ export function createTradingOverlayGestures(host: HTMLElement, workspace: Tradi
     preserveExits?: boolean;
   } | null = null;
   let chipPress: {
-    kind: PositionChipKind | 'orderCancel' | 'slClear' | 'tpClear';
+    kind: TradingChipKind;
     id: string;
     startX: number;
     startY: number;
