@@ -1,4 +1,5 @@
 import { createStagedOrderGestures, type StagedOrderGestureTicket } from './stagedOrderGestures';
+import { chipHintFor, showChipHint } from './tradingChipHints';
 import { createTradingOverlayGestures } from './tradingOverlayGestures';
 import type { StagedGestureWorkspace, TradingGestureWorkspace } from './gestureWorkspace';
 import type { TradingLabelHit } from './labels/tradingLabelTypes';
@@ -188,6 +189,14 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
     const { target, overlay } = locateGrab(x, y);
     return target !== null || overlay !== null;
   };
+  /** The hint under a resting pointer: none while a placement tool owns the next press. */
+  const showHintUnderPointer = (x: number, y: number) => {
+    if (chart.current?.toolInput.isPlacementToolActive()) {
+      showChipHint(host, null);
+      return;
+    }
+    showChipHint(host, chipHintFor(locateGrab(x, y).overlay));
+  };
   /** Ends the staged drag, the line drag and the chip press; only a release dispatches. */
   const finishAllGestures = (event: { pointerId?: number }, dispatch: boolean) => {
     staged.endDrag(event);
@@ -197,6 +206,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
 
   const onPointerDown = (event: PointerEvent) => {
     invalidateRect(); // a press starts a drag: measure before any hover-cached frame is reused
+    showChipHint(host, null);
     const { x, y } = localPoint(event);
     chart.current?.toolInput.beginPress(x, y, {
       shiftHeld: event.shiftKey,
@@ -256,6 +266,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
     chart.current?.pointer.move(x, y);
     if (chart.current?.toolInput.pointerMove(x, y)) {
       event.stopPropagation();
+      showChipHint(host, null);
       return;
     }
     if (!staged.active && !trading.lineActive && !trading.chipActive) {
@@ -264,8 +275,10 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
         positionOverlayState.current.hoveredGroupId = nextHovered;
         chart.current?.refreshOverlays();
       }
+      showHintUnderPointer(x, y);
       return;
     }
+    showChipHint(host, null);
     // Self-heal: button released outside our tracking (missed pointerup /
     // lost capture) — a stuck grab would swallow every later event.
     if (event.buttons === 0) {
@@ -286,6 +299,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
   // Leaving the chart drops the pointer readout (and the active tool's hover): they
   // have no meaning once there is no pointer over the pane to point at.
   const onPointerLeave = () => {
+    showChipHint(host, null);
     chart.current?.pointer.hide();
     if (positionOverlayState.current.hoveredGroupId != null) {
       positionOverlayState.current.hoveredGroupId = null;
@@ -438,6 +452,7 @@ export function createChartPointerRouter(host: HTMLElement, deps: ChartPointerRo
         for (const binding of bindings) {
           binding.detach();
         }
+        showChipHint(host, null);
         invalidateRect();
       };
     },

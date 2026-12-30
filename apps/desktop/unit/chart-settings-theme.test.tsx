@@ -51,7 +51,7 @@ function expectThemeResolvedSettings(settings: ChartSettings, expected: ThemePal
   });
   expect(settings.canvas.scaleText).toEqual({ color: expected.mutedStrong, fontSize: 11 });
   expect(settings.canvas.scaleLines).toBe(expected.border);
-  expect(settings.statusLine.background).toEqual({ visible: false, color: expected.overlay });
+  expect(settings.statusLine.background).toEqual({ visible: true, color: expected.overlay });
   expect(settings.barStyles.candles.body).toEqual({ visible: true, up: expected.up, down: expected.down });
   expect(settings.scales.bidAsk).toEqual({ mode: 'lineAndLabel', bid: expected.down, ask: expected.up });
 }
