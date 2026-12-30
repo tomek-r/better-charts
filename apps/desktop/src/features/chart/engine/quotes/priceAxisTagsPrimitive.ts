@@ -8,11 +8,13 @@ import type {
 import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
 import { defaultChartScalesAppearance } from '../surface/chartScalesAppearance';
 import { axisTagTextColor, paintTag, tagLayout, type TagLayout } from '../text/priceTag';
-import { priceTagHeight, tagStackTops } from './tagStack';
+import type { QuoteSide } from './drawnQuote';
+import { priceTagHeight, quoteTagTops, type QuoteTagCentres } from './tagStack';
 
 /**
- * The price-axis tags the quote draws: the Bid and Ask prices, and the chart's symbol name under
- * them.
+ * The price-axis tags the quote draws: the Ask, the Bid and the Last Price, and the chart's symbol
+ * name under them. The Bid and ask setting can hide the Ask and Bid tags while the Last Price keeps
+ * its own.
  *
  * The tags are painted on the transparent overlay axis canvas laid over the library's price axis,
  * so a quote tick or a repositioned tag never invalidates the chart. A price line cannot own them:
@@ -23,18 +25,24 @@ import { priceTagHeight, tagStackTops } from './tagStack';
  * own price: shifting one far enough to separate the tags would print a price the market never
  * traded.
  *
- * So the tags are drawn here in the library's label style, spaced by the two prices so both stay
- * readable, and only ever moving with the scale. The symbol name rides in the same stack, so it can
- * never cover a quote tag whichever price the market trades at.
+ * So the tags are drawn here in the library's label style, spaced by the prices themselves so every
+ * one stays readable, and only ever moving with the scale. The symbol name rides in the same stack,
+ * so it can never cover a quote tag whichever price the market trades at.
  */
 
 export interface PriceAxisTagsState {
   ask?: number;
   bid?: number;
+  /** The Last Price while its tag is drawn. */
+  last?: number;
+  /** Which tag the countdown sits under; the Bid until the owner says the last price. */
+  countdownUnder?: QuoteSide;
+  /** Whether the Bid and Ask tags are hidden; their prices are still handed in. */
+  pairHidden?: boolean;
 }
 
-/** The tags this primitive paints, in the stack order `tagStackTops` places them. */
-const TAG_SIDES = ['ask', 'bid', 'symbol'] as const;
+/** The tags this primitive paints, in the order `quoteTagTops` places them. */
+const TAG_SIDES = ['ask', 'bid', 'last', 'symbol'] as const;
 
 type TagSide = (typeof TAG_SIDES)[number];
 
@@ -49,7 +57,7 @@ interface TagTexts {
   key: string;
   font: string;
   layouts: Readonly<Record<TagSide, TagLayout>>;
-  /** Box width the Ask and Bid pair shares: the same digits count, and a price that gains one widens both. */
+  /** Box width the price tags share: the same digits count, and a price that gains one widens them all. */
   priceWidth: number;
   /** Width of the widest box drawn, which the price axis has to be at least as wide as. */
   widestWidth: number;
@@ -58,6 +66,7 @@ interface TagTexts {
 export interface PriceAxisTagsOptions {
   askColor: string;
   bidColor: string;
+  lastColor: string;
   /** Whether the chart's symbol is drawn as a tag under the countdown, which the Symbol name label sets. */
   symbolNameLabel: boolean;
 }
@@ -68,14 +77,19 @@ function defaultTagOptions(): PriceAxisTagsOptions {
   return {
     askColor: scales.bidAsk.ask,
     bidColor: scales.bidAsk.bid,
+    lastColor: scales.lastPrice.color,
     symbolNameLabel: scales.symbolNameLabel,
   };
 }
 
+/**
+ * The quote's price-axis tags — the Ask, the Bid, the Last Price and the symbol name — painted on
+ * the overlay axis canvas, from the tops the countdown shares.
+ */
 export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
   private readonly axisViews: readonly IPrimitivePaneView[];
   /** Axis coordinate of each tag's centre captured by `updateAllViews`; NaN while hidden. */
-  private readonly shownY: Record<TagSide, number> = { ask: NaN, bid: NaN, symbol: NaN };
+  private readonly shownY: Record<TagSide, number> = { ask: NaN, bid: NaN, last: NaN, symbol: NaN };
   private options: PriceAxisTagsOptions;
   private readonly state: PriceAxisTagsState = {};
   /** The chart's symbol, drawn as a tag only while the Symbol name label setting draws it. */
@@ -108,6 +122,7 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     layouts: {
       ask: { width: 0, glyphs: [] },
       bid: { width: 0, glyphs: [] },
+      last: { width: 0, glyphs: [] },
       symbol: { width: 0, glyphs: [] },
     },
     priceWidth: 0,
@@ -172,11 +187,21 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     }
   }
 
-  /** Mirrors the prices in and reserves the width their tags need; answers whether either price moved. */
+  /** Mirrors the prices in and reserves the width their tags need; answers whether anything moved. */
   private applyState(state: Readonly<PriceAxisTagsState>): boolean {
-    const changed = this.state.ask !== state.ask || this.state.bid !== state.bid;
+    const countdownUnder = state.countdownUnder ?? 'bid';
+    const pairHidden = state.pairHidden === true;
+    const changed =
+      this.state.ask !== state.ask ||
+      this.state.bid !== state.bid ||
+      this.state.last !== state.last ||
+      this.countdownUnder() !== countdownUnder ||
+      this.pairHidden() !== pairHidden;
     this.state.ask = state.ask;
     this.state.bid = state.bid;
+    this.state.last = state.last;
+    this.state.countdownUnder = countdownUnder;
+    this.state.pairHidden = pairHidden;
     if (changed) {
       this.reserveAxisWidthForTags();
       if (!this.axisWidthSettled) {
@@ -184,6 +209,16 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
       }
     }
     return changed;
+  }
+
+  /** Which tag the countdown sits under; the Bid until the owner says the last price. */
+  private countdownUnder(): QuoteSide {
+    return this.state.countdownUnder ?? 'bid';
+  }
+
+  /** Whether the Bid and Ask tags are hidden, their prices still handed in. */
+  private pairHidden(): boolean {
+    return this.state.pairHidden === true;
   }
 
   /** The chart's symbol; the symbol tag follows it, so a new instrument re-lays it out at once. */
@@ -226,6 +261,9 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     this.axisWidthSettled = false;
     this.state.ask = undefined;
     this.state.bid = undefined;
+    this.state.last = undefined;
+    this.state.countdownUnder = undefined;
+    this.state.pairHidden = undefined;
   }
 
   priceAxisPaneViews(): readonly IPrimitivePaneView[] {
@@ -241,10 +279,28 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
   /** Places every tag's box from the current prices, hiding the ones with no text or off the pane. */
   private layoutTags(): void {
     const height = priceTagHeight(this.labelFontSize());
-    const tops = tagStackTops(this.coordinateOf(this.state.ask), this.coordinateOf(this.state.bid), height);
+    const tops = quoteTagTops(this.tagCentres(), height);
     for (const side of TAG_SIDES) {
       this.shownY[side] = this.shownCentre(side, tops[side], height);
     }
+  }
+
+  /**
+   * Axis coordinates of the quote's three prices, with the Ask and the Bid hidden while the Bid and
+   * ask setting hides their tags. A hidden pair still keeps the Bid's place while the countdown hangs
+   * under it and a Last Price is drawn, so the last tag clears the box the countdown fills.
+   */
+  private tagCentres(): QuoteTagCentres {
+    const lastY = this.coordinateOf(this.state.last);
+    const pairHidden = this.pairHidden();
+    const countdownUnder = this.countdownUnder();
+    const keepsBidPlace = pairHidden && lastY !== null && countdownUnder === 'bid';
+    return {
+      askY: pairHidden ? null : this.coordinateOf(this.state.ask),
+      bidY: pairHidden && !keepsBidPlace ? null : this.coordinateOf(this.state.bid),
+      lastY,
+      countdownUnder,
+    };
   }
 
   /**
@@ -364,7 +420,10 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     if (side === 'symbol') {
       return this.options.symbolNameLabel ? this.symbol : '';
     }
-    return this.priceText(side === 'ask' ? this.state.ask : this.state.bid);
+    if (side === 'last') {
+      return this.priceText(this.state.last);
+    }
+    return this.pairHidden() ? '' : this.priceText(side === 'ask' ? this.state.ask : this.state.bid);
   }
 
   private priceText(price: number | undefined): string {
@@ -374,15 +433,16 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
 
   /**
    * Every tag's text and fixed-cell layout, kept until a price, the symbol or the
-   * font changes. The Ask and Bid pair shares one box width: with the same number
-   * of characters it is already equal, and a price that gains a digit widens both.
+   * font changes. The price tags share one box width: with the same number of
+   * characters it is already equal, and a price that gains a digit widens them all.
    */
   private tagTexts(): TagTexts {
     const ask = this.text('ask');
     const bid = this.text('bid');
+    const last = this.text('last');
     const symbol = this.text('symbol');
     const font = this.labelFont();
-    const key = `${ask}|${bid}|${symbol}|${font}`;
+    const key = `${ask}|${bid}|${last}|${symbol}|${font}`;
     if (this.texts.key === key) {
       return this.texts;
     }
@@ -390,9 +450,10 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     const layouts = {
       ask: tagLayout(ask, font, fontSize),
       bid: tagLayout(bid, font, fontSize),
+      last: tagLayout(last, font, fontSize),
       symbol: this.symbolLayoutOf(symbol, font, fontSize),
     };
-    const priceWidth = Math.max(layouts.ask.width, layouts.bid.width);
+    const priceWidth = Math.max(layouts.ask.width, layouts.bid.width, layouts.last.width);
     this.texts = { key, font, layouts, priceWidth, widestWidth: Math.max(priceWidth, layouts.symbol.width) };
     return this.texts;
   }
@@ -408,9 +469,17 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     return layout;
   }
 
-  /** The box each tag is painted in: the Ask and Bid pair share one width, the symbol its own. */
+  /** The box each tag is painted in: the price tags share one width, the symbol its own. */
   private boxWidth(texts: TagTexts, side: TagSide): number {
     return side === 'symbol' ? texts.layouts.symbol.width : texts.priceWidth;
+  }
+
+  /** The colour a tag is filled with; the symbol keeps the Bid's. */
+  private tagColor(side: TagSide): string {
+    if (side === 'ask') {
+      return this.options.askColor;
+    }
+    return side === 'last' ? this.options.lastColor : this.options.bidColor;
   }
 
   /** Box and fixed-cell digits, in the overlay axis canvas' own coordinates. */
@@ -421,7 +490,7 @@ export class PriceAxisTagsPrimitive extends ChartSeriesPrimitive {
     }
     const texts = this.tagTexts();
     const height = priceTagHeight(this.labelFontSize());
-    const backColor = side === 'ask' ? this.options.askColor : this.options.bidColor;
+    const backColor = this.tagColor(side);
     paintTag(context, {
       layout: texts.layouts[side],
       width: this.boxWidth(texts, side),

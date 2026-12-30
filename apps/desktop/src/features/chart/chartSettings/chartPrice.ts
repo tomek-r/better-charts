@@ -1,3 +1,5 @@
+import { isTickBuiltInterval } from '../../../shared/bridge/chartIntervals';
+
 /**
  * Which price a chart's tick-built intervals come from: tick, seconds and range bars, and the footprints drawn
  * from them, are each built from one price, so two charts of the same symbol can show different bars when one
@@ -32,4 +34,18 @@ export function priceBasisOf(price: ChartPrice): 'bid' | 'last' | null {
     return null;
   }
   return price;
+}
+
+/**
+ * Whether the chart's candles are built from the last traded price: a price the user pinned counts only on the
+ * tick-built intervals this app builds itself, because a regular timeframe comes from MT5 already built from
+ * the symbol's own chart mode.
+ */
+export function candlesFollowLast(
+  price: ChartPrice,
+  timeframe: string | undefined,
+  symbolBasis: 'bid' | 'last' | null | undefined,
+): boolean {
+  const pinned = isTickBuiltInterval(timeframe) ? priceBasisOf(price) : null;
+  return (pinned ?? symbolBasis) === 'last';
 }

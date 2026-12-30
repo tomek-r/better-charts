@@ -2,6 +2,7 @@ import type { BridgeState } from '../../../../shared/bridge/types';
 import type { BarCountdownPrimitive } from './barCountdownPrimitive';
 import type { BarCountdownState } from './barCountdownOptions';
 import { DEFAULT_TIMEFRAME } from '../../../../shared/bridge/timeframes';
+import type { QuoteSide } from '../quotes/drawnQuote';
 
 /**
  * The live inputs the countdown mirrors, read at each sync so the controller
@@ -13,6 +14,10 @@ export interface CountdownInputs {
   barTimeSeconds(): number | undefined;
   bid(): number | undefined;
   ask(): number | undefined;
+  /** The Last Price while its tag is drawn, which the countdown clears when it hangs under it. */
+  last(): number | undefined;
+  /** Which axis tag the countdown sits under. */
+  countdownUnder(): QuoteSide;
   /** The ticks the newest bar groups, which an N-tick interval counts its tag down from. */
   newestBarTicks(): number | undefined;
   /** Price span (high - low) of the newest bar, which a range interval counts its tag down from. */
@@ -83,6 +88,8 @@ export class CountdownController {
     state.barTimeSeconds = this.inputs.barTimeSeconds();
     state.anchorPrice = this.inputs.bid();
     state.askPrice = this.inputs.ask();
+    state.lastPrice = this.inputs.last();
+    state.countdownUnder = this.inputs.countdownUnder();
     state.newestBarTicks = this.inputs.newestBarTicks();
     state.newestBarSpan = this.inputs.newestBarSpan();
     state.tickSize = this.inputs.tickSize();

@@ -6,7 +6,7 @@ import { RESIZE_HANDLE_SELECTOR, paneSeparatorCenter } from './helpers/chartHost
 import { openScalesAndLinesMenu } from './helpers/chartMenu';
 import { chartScalesState } from './helpers/chartScalesState';
 import { chartSettingsDialog } from './helpers/chartSettingsDialog';
-import { libraryPriceScale } from './helpers/libraryPriceScale';
+import { holdPriceScale, libraryPriceScale } from './helpers/libraryPriceScale';
 import { openChart } from './helpers/openChart';
 import { savedOverrides } from './helpers/savedOverrides';
 import { chartScopeKey, expectNoErrors, gotoWithStub, stubChartSettingOverrides } from './helpers/tauriStub';
@@ -30,7 +30,7 @@ const AUTO_ROW_LABEL = 'Auto (fits data to screen)';
 const PANEL_EDGE_MARGIN = 8;
 /** The label of every row of one level: the menu's rows and a submenu's are the level's own children. */
 const ROW_LABELS = ':scope > .scales-and-lines-menu-row > .chart-context-menu-label';
-/** The menu's rows as the chart opens it, the reset command included: the scale is not fitted to the data yet. */
+/** The menu's rows while the scale is held by hand instead of fitted to the data, the reset command included. */
 const MENU_ROW_LABELS = [
   'Reset price scale',
   AUTO_ROW_LABEL,
@@ -57,7 +57,7 @@ const MIN_SHARED_WIDTH_PX = 20;
 /** The gear the engine draws in the corner where the price axis meets the time axis. */
 const gear = (page: Page) => page.getByRole('button', { name: 'Chart settings', exact: true });
 
-/** The auto scale as the scale holds it, which the chart opens with off. */
+/** The auto scale as the scale holds it, which the chart opens with on. */
 async function autoScale(page: Page): Promise<boolean> {
   return (await libraryPriceScale(page)).autoScale;
 }
@@ -66,13 +66,6 @@ async function autoScale(page: Page): Promise<boolean> {
 async function hoverPriceAxis(page: Page): Promise<void> {
   const host = (await page.locator('.chart-host').boundingBox())!;
   await page.mouse.move(host.x + host.width - 20, host.y + host.height / 2);
-}
-
-/** Fits the scale to the data through the A toggle on the price axis, which the chart opens with that off. */
-async function turnAutoScaleOn(page: Page): Promise<void> {
-  await hoverPriceAxis(page);
-  await page.getByRole('button', { name: /^Auto scale/ }).click();
-  await expect.poll(() => autoScale(page)).toBe(true);
 }
 
 /** A place on the screen and the room it takes, in page pixels. */
@@ -156,8 +149,6 @@ async function expectRowsOnOneLine(level: Locator, labels: readonly string[]): P
 test('the gear opens the menu above itself, in the price scale order', async ({ page }) => {
   const collected = await gotoWithStub(page);
   await openChart(page);
-  // With the scale fitted to its data there is nothing to reset, so the menu opens on its own first command.
-  await turnAutoScaleOn(page);
 
   const menu = await openScalesAndLinesMenu(page);
   const menuBox = await box(menu);
@@ -250,6 +241,7 @@ test('the gear draws the settings icon the drawing toolbar and the Object tree d
 test('every row of the menu and of both submenus keeps its label on one line', async ({ page }) => {
   const collected = await gotoWithStub(page);
   await openChart(page);
+  await holdPriceScale(page);
   const menu = await openScalesAndLinesMenu(page);
   await expectRowsOnOneLine(menu, MENU_ROW_LABELS);
 
@@ -267,7 +259,8 @@ test('every row of the menu and of both submenus keeps its label on one line', a
 test('the reset row appears once auto scale is off, and fits the data again', async ({ page }) => {
   const collected = await gotoWithStub(page);
   await openChart(page);
-  await turnAutoScaleOn(page);
+  // Resting the pointer on the axis reveals the A toggle the chart opens with pressed.
+  await hoverPriceAxis(page);
   const autoButton = page.getByRole('button', { name: /^Auto scale/ });
   await expect(autoButton).toHaveAttribute('aria-pressed', 'true');
 
@@ -289,15 +282,23 @@ test('the auto row toggles the fitting of the scale', async ({ page }) => {
   await openChart(page);
   const menu = await openScalesAndLinesMenu(page);
   const autoRow = menu.getByRole('menuitemcheckbox', { name: AUTO_ROW_LABEL });
-  await expect(autoRow).toHaveAttribute('aria-checked', 'false');
+  await expect(autoRow).toHaveAttribute('aria-checked', 'true');
 
   await autoRow.click();
 
   await expect(menu).toHaveCount(0);
+  await expect.poll(() => autoScale(page)).toBe(false);
+  const fitOffMenu = await openScalesAndLinesMenu(page);
+  const uncheckedAutoRow = fitOffMenu.getByRole('menuitemcheckbox', { name: AUTO_ROW_LABEL });
+  await expect(uncheckedAutoRow).toHaveAttribute('aria-checked', 'false');
+
+  await uncheckedAutoRow.click();
+
+  await expect(fitOffMenu).toHaveCount(0);
   await expect.poll(() => autoScale(page)).toBe(true);
-  const reopened = await openScalesAndLinesMenu(page);
-  const reopenedAutoRow = reopened.getByRole('menuitemcheckbox', { name: AUTO_ROW_LABEL });
-  await expect(reopenedAutoRow).toHaveAttribute('aria-checked', 'true');
+  const fitOnMenu = await openScalesAndLinesMenu(page);
+  const checkedAutoRow = fitOnMenu.getByRole('menuitemcheckbox', { name: AUTO_ROW_LABEL });
+  await expect(checkedAutoRow).toHaveAttribute('aria-checked', 'true');
   // Fitting the scale is a view of the chart, not one of its saved settings.
   expect(await savedOverrides(page)).toEqual([]);
   expectNoErrors(collected);
@@ -415,8 +416,9 @@ test('the submenu stays open while the pointer is over it', async ({ page }) => 
 test('a hover opens the submenu without moving the focus into it', async ({ page }) => {
   const collected = await gotoWithStub(page);
   await openChart(page);
+  // The scale is held by hand, so the menu opens on its reset row.
+  await holdPriceScale(page);
   const menu = await openScalesAndLinesMenu(page);
-  // The scale is not fitted to the data yet, so the menu opens on its reset row.
   const firstRow = menu.getByRole('menuitem', { name: /^Reset price scale/ });
 
   await menu.getByRole('menuitem', { name: 'Labels' }).hover();
@@ -496,7 +498,6 @@ test('the settings row opens the dialog on the Scales and lines tab', async ({ p
 test('the arrow keys walk the menu and Escape closes back to the gear', async ({ page }) => {
   const collected = await gotoWithStub(page);
   await openChart(page);
-  await turnAutoScaleOn(page);
   const menu = await openScalesAndLinesMenu(page);
   const autoRow = menu.getByRole('menuitemcheckbox', { name: AUTO_ROW_LABEL });
   const invertRow = menu.getByRole('menuitemcheckbox', { name: /^Invert scale/ });
@@ -576,8 +577,8 @@ for (const { platform, invert, logarithmic, reset } of [
     test(`the rows name ${invert}, ${logarithmic} and ${reset}`, async ({ page }) => {
       const collected = await gotoWithStub(page, { platform });
       await openChart(page);
-      // The reset row is offered while the scale is not fitted to the data, which is how the chart opens.
-      await expect.poll(() => autoScale(page)).toBe(false);
+      // The reset row is offered while the scale is held by hand instead of fitted to the data.
+      await holdPriceScale(page);
 
       const menu = await openScalesAndLinesMenu(page);
       const resetRow = menu.getByRole('menuitem', { name: /^Reset price scale/ });

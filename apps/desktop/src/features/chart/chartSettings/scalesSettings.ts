@@ -1,8 +1,10 @@
 import { palette } from '../../../shared/theme/palette';
 import {
+  LAST_PRICE_MODES,
   PRICE_SCALE_MODES,
   SCALE_BUTTON_MODES,
   type ChartPriceScaleMode,
+  type LastPriceMode,
   type ScaleButtonsMode,
 } from '../engine/surface/chartScalesAppearance';
 import {
@@ -51,14 +53,27 @@ const PRICE_SCALE_FIELDS: readonly ChartSettingField[] = [SCALE_MODE_BUTTONS_FIE
 
 const TIME_SCALE_FIELDS: readonly ChartSettingField[] = [DAY_OF_WEEK_FIELD, DATE_FORMAT_FIELD, HOUR_FORMAT_FIELD];
 
+const LAST_PRICE_LABELS: Readonly<Record<LastPriceMode, string>> = {
+  followMt5: 'Follow MT5',
+  always: 'Always, if the broker sends it',
+  hidden: 'Hidden',
+};
+
 function priceLabelsFields(): readonly ChartSettingField[] {
-  // The bid line matches down candles (red) and the ask line matches up candles (teal).
+  // The bid line matches down candles (red) and the ask line matches up candles (teal). The last price
+  // keeps its colour as a field of its own, so choosing a mode never pins the colour.
   return [
     COUNTDOWN_FIELD,
     settingField('quoteLines', 'bidAsk', 'Bid and ask', {
       mode: 'lineAndLabel',
       bid: palette.down,
       ask: palette.up,
+    }),
+    settingField('choice', 'lastPrice', 'Last price', 'followMt5', {
+      options: LAST_PRICE_MODES.map((mode) => ({ value: mode, label: LAST_PRICE_LABELS[mode] })),
+    }),
+    settingField('color', 'lastPriceColor', 'Last price colour', palette.textTertiary, {
+      visibleWhen: { key: 'lastPrice', values: ['followMt5', 'always'] },
     }),
   ];
 }

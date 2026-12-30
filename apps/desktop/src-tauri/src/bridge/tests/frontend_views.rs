@@ -1,7 +1,7 @@
 //! Frontend wire-shape tests for bridge status, symbol, quote, risk and account views.
 use super::common::*;
 use super::*;
-use trading_core::protocol::PortfolioSnapshot;
+use trading_core::protocol::{PortfolioSnapshot, PriceBasis};
 
 #[test]
 fn status_uses_frontend_wire_shape() {
@@ -32,6 +32,7 @@ fn symbol_search_view_uses_frontend_camel_case_shape() {
             currency_base: Some("USD".into()),
             calc_mode: Some(2),
             sector: None,
+            price_basis: PriceBasis::Last,
             volume_min: "0.01".into(),
             volume_max: "100".into(),
             volume_step: "0.01".into(),
@@ -58,6 +59,7 @@ fn symbol_search_view_uses_frontend_camel_case_shape() {
     assert_eq!(json["symbols"][0]["exchange"], "NASDAQ");
     assert_eq!(json["symbols"][0]["currencyBase"], "USD");
     assert_eq!(json["symbols"][0]["calcMode"], 2);
+    assert_eq!(json["symbols"][0]["priceBasis"], "last");
     assert!(json["symbols"][0]["isin"].is_null());
     assert!(json["symbols"][0]["sector"].is_null());
     assert!(json["symbols"][0].get("currency_base").is_none());

@@ -63,7 +63,7 @@ export function useScalesAndLinesMenu(): ReactNode {
   const pressClosedRef = useRef(false);
   const [corner, setCorner] = useState<GearCorner>();
   const [anchor, setAnchor] = useState<PanelAnchor>();
-  const [autoScale, setAutoScale] = useState(false);
+  const [autoScale, setAutoScale] = useState(true);
 
   const close = useCallback(() => {
     openRef.current = false;

@@ -1,12 +1,11 @@
 import type { Candle } from '../../../../shared/bridge/types';
+import type { QuotePrices } from '../quotes/drawnQuote';
 import type { PriceLineController } from '../quotes/priceLineController';
 import type { ChartLiveBars } from './chartLiveBars';
 import type { ChartScalesPresenter } from './chartScalesPresenter';
 
 /** One live quote's prices, and whether the broker clock moved since the chart last drew a quote. */
-export interface LiveQuote {
-  readonly ask: number | undefined;
-  readonly bid: number | undefined;
+export interface LiveQuote extends QuotePrices {
   readonly clockMoved: boolean;
 }
 
@@ -105,8 +104,8 @@ export function createHiddenChartUpdates(
 ): HiddenChartUpdates {
   return new HiddenChartUpdates({
     candle: (candle) => liveBars.update(candle),
-    quote: ({ ask, bid, clockMoved }) => {
-      const priceChanged = priceLines.setBidAsk(ask, bid);
+    quote: ({ ask, bid, last, clockMoved }) => {
+      const priceChanged = priceLines.setBidAsk(ask, bid, last);
       if (priceChanged || clockMoved) {
         scales.syncCountdown();
       }

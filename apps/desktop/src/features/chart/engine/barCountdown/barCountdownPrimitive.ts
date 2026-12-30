@@ -3,7 +3,8 @@ import { palette } from '../../../../shared/theme/palette';
 import { ChartSeriesPrimitive } from '../surface/chartSeriesPrimitive';
 import { BarCountdownClock } from './barCountdownClock';
 import type { BrokerTime } from '../brokerTime/brokerTime';
-import { priceTagHeight, tagStackTops } from '../quotes/tagStack';
+import type { QuoteSide } from '../quotes/drawnQuote';
+import { priceTagHeight, quoteTagTops, type QuoteTagCentres } from '../quotes/tagStack';
 import { axisTagTextColor, paintTag, tagLayout } from '../text/priceTag';
 import { barCountdownDefaultOptions, type BarCountdownOptions, type BarCountdownState } from './barCountdownOptions';
 import { DEFAULT_TIMEFRAME } from '../../../../shared/bridge/timeframes';
@@ -39,14 +40,15 @@ export function rangeLeftText(
 }
 
 /**
- * Counts the current bar down on the price axis, under the Bid label.
+ * Counts the current bar down on the price axis, under the Bid tag, or under the last price tag when
+ * the candles end on the last price.
  *
  * The tag is painted on the transparent overlay axis canvas laid over the library's price axis, so a
  * label that changes every second never invalidates the chart. It is drawn here rather than as a
  * library axis label because the library sizes a label to its text and the chart font is
  * proportional, so the tag changed width as the digits changed. The tag sits one whole tag height
- * under the Bid tag, which is placed by `PriceAxisTagsPrimitive` with the same spacing helpers, and
- * its digits are drawn in fixed cells (see `tagLayout`).
+ * under the tag it hangs from, which `PriceAxisTagsPrimitive` places from the same whole-pixel stack,
+ * and its digits are drawn in fixed cells (see `tagLayout`).
  * The primitive owns no DOM node and runs no per-frame loop of its own.
  *
  * The library has no per-second animation hook, so the overlay repaints only when something asks it
@@ -96,6 +98,8 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     next.barTimeSeconds = state.barTimeSeconds;
     next.anchorPrice = state.anchorPrice;
     next.askPrice = state.askPrice;
+    next.lastPrice = state.lastPrice;
+    next.countdownUnder = state.countdownUnder;
     next.connected = state.connected;
     next.suspended = state.suspended;
     next.newestBarTicks = state.newestBarTicks;
@@ -236,18 +240,35 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     return this.countsDown() ? this.clock.text(symbol, barTimeSeconds, timeframe) : '';
   }
 
-  /** Anchor price to axis coordinate, below which the label is placed. */
+  /** Centre of the tag's box, directly under the tag it hangs from. */
   private coordinate(): number {
-    if (this.series === null) {
-      return NaN;
-    }
-    // Starts exactly where the Bid tag ends, wherever the Bid/Ask tags put it:
-    // both primitives take their tops from the same whole-pixel stack.
-    const { askPrice, anchorPrice } = this.state;
     const height = priceTagHeight(this.labelFontSize());
-    const askY = askPrice === undefined ? null : this.series.priceToCoordinate(askPrice);
-    const bidY = anchorPrice === undefined ? null : this.series.priceToCoordinate(anchorPrice);
-    return tagStackTops(askY, bidY, height).countdown + height / 2;
+    return quoteTagTops(this.tagCentres(), height).countdown + height / 2;
+  }
+
+  /**
+   * Axis coordinates of the quote's three prices, the same centres the price tags take their tops
+   * from, so the countdown lands exactly under the tag it hangs from.
+   */
+  private tagCentres(): QuoteTagCentres {
+    const { askPrice, anchorPrice, lastPrice } = this.state;
+    return {
+      askY: this.coordinateOf(askPrice),
+      bidY: this.coordinateOf(anchorPrice),
+      lastY: this.coordinateOf(lastPrice),
+      countdownUnder: this.countdownUnder(),
+    };
+  }
+
+  /** Which tag the countdown hangs under; the Bid until the owner says the last price. */
+  private countdownUnder(): QuoteSide {
+    return this.state.countdownUnder ?? 'bid';
+  }
+
+  /** Axis coordinate of a price, null while the price is missing or no series is attached. */
+  private coordinateOf(price: number | undefined): number | null {
+    const series = this.series;
+    return price === undefined || series === null ? null : series.priceToCoordinate(price);
   }
 
   private visible(): boolean {

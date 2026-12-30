@@ -465,11 +465,15 @@ Not implemented: break even.
   histogram bars (including the part outside the range, e.g. the down bars left of
   the start line) and on the painted value labels column; with no profile painted
   (previewing, no bins) only the handles and the band select it.
-- Price scale fits on load, then holds until rescaled; axis hover exposes `A`/`L`.
-  Load includes the older pages that fill a pane an opening drew only partly
-  (a short tick or range opening): each refits the scale to the bars on screen
-  until the pane holds no gap or the user presses or wheels on the chart; older
-  pages after that, including range rebuilds, keep the scale where it is.
+- Auto scale is on when a chart opens and fits the visible bars; dragging the
+  price axis, a zoom frame or dragging the chart mostly up or down turns it off,
+  then the scale holds and each load fits it once. Load includes the older pages
+  that fill a pane an opening drew only partly (a short tick or range opening):
+  while auto scale is off, each refits the scale to the bars on screen until the
+  pane holds no gap or the user presses or wheels on the chart; older pages
+  after that, including range rebuilds, keep the scale where it is. Sideways
+  drags leave auto scale on; `A`, a double-click on the axis and Reset chart
+  view turn it on. Axis hover exposes `A`/`L`.
   Every pane has its own `A`/`L` at the foot of its own axis, and the price
   pane's row sits above the indicator panes: the price pane's `L` is the saved
   scale type, while an indicator pane's choices are not saved and last until
@@ -547,9 +551,16 @@ Not implemented: break even.
   loaded (rising and never falling within one fill), a completed fill shows 100%
   for a moment before the bar leaves, and a refused ask or an interval switch
   removes it at once.
-- Countdown uses broker quote time and hides on stale quotes. Bid/Ask labels
-  avoid overlap/axis-width shifts; timeframe buttons share one 44 px width, and
-  a shown tick interval's longer label (`1000T`) widens the whole row together.
+- Countdown uses broker quote time and hides on stale quotes. The last traded price
+  has its own line and tag, separate from Bid and ask: Follow MT5 (the default)
+  draws it while the candles on screen are built from the last price, Always
+  wherever the broker sends one, Hidden never; its colour is its own setting whose
+  default follows the light and dark theme; the countdown sits under the last
+  price's tag while the candles are built from it and it is drawn, else under the
+  Bid's; without a last price from the broker nothing is drawn; orders use the Bid
+  and the Ask whatever is drawn. Bid/Ask labels avoid overlap/axis-width shifts;
+  timeframe buttons share one 44 px width, and a shown tick interval's longer label
+  (`1000T`) widens the whole row together.
 - Live P&L right-aligns within the widest amount observed per position, expanding
   only as needed and resetting on removal; units/RR stay in place. Overlapping
   trading rows spread vertically without connector brackets; close buttons follow
@@ -715,7 +726,9 @@ unticked, the Bid line and tag are drawn on the newest Heikin Ashi close and the
 line and tag the real spread above it, so the pair and the countdown under the Bid tag
 mark the close the axis shows rather than a real price it does not; the series draws no
 last-value label of its own, and the Bid and ask setting still decides which of the lines
-and tags are drawn. Ticked, or on any other style, the pair shows the real quote. These twelve
+and tags are drawn. On a symbol whose candles are built from the last price it is the last
+price that sits on that close, with the Bid and the Ask at their real distance from it.
+Ticked, or on any other style, the pair shows the real quote. These twelve
 are the standard types; the bar style menu offers four chart types beside them: Renko, Line break, Kagi and
 Point & figure. While one of them is chosen the chart's bars are the bricks, lines or
 columns computed in Rust from the broker's bars

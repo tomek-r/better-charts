@@ -382,7 +382,7 @@ async function quotePrices(page: Page) {
 async function expectQuoteOnRealPrices(page: Page): Promise<void> {
   await expect.poll(async () => (await quotePrices(page)).real.bid).toBeDefined();
   const { real, drawn } = await quotePrices(page);
-  expect(drawn).toEqual(real);
+  expect({ bid: drawn.bid, ask: drawn.ask }).toEqual({ bid: real.bid, ask: real.ask });
 }
 
 test('a heikin ashi chart draws the Bid and Ask on its own close while real prices are off the scale', async ({
@@ -487,13 +487,7 @@ test('the baseline turns its fill at the saved share of the visible price range'
 
   await expect.poll(() => basePriceGap(page, BASELINE_LEVEL_PERCENT)).toBeLessThan(BASE_PRICE_TOLERANCE);
 
-  // The price scale holds its fitted range by default; auto scale makes it follow the visible bars.
-  const host = await page.evaluate(() => {
-    const rect = document.querySelector('.chart-host')!.getBoundingClientRect();
-    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-  });
-  await page.mouse.move(host.left + host.width - 20, host.top + host.height / 2);
-  await page.getByRole('button', { name: /^Auto scale/ }).click();
+  // The chart opens with auto scale on, so the scale keeps following the visible bars.
   await expect.poll(() => page.evaluate(() => window.__chartTest!.priceScale().autoScale)).toBe(true);
   await expect.poll(() => basePriceGap(page, BASELINE_LEVEL_PERCENT)).toBeLessThan(BASE_PRICE_TOLERANCE);
 

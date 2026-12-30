@@ -80,11 +80,11 @@ export function createChartSurface(host: HTMLElement): ChartSurface {
       ...rightPriceScale,
       minimumWidth: 70,
       scaleMargins: priceScaleMargins(defaultAppearance),
-      // Auto scale stays off: the range is fitted once per loaded series (see
-      // fitPriceScale) and then holds, so a tick cannot rescale
-      // the pane under the pointer. `A`, a double-click on the axis and dragging
-      // it are the ways back to a fitted range.
-      autoScale: false,
+      // The chart fits the visible bars as it scrolls and as prices move;
+      // dragging the axis or dragging the chart up or down holds the range by
+      // hand. `A`, a double-click on the axis and Reset chart view are the ways
+      // back to a fitted range.
+      autoScale: true,
       // Labels stay on their own price. The library's label alignment splits
       // its labels around the series' last price and pushes overlapping ones
       // apart, and that price alternates between the Bid and the Ask tick — so
