@@ -66,9 +66,12 @@ jobs:
           fi
 
   tauri:
-    name: Changed Tauri lines (report only) (${{ matrix.shard }}/4)
+    name: Changed Tauri lines (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    # All four shards see the same diff, so each computes the same value; the last one to finish writes it.
+    outputs:
+      any: ${{ steps.changed.outputs.any }}
     strategy:
       fail-fast: false
       matrix:
@@ -107,17 +110,43 @@ jobs:
         if: steps.changed.outputs.any
       # Each mutant rebuilds the whole crate, so only the changed lines are mutated, sharded across runners with
       # --in-place so cargo-mutants reuses Swatinem/rust-cache directly without copying the tree, nextest fails fast on
-      # the first catching test, and --lib skips the empty bin/doc-test targets. Survivors do not fail the job: some code
-      # here would start MT5 or scan the machine, which no test may do.
+      # the first catching test, and --lib skips the empty bin/doc-test targets. A single survivor does not fail this
+      # job: some code here would start MT5 or scan the machine, which no test may do. Too large a share of unnoticed
+      # mutants across all four shards fails "Changed Tauri lines: limit".
       - name: Test mutants
         if: steps.changed.outputs.any
         env:
           CARGO_INCREMENTAL: "1"
           NEXTEST_TEST_THREADS: "2"
         run: bash scripts/ci_cargo_mutants.sh -p better-charts --in-place --test-tool nextest --cargo-arg=--lib --timeout 60 --shard "${{ matrix.shard }}/4" --sharding round-robin --in-diff "$RUNNER_TEMP/changed.diff"
+      # The unnoticed share is counted over all four shards together, in one job after them.
+      - uses: actions/upload-artifact@v7
+        if: steps.changed.outputs.any
+        with:
+          name: tauri-mutants-${{ matrix.shard }}
+          path: |
+            target/mutants.out/caught.txt
+            target/mutants.out/missed.txt
+            target/mutants.out/timeout.txt
+          overwrite: true
+          if-no-files-found: ignore
+
+  tauri-limit:
+    name: "Changed Tauri lines: limit"
+    needs: tauri
+    if: needs.tauri.outputs.any == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: tauri-mutants-*
+          path: mutants
+      - name: Check the unnoticed share
+        run: python3 scripts/mutation_limit.py cargo mutants
 
   frontend:
-    name: Changed frontend lines (report only)
+    name: Changed frontend lines
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     defaults:
@@ -153,7 +182,8 @@ jobs:
           restore-keys: |
             stryker-inc-${{ github.event.pull_request.number }}-
             stryker-inc-
-      # Survivors do not fail the job: code that only the browser specs check looks untested here.
+      # A single survivor does not fail this job: code that only the browser specs check looks untested here.
+      # Too large a share of unnoticed mutants fails the last step.
       # Vitest adds a summary for each run it sees on GitHub; with one run per mutant the page exceeds its size limit.
       - name: Test mutants
         if: steps.changed.outputs.any
@@ -165,3 +195,7 @@ jobs:
         with:
           name: frontend-mutation-report
           path: apps/desktop/reports/mutation/mutation.html
+      # The last step, so the report above is uploaded even when the limit fails.
+      - name: Check the unnoticed share
+        if: steps.changed.outputs.any
+        run: python3 ../../scripts/mutation_limit.py stryker reports/mutation/mutation.json
