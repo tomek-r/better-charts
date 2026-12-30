@@ -819,7 +819,10 @@ price lines across the entire chart width carries a position's or order's price 
 whole chart instead of stopping at its label. Order and position alignment puts the labels on the
 left, in the center or on the right of the chart. Reverse position draws a ⇄ chip after a position's
 ✕ and ▾ chips, and the positions card offers the same reversal as a Reverse button beside Close,
-enabled only for the symbol the chart shows.
+enabled only for the symbol the chart shows. While the pointer rests on any of these chips, on an
+order's cancel chip or on a level's remove chip, the chart host carries the native title hint naming
+its action: Close position, Close part of position, Reverse position, Cancel order, Remove stop loss
+or Remove take profit.
 
 One-click trading is one app-wide switch, off by default and fail-closed: only an explicitly stored
 true turns it on. It sits in App settings' Trading tab and in the Chart Settings Trading tab, and
@@ -1269,12 +1272,13 @@ Area, Baseline, High-low) keeps the label colour.
 The chart settings dialog's Status line tab switches the title (name, symbol or both), the market
 status dot, the chart values, the bar change against the previous close, the bar's tick volume,
 the last day change, and the indicator titles, inputs and values, and draws a background behind
-them. The last day change is the last price against the close of the newest loaded bar on an
-earlier broker day, so it is not shown on timeframes above one day or while no earlier day is
-loaded. A tick-built chart (ticks, seconds or range bars) rarely holds a bar of an earlier day, so it
-reads the last daily candle before the newest bar's broker day from MetaTrader 5 instead, once per
-symbol and day; a read MetaTrader 5 refuses or never answers is repeated every
-`initialHistorySyncTimeoutMs` (10 s) until it is answered.
+them, which is on by default and can be switched off on the Status line tab. The last day change
+is the last price against the close of the newest loaded bar on an earlier broker day, so it is
+not shown on timeframes above one day or while no earlier day is loaded. A tick-built chart
+(ticks, seconds or range bars) rarely holds a bar of an earlier day, so it reads the last daily
+candle before the newest bar's broker day from MetaTrader 5 instead, once per symbol and day; a
+read MetaTrader 5 refuses or never answers is repeated every `initialHistorySyncTimeoutMs` (10 s)
+until it is answered.
 
 Under the OHLC line the legend lists one row per price-pane indicator: its short title, its input
 values and each plot's value at the crosshair bar, or at the last bar while the pointer is off the

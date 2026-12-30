@@ -18,6 +18,7 @@ import {
   type ChartPointerRouterDeps,
 } from '../src/features/chart/engine/trading/chartPointerRouter';
 import { lightPalette, setActivePalette } from '../src/shared/theme/palette';
+import { InertResizeObserver } from './helpers/inertResizeObserver';
 
 /** The axis width the fake chart holds, wide enough that no quote tick widens it. */
 const SETTLED_AXIS_WIDTH = 60;
@@ -270,13 +271,6 @@ test('readableLegendValueColor answers repeated ticks the same and follows the a
   setActivePalette('dark');
   expect(readableLegendValueColor(UNREADABLE_ON_WHITE, WHITE_CANVAS, null)).toBe(darkAnswer);
 });
-
-/** jsdom ships no layout observer: the pointer router only watches its host, and no case here resizes it. */
-class InertResizeObserver {
-  observe = (): void => undefined;
-  unobserve = (): void => undefined;
-  disconnect = (): void => undefined;
-}
 
 test('a window blur hides the chart pointer readout and detaching stops it', () => {
   vi.stubGlobal('ResizeObserver', InertResizeObserver);
