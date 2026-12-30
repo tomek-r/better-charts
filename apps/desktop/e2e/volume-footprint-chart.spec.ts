@@ -16,6 +16,7 @@ import type {
 } from '../src/shared/bridge/types';
 import { palette } from '../src/shared/theme/palette';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
+import { chooseBarStyle } from './helpers/barStyleMenu';
 import { observeFillText } from './helpers/canvasText';
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { chooseOption } from './helpers/select';
@@ -357,13 +358,6 @@ const INCOMPLETE_BEFORE_LABEL = chartTimeLabelOf(NEWEST_BAR_OPEN_MS);
 const EXPECTED_NOTICE = `Footprint: incomplete tick data before ${INCOMPLETE_BEFORE_LABEL}`;
 /** The notice the legend shows once the host's read stopped inside the bar before the newest instead. */
 const EARLIER_NOTICE = `Footprint: incomplete tick data before ${chartTimeLabelOf(PREVIOUS_BAR_OPEN_MS)}`;
-
-/** Picks `label` in the chart header's bar type menu. */
-async function chooseBarStyle(page: Page, label: string): Promise<void> {
-  await page.getByRole('button', { name: 'Bar type', exact: true }).click();
-  const menu = page.getByRole('menu', { name: 'Bar type' });
-  await menu.getByRole('menuitemradio', { name: label, exact: true }).click();
-}
 
 /** The settings every `set_chart_footprint` call carried, oldest first, as the stub recorded them. */
 async function footprintSettings(page: Page): Promise<unknown[]> {
