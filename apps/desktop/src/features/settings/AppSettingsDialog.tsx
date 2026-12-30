@@ -10,6 +10,7 @@ import { saveAppSettings } from './appSettingsCommands';
 import { bridgeSettingsIssue } from './bridgeSettingsValidation';
 import { OneClickTradingSection } from './OneClickTradingSection';
 import { AppearanceSettingsSection } from './AppearanceSettingsSection';
+import { ChartTabsSettingsSection } from './ChartTabsSettingsSection';
 import { SettingsCheckboxField, SettingsTextField } from './SettingsTextField';
 import { StoredTicksSection } from './StoredTicksSection';
 import { AboutSettingsPanel } from './about/AboutSettingsPanel';
@@ -296,6 +297,7 @@ export function AppSettingsDialog({
             )}
             {category === 'trading' && <OneClickTradingSection />}
             {category === 'appearance' && <AppearanceSettingsSection />}
+            {category === 'appearance' && <ChartTabsSettingsSection />}
             {category === 'about' && <AboutSettingsPanel />}
             {draft && category === 'mt5Setup' && (
               <>

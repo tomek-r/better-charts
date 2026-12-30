@@ -14,10 +14,15 @@ import { useChartTabActions, useChartTabs } from '../open-charts/chartTabs';
 import { useActiveChart } from '../open-charts/OpenChartsProvider';
 import { useSymbolSearchControls } from '../symbol-search/SymbolSearchProvider';
 import { ChartTab, type ChartTabControls } from './ChartTab';
+import { CloseTabDialog } from './CloseTabDialog';
 import { readTabGeometry } from './tabBarGeometry';
+import { asksBeforeTabClose } from './tabCloseConfirmation';
 import { tabLabel } from './tabLabel';
 import { landingIndexAt, moveTabId } from './tabOrder';
 import { useTabDrag } from './useTabDrag';
+
+/** One entry of the tab list: what its label and the question before closing it are drawn from. */
+type ChartTabEntry = ReturnType<typeof useChartTabs>[number];
 
 function arrowStepOf(key: string): number {
   if (key === 'ArrowLeft') {
@@ -48,6 +53,7 @@ export function ChartTabStrip({ shownTabId, className, windowControls }: ChartTa
   const activeSymbol = liveSymbol || pendingSymbol || activeChart.session.selection.load(accountKey)?.symbol;
   const { openSearch } = useSymbolSearchControls();
   const [renamingTabId, setRenamingTabId] = useState<string | undefined>(undefined);
+  const [closingTabId, setClosingTabId] = useState<string | undefined>(undefined);
   const listRef = useRef<HTMLDivElement | null>(null);
   const tabElements = useRef(new Map<string, HTMLDivElement>());
   const focusAfterMove = useRef<string | undefined>(undefined);
@@ -138,6 +144,10 @@ export function ChartTabStrip({ shownTabId, className, windowControls }: ChartTa
     }
   };
 
+  /** The name a tab reads as, in the list and in the question before it closes. */
+  const labelOf = (tab: ChartTabEntry): string =>
+    tabLabel(tab, tab.groupId === shownTabId ? activeSymbol : undefined, accountKey);
+
   const controlsOf = (groupId: string, index: number): ChartTabControls => ({
     show: () => {
       if (drag.consumeDraggedClick()) {
@@ -145,7 +155,13 @@ export function ChartTabStrip({ shownTabId, className, windowControls }: ChartTa
       }
       tabActions.showTab(groupId);
     },
-    close: () => tabActions.closeTab(groupId),
+    close: () => {
+      if (asksBeforeTabClose()) {
+        setClosingTabId(groupId);
+        return;
+      }
+      tabActions.closeTab(groupId);
+    },
     startRename: () => setRenamingTabId(groupId),
     saveName: (text) => {
       // The field takes only a name that fits.
@@ -168,13 +184,16 @@ export function ChartTabStrip({ shownTabId, className, windowControls }: ChartTa
       tabElements.current.set(groupId, element);
     };
 
+  // A tab that left the list meanwhile takes its question with it.
+  const closingTab = tabs.find((tab) => tab.groupId === closingTabId);
+
   return (
     <div className={className} data-tauri-drag-region="">
       <div ref={listRef} className="chart-tab-list" role="tablist" aria-label="Chart tabs">
         {tabs.map((tab, index) => (
           <ChartTab
             key={tab.groupId}
-            label={tabLabel(tab, tab.groupId === shownTabId ? activeSymbol : undefined, accountKey)}
+            label={labelOf(tab)}
             shown={tab.groupId === shownTabId}
             closeShown={tabs.length > 1}
             editedName={tab.groupId === renamingTabId ? (tab.name ?? '') : undefined}
@@ -192,6 +211,18 @@ export function ChartTabStrip({ shownTabId, className, windowControls }: ChartTa
       </button>
       <div className="chart-tab-drag-spacer" data-tauri-drag-region="" />
       {windowControls}
+      {closingTab === undefined ? null : (
+        <CloseTabDialog
+          key={closingTab.groupId}
+          label={labelOf(closingTab)}
+          onConfirm={() => {
+            // The tab leaves the list, so the dialog unmounts without its dismissal ever running.
+            tabActions.closeTab(closingTab.groupId);
+            setClosingTabId(undefined);
+          }}
+          onDismiss={() => setClosingTabId(undefined)}
+        />
+      )}
     </div>
   );
 }

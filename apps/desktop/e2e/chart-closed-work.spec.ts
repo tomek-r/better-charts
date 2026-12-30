@@ -10,7 +10,7 @@ import {
   EURUSD_CHART_ID,
   GBPUSD_CHART_ID,
   chartTab,
-  closeTabButton,
+  closeTab,
   openThreeTabs,
   pickInSearch,
 } from './helpers/chartTabsPage';
@@ -124,7 +124,7 @@ async function expectNewEmptyChart(page: Page): Promise<void> {
 
 async function closeGbpUsdTab(page: Page): Promise<void> {
   await chartTab(page, EURUSD).click();
-  await closeTabButton(page, GBPUSD).click();
+  await closeTab(page, GBPUSD);
   await expect(chartTab(page, GBPUSD)).toHaveCount(0);
 }
 
@@ -198,7 +198,7 @@ test('a chart with its own drawing keeps it and takes nothing from a closed char
   const newChartDrawingIds = await storedDrawingIds(page, newChartId);
   expect(newChartDrawingIds).toHaveLength(ONE_DRAWING);
 
-  await closeTabButton(page, GBPUSD).first().click();
+  await closeTab(page, GBPUSD);
   await expect(chartTab(page, GBPUSD)).toHaveCount(1);
 
   await page.reload();

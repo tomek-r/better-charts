@@ -13,7 +13,7 @@ import {
   USDJPY_GROUP_ID,
   USDJPY_SECOND_CHART_ID,
   chartTab,
-  closeTabButton,
+  closeTab,
   openThreeTabs,
   pickInSearch,
 } from './helpers/chartTabsPage';
@@ -299,7 +299,7 @@ test('an accepted order check and its send button are gone after a switch', asyn
 
 test('closing the tab on screen clears a staged buy', async ({ page }) => {
   await openStagedBuy(page);
-  await closeTabButton(page, EURUSD_TAB).click();
+  await closeTab(page, EURUSD_TAB);
   await expectOrderCleared(page);
   await expectOrderNotDispatched(page);
 });

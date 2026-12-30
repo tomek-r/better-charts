@@ -5,7 +5,7 @@ import {
   USDJPY_FIRST_CHART_ID,
   USDJPY_SECOND_CHART_ID,
   chartTab,
-  closeTabButton,
+  closeTab,
   openThreeTabs,
   tabLabels,
 } from './helpers/chartTabsPage';
@@ -119,7 +119,7 @@ test('removes the saved bars of a closed tab', async ({ page }) => {
   const labels = await tabLabels(page);
   await chartTab(page, labels[USDJPY_TAB_INDEX]).click();
   await Promise.all(usdjpyChartIds.map((chartId) => landedSavedEntry(page, chartId)));
-  await closeTabButton(page, labels[USDJPY_TAB_INDEX]).click();
+  await closeTab(page, labels[USDJPY_TAB_INDEX]);
   for (const chartId of usdjpyChartIds) {
     await expect.poll(() => savedEntry(page, chartId)).toBeUndefined();
   }
