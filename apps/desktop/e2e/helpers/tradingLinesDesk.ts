@@ -12,7 +12,9 @@ import { tradingPortfolio } from './tradingPortfolio';
 /** Where the chart draws the chips and lines a desk with one position and one pending order trades against. */
 interface TradingLineGeometry {
   readonly posCloses: Array<{ id: string; x: number; y: number; r: number }>;
+  readonly posReverses: Array<{ id: string; x: number; y: number; r: number }>;
   readonly orderCancels: Array<{ id: string; x: number; y: number; r: number }>;
+  readonly slClears: Array<{ id: string; x: number; y: number; r: number }>;
   readonly slLines: Array<{ id: string; y: number }>;
 }
 

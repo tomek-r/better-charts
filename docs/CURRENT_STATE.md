@@ -806,7 +806,10 @@ price lines across the entire chart width carries a position's or order's price 
 whole chart instead of stopping at its label. Order and position alignment puts the labels on the
 left, in the center or on the right of the chart. Reverse position draws a ⇄ chip after a position's
 ✕ and ▾ chips, and the positions card offers the same reversal as a Reverse button beside Close,
-enabled only for the symbol the chart shows.
+enabled only for the symbol the chart shows. While the pointer rests on any of these chips, on an
+order's cancel chip or on a level's remove chip, the chart host carries the native title hint naming
+its action: Close position, Close part of position, Reverse position, Cancel order, Remove stop loss
+or Remove take profit.
 
 One-click trading is one app-wide switch, off by default and fail-closed: only an explicitly stored
 true turns it on. It sits in App settings' Trading tab and in the Chart Settings Trading tab, and
