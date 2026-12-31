@@ -94,7 +94,7 @@ test('a default chart keeps the scale modes, the countdown, the quote and the la
       scaleModeButtons: 'mouseOver',
       countdownVisible: true,
       bidAsk: { linesVisible: true, labelsVisible: true, bid: palette.down, ask: palette.up },
-      lastPrice: { visible: false, color: palette.textTertiary },
+      lastPrice: { lineVisible: false, labelVisible: false, color: palette.textTertiary },
       timeLabels: { dayOfWeek: true, dateFormat: 'dayMonthYear', hourFormat: 'h24' },
       invertScale: false,
       priceScaleMode: 'regular',
