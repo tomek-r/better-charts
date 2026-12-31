@@ -110,11 +110,11 @@ for (const dismissal of DISMISSALS) {
   });
 }
 
-test('Escape dismisses the dialog through its cancel callback without starting the exit', () => {
+test('Escape closes the dialog through the same exit as its buttons, without enabling one-click trading', () => {
   const owner = renderDialog();
 
   fireEvent.keyDown(window, { key: 'Escape' });
 
   expect(owner.calls).toEqual(['cancel']);
-  expect(backdropClass()).toBe(BACKDROP);
+  expect(backdropClass()).toBe(BACKDROP_CLOSING);
 });

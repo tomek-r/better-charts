@@ -22,9 +22,19 @@ const DRAG_BEYOND_NARROWING = 300;
 const NARROW_VIEWPORT_WIDTH = 320;
 /** The least of a panel's width a drag leaves inside the viewport (see useDraggablePanel). */
 const MIN_PANEL_VISIBLE_PX = 48;
+/** The title size every dialog shares, compact and scrollable alike (see .modal-dialog-title). */
+const DIALOG_TITLE_SIZE = '25px';
+
+/** The modal harnesses the e2e page can mount. */
+type HarnessMount = 'mountModalDialogHarness' | 'mountScrollableModalHarness';
+
+const GENERIC_MODAL = { mount: 'mountModalDialogHarness', name: 'Generic modal' } as const;
+const SCROLLABLE_MODAL = { mount: 'mountScrollableModalHarness', name: 'Scrollable modal' } as const;
+/** The two harness dialogs whose title size the tests compare. */
+const HARNESS_DIALOGS = [GENERIC_MODAL, SCROLLABLE_MODAL] as const;
 
 /** Loads the harness page, mounts a modal harness and returns its opener. */
-async function mountHarness(page: Page, mount: 'mountModalDialogHarness' | 'mountScrollableModalHarness') {
+async function mountHarness(page: Page, mount: HarnessMount) {
   await gotoHarness(page);
   await page.evaluate(async (name) => {
     const harness = await (window as unknown as HarnessWindow).__E2E_HARNESS__.modalDialog();
@@ -33,13 +43,18 @@ async function mountHarness(page: Page, mount: 'mountModalDialogHarness' | 'moun
   return page.getByTestId('open-modal');
 }
 
-/** Opens the harness's two-action modal and returns its dialog. */
-async function openGenericModal(page: Page): Promise<Locator> {
-  const opener = await mountHarness(page, 'mountModalDialogHarness');
+/** Mounts one harness dialog, opens it and returns it once visible. */
+async function openDialog(page: Page, mount: HarnessMount, name: string): Promise<Locator> {
+  const opener = await mountHarness(page, mount);
   await opener.click();
-  const dialog = page.getByRole('dialog', { name: 'Generic modal' });
+  const dialog = page.getByRole('dialog', { name });
   await expect(dialog).toBeVisible();
   return dialog;
+}
+
+/** Opens the harness's two-action modal and returns its dialog. */
+function openGenericModal(page: Page): Promise<Locator> {
+  return openDialog(page, GENERIC_MODAL.mount, GENERIC_MODAL.name);
 }
 
 /** Closes the modal with `dismiss` and asserts the backdrop runs the exit animation before the dialog goes. */
@@ -168,6 +183,31 @@ test('a click inside the panel keeps the modal', async ({ page }) => {
   await dialog.getByRole('heading').click();
 
   await expect(dialog).toBeVisible();
+});
+
+test('a compact dialog divides its header from the body with a divider that spans the panel', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const dialog = await openGenericModal(page);
+  const header = dialog.locator(HEADER_SELECTOR);
+
+  expect(await header.evaluate((element) => getComputedStyle(element).borderBottomWidth)).toBe('1px');
+
+  const panelBox = await dialog.boundingBox();
+  const headerBox = await header.boundingBox();
+  if (panelBox === null || headerBox === null) {
+    throw new Error('The modal panel or its header is not laid out.');
+  }
+  // The panel's own 1px border on each side: the divider runs from one inner edge to the other.
+  expect(headerBox.x).toBeCloseTo(panelBox.x + 1, 0);
+  expect(headerBox.width).toBeCloseTo(panelBox.width - 2, 0);
+});
+
+test('a compact and a scrollable dialog show their title at the same size', async ({ page }) => {
+  for (const { mount, name } of HARNESS_DIALOGS) {
+    const dialog = await openDialog(page, mount, name);
+    const fontSize = await dialog.getByRole('heading').evaluate((element) => getComputedStyle(element).fontSize);
+    expect(fontSize, `${name} title size`).toBe(DIALOG_TITLE_SIZE);
+  }
 });
 
 test('dragging the header moves the panel by the drag and keeps the modal open', async ({ page }) => {
