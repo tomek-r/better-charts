@@ -1,7 +1,7 @@
 import { setAsksBeforeTabClose, useAsksBeforeTabClose } from '../chart-tabs/tabCloseConfirmation';
 import { SettingsCheckboxField } from './SettingsTextField';
 
-/** App Settings -> Appearance: the switch that asks before a chart tab closes. */
+/** App Settings -> Tabs: the switch that asks before a chart tab closes. */
 export function ChartTabsSettingsSection() {
   const asks = useAsksBeforeTabClose();
 
