@@ -84,6 +84,17 @@ export function marketStatusOf({ bridgeState, session, shownSymbol, lastQuoteMs 
   return !session.isOpen || isStaleMarketQuote(session, lastQuoteMs) ? 'closed' : 'open';
 }
 
+/** The open market's own symbol and server time while `status` is open, which the countdown counts from. */
+export function openMarketClockOf(
+  status: MarketStatus,
+  session: MarketSessionStatus | undefined,
+): { symbol: string; timeMs: number } | undefined {
+  if (status !== 'open' || session === undefined) {
+    return undefined;
+  }
+  return { symbol: session.symbol, timeMs: session.serverTimeMs };
+}
+
 /** The dot's tooltip and screen-reader label: open, closed, or why the status is unknown. */
 export function marketStatusLabel({ status, bridgeState, staleQuote }: MarketStatusLabelInput): string {
   if (status === 'closed' && staleQuote) {
