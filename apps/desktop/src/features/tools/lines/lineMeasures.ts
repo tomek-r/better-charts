@@ -2,6 +2,7 @@ import { quoteDigits } from '../../../shared/format';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { ChartToolHost } from '../../chart/engine/tools/toolContract';
 import { fractionalSlotOf } from '../geometry/anchorPoint';
+import { instrumentTickSizeOf } from '../geometry/instrumentTickSize';
 import type { GeometricDrawingContext } from '../geometry/pointDrawingTool';
 import type { TwoPointLineGeometry } from './linePluginFactory';
 import { readSwitch } from './lineSettings';
@@ -12,8 +13,8 @@ import {
   joinText,
   pairText,
   percentText,
-  pipsText,
   priceChangeText,
+  ticksText,
 } from './lineStats';
 
 /**
@@ -27,7 +28,7 @@ import {
 export interface PriceChangeSwitches {
   readonly priceRange: string;
   readonly percentRange: string;
-  readonly pipsRange: string;
+  readonly ticksRange: string;
 }
 
 /** The switch ids the time span row reads: one per part of the row. */
@@ -46,16 +47,16 @@ export interface LineMeasureSwitches extends PriceChangeSwitches, TimeSpanSwitch
 export interface LineMeasureTexts {
   readonly price: string;
   readonly percent: string;
-  readonly pips: string;
+  readonly ticks: string;
   readonly bars: string;
   readonly duration: string;
   readonly distance: string;
   readonly angle: string;
 }
 
-/** The price change a card's first row opens with: the change and its percentage, then its pips. */
-export function priceChangeRowOf({ price, percent, pips }: PriceChangeTexts): string {
-  return joinText([pairText(price, percent), pips]);
+/** The price change a card's first row opens with: the change and its percentage, then its ticks. */
+export function priceChangeRowOf({ price, percent, ticks }: PriceChangeTexts): string {
+  return joinText([pairText(price, percent), ticks]);
 }
 
 /** Every measure the card's switches leave on, read from the drawing the card belongs to. */
@@ -73,7 +74,7 @@ export function lineMeasureTextsOf(
 }
 
 /** The three texts of the price change row. */
-export type PriceChangeTexts = Pick<LineMeasureTexts, 'price' | 'percent' | 'pips'>;
+export type PriceChangeTexts = Pick<LineMeasureTexts, 'price' | 'percent' | 'ticks'>;
 
 /** The two texts of the time span row. */
 export type TimeSpanTexts = Pick<LineMeasureTexts, 'bars' | 'duration'>;
@@ -82,17 +83,20 @@ export type TimeSpanTexts = Pick<LineMeasureTexts, 'bars' | 'duration'>;
 const DEFAULT_PRICE_DIGITS = 2;
 
 /** What a drawing whose anchors hold no prices writes in its price row: nothing at all. */
-const NO_PRICE_CHANGE: PriceChangeTexts = { price: '', percent: '', pips: '' };
+const NO_PRICE_CHANGE: PriceChangeTexts = { price: '', percent: '', ticks: '' };
 
 /** What a drawing whose anchors hold no instants writes in its span row: nothing at all. */
 const NO_TIME_SPAN: TimeSpanTexts = { bars: '', duration: '' };
 
-/** The price change between the line's anchors, with the price it started from and the decimals it reads in. */
+/**
+ * The price change between the line's anchors, with the price it started from, the decimals it reads in and
+ * the tick size its ticks count in.
+ */
 interface PriceChange {
   readonly price: number;
   readonly fromPrice: number;
   readonly priceDigits: number | undefined;
-  readonly pipsDigits: number | undefined;
+  readonly tickSize: number | undefined;
 }
 
 /** The two instants the line spans. */
@@ -110,7 +114,7 @@ export function priceChangeTextsOf(context: GeometricDrawingContext, switches: P
   return {
     price: priceTextOf(context.settings, switches, change),
     percent: percentTextOf(context.settings, switches, change),
-    pips: pipsTextOf(context.settings, switches, change),
+    ticks: ticksTextOf(context.settings, switches, change),
   };
 }
 
@@ -126,7 +130,7 @@ export function timeSpanTextsOf(context: GeometricDrawingContext, switches: Time
   };
 }
 
-/** The price change the line spans, and the decimals the pane's quotes read in. */
+/** The price change the line spans, with the digits it reads in and the tick size its ticks count in. */
 function priceChangeOf(context: GeometricDrawingContext): PriceChange | null {
   const [first, second] = context.anchors;
   if (first === undefined || second === undefined || !('price' in first) || !('price' in second)) {
@@ -135,21 +139,28 @@ function priceChangeOf(context: GeometricDrawingContext): PriceChange | null {
   return {
     price: second.price - first.price,
     fromPrice: first.price,
-    ...priceDigitsOf(context.host),
+    ...priceUnitsOf(context.host),
   };
 }
 
 /**
- * The decimals a price change reads with: an indicator pane's own, and none for the pips, because a pip is
- * a step of the quote; on the price pane both read with the quote's decimals.
+ * The decimals a price change reads with and the tick size its ticks count in: an indicator pane has its own
+ * decimals and no ticks, because a tick is a step of the symbol's price; the price pane reads with the quote's
+ * decimals and counts in the symbol's tick size, and in one unit of the quote's last decimal while the symbol
+ * names none.
  */
-function priceDigitsOf(host: ChartToolHost): Pick<PriceChange, 'priceDigits' | 'pipsDigits'> {
+function priceUnitsOf(host: ChartToolHost): Pick<PriceChange, 'priceDigits' | 'tickSize'> {
   const ownDigits = host.panes?.ownDigits();
   if (ownDigits !== undefined) {
-    return { priceDigits: ownDigits, pipsDigits: undefined };
+    return { priceDigits: ownDigits, tickSize: undefined };
   }
-  const quote = quoteDigitsOf(host);
-  return { priceDigits: quote, pipsDigits: quote };
+  const digits = quoteDigitsOf(host);
+  return { priceDigits: digits, tickSize: instrumentTickSizeOf(host) ?? lastDecimalUnitOf(digits) };
+}
+
+/** One unit of a quote's last decimal, or undefined while the quote's decimals are unknown. */
+function lastDecimalUnitOf(digits: number | undefined): number | undefined {
+  return digits === undefined ? undefined : 10 ** -digits;
 }
 
 /** The decimals the app's own quote presentation implies, if a quote has arrived. */
@@ -174,13 +185,13 @@ function percentTextOf(settings: SettingValues, switches: PriceChangeSwitches, c
   return percentText(change.price, change.fromPrice);
 }
 
-/** The pips part of the price change row, and nothing while its switch is off or the quote's decimals are unknown. */
-function pipsTextOf(settings: SettingValues, switches: PriceChangeSwitches, change: PriceChange): string {
-  const digits = change.pipsDigits;
-  if (!readSwitch(settings, switches.pipsRange) || digits === undefined) {
+/** The ticks part of the price change row, and nothing while its switch is off or the tick size is unknown. */
+function ticksTextOf(settings: SettingValues, switches: PriceChangeSwitches, change: PriceChange): string {
+  const tickSize = change.tickSize;
+  if (!readSwitch(settings, switches.ticksRange) || tickSize === undefined) {
     return '';
   }
-  return pipsText(change.price, digits);
+  return ticksText(change.price, tickSize);
 }
 
 /** The two instants the line spans, or undefined while its anchors do not both hold one. */

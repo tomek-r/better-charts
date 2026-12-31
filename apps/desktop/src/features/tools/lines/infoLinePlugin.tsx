@@ -7,7 +7,6 @@ import {
   LINE_ICON_FRAME,
   STATS_DATE_TIME_RANGE_INPUT_ID,
   STATS_PERCENT_RANGE_INPUT_ID,
-  STATS_PIPS_RANGE_INPUT_ID,
   statsInputs,
   type StatsInputDefaults,
 } from './lineSettings';
@@ -32,7 +31,6 @@ const INFO_LINE_STATS_DEFAULTS: StatsInputDefaults = {
  */
 const RENAMED_MEASURE_IDS: ReadonlyArray<readonly [storedId: string, currentId: string]> = [
   ['showPercentRange', STATS_PERCENT_RANGE_INPUT_ID],
-  ['showPipsRange', STATS_PIPS_RANGE_INPUT_ID],
   ['showDateRange', STATS_DATE_TIME_RANGE_INPUT_ID],
 ];
 

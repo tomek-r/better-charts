@@ -12,6 +12,7 @@ import { ChartScalesPresenter } from './chartScalesPresenter';
 import { ChartAppearanceController } from './chartAppearanceController';
 import type { ChartStatusLine } from '../legend/chartStatusLine';
 import type { MarketStatus } from '../legend/marketStatus';
+import type { BrokerQuote } from '../brokerTime/brokerTime';
 import { PriceAxisTagsPrimitive } from '../quotes/priceAxisTagsPrimitive';
 import { PriceScaleController, type PriceScaleState } from '../priceScale/priceScaleController';
 import { BarSeriesController } from '../bars/barSeriesController';
@@ -484,6 +485,8 @@ export class ChartController {
     this.readouts.setQuoteClock(quote);
     this.scales.syncCountdown();
   }
+  /** Hands the open market's server time to the countdown clock, which syncs the tag itself. */
+  setOpenMarketClock = (clock: BrokerQuote | undefined): void => this.readouts.setOpenMarketClock(clock);
   setCountdownPending = (pending: boolean): void => this.readouts.setCountdownPending(pending);
   visibleRange = (): { from: number; to: number } | null => this.view.visibleRange();
   diagnosticViewport = (): DiagnosticViewport => this.view.diagnosticViewport();

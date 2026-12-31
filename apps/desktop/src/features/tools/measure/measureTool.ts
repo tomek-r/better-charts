@@ -17,8 +17,8 @@ import {
   showBarsRange,
   showDateTimeRange,
   showPercentRange,
-  showPipsRange,
   showPriceRange,
+  showTicksRange,
   showVolume,
 } from '../measurers/rangeMeasures';
 import { RANGE_BACKGROUND_STYLE_ID, RANGE_LINE_STYLE_ID } from '../measurers/rangeSettings';
@@ -267,13 +267,13 @@ function fillStyleSettings(id: string, style: FillDrawStyle): SettingValues {
   };
 }
 
-/** Every measure a measurement lists, but for the pips and the volume an indicator's own pane cannot read. */
+/** Every measure a measurement lists, but for the ticks and the volume an indicator's own pane cannot read. */
 function measureSwitchesOf(pane: DrawingPaneId): SettingValues {
   const onPricePane = pane === PRICE_PANE;
   return {
     [showPriceRange]: true,
     [showPercentRange]: true,
-    [showPipsRange]: onPricePane,
+    [showTicksRange]: onPricePane,
     [showBarsRange]: true,
     [showDateTimeRange]: true,
     [showVolume]: onPricePane,

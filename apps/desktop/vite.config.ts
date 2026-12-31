@@ -55,6 +55,8 @@ export default defineConfig({
   envPrefix: ['VITE_', 'TAURI_'],
   // Emitted file names carry only a content hash, never a component or module name.
   build: {
+    // Specs assert CSS values as written, so the E2E bundle keeps the CSS unminified.
+    ...(isE2eBundle ? { cssMinify: false } : {}),
     rolldownOptions: {
       ...(isE2eBundle
         ? {

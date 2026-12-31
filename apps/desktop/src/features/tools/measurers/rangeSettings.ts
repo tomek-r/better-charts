@@ -23,8 +23,8 @@ import {
   showBarsRange,
   showDateTimeRange,
   showPercentRange,
-  showPipsRange,
   showPriceRange,
+  showTicksRange,
   showVolume,
 } from './rangeMeasures';
 
@@ -71,11 +71,11 @@ export interface RangeMeasure {
   readonly title: string;
 }
 
-/** The measures a price range shows: how far the price moved, and the same move in percent and in pips. */
+/** The measures a price range shows: how far the price moved, and the same move in percent and in ticks. */
 export const PRICE_RANGE_MEASURES: readonly RangeMeasure[] = [
   { id: showPriceRange, title: 'Price change' },
   { id: showPercentRange, title: 'Percent change' },
-  { id: showPipsRange, title: 'Pips' },
+  { id: showTicksRange, title: 'Ticks' },
 ];
 
 /** The measures a date range shows: the bars and the time it spans, then the tick volume of those bars. */
