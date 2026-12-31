@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './helpers/panel';
+import { searchAndPickNas100 } from './helpers/panel';
 import { brokerSymbolFixture, gotoWithStub, pushEvent } from './helpers/tauriStub';
 
 const timeframeGroup = (page: Page) => page.getByRole('group', { name: 'Chart timeframe' });
@@ -101,9 +101,7 @@ test('symbol selection hides the previous description while loading and shows th
   await pushEvent(page, 'symbol-info', brokerSymbolFixture('EURUSD', 'Euro vs US Dollar'));
   await expect(page.locator('.chart-symbol-description')).toHaveText('Euro vs US Dollar');
 
-  const { dialog, input } = await openSymbolSearch(page);
-  await answerSymbolSearch(page, input, 'NAS100', [brokerSymbolFixture('NAS100', 'US Tech 100')]);
-  await chooseSearchResult(dialog, 'NAS100');
+  await searchAndPickNas100(page);
   await expect(page.locator('.chart-heading h1')).toHaveText('Loading symbol…');
   await expect(page.locator('.chart-symbol-description')).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Chart timeframe' }).getByRole('button').first()).toBeDisabled();

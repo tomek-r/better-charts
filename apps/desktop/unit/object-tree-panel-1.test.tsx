@@ -2,10 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, test } from 'vitest';
-import { BridgeSessionScope } from '../src/features/bridge/BridgeSessionProvider';
 import type { BridgeSession } from '../src/features/bridge/bridgeSession';
-import { ChartWorkspaceScope } from '../src/features/chart/ChartWorkspaceProvider';
-import { ChartSettingsScope } from '../src/features/chart/chartSettings/ChartSettingsProvider';
 import { DEFAULT_CHART_SETTINGS, withIndicators } from '../src/features/chart/chartSettings/chartSettings';
 import {
   createChartSettingsRecord,
@@ -23,10 +20,10 @@ import { IndicatorSettingsProvider } from '../src/features/indicators/IndicatorS
 import { IndicatorActionsMenuProvider } from '../src/features/indicators/indicatorActionsMenu/IndicatorActionsMenuProvider';
 import { ObjectTreePanel } from '../src/features/object-tree/ObjectTreePanel';
 import { DrawingSettingsProvider } from '../src/features/tools/drawingSettings/DrawingSettingsProvider';
-import { createLockStore, LockContext, type LockSettingsStore } from '../src/features/tools/lock/lockSettings';
-import { ErrorNotificationsProvider } from '../src/shared/ui/notification/ErrorNotifications';
+import { createLockStore, type LockSettingsStore } from '../src/features/tools/lock/lockSettings';
 import { onlyDrawingCommands } from './helpers/chartDrawingCommands';
 import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
+import { ObjectTreeScopes } from './helpers/objectTreeScopes';
 
 /** The id both fixture drawings carry, so only the tool half of a drawing's id tells them apart. */
 const SHARED_DRAWING_ID = 'shared';
@@ -159,24 +156,19 @@ interface PanelProvidersProps {
   readonly children: ReactNode;
 }
 
-/** The providers the object tree stands under in the app: one chart, its settings, its lock and its dialogs. */
+/**
+ * The providers of the tree's own features, inside the scopes the app mounts: the indicator settings, their actions
+ * menu and the drawing settings.
+ */
 function PanelProviders({ workspace, session, settingsRecord, lockStore, children }: PanelProvidersProps) {
   return (
-    <ErrorNotificationsProvider>
-      <ChartWorkspaceScope workspace={workspace}>
-        <BridgeSessionScope session={session}>
-          <ChartSettingsScope record={settingsRecord}>
-            <LockContext value={lockStore}>
-              <IndicatorSettingsProvider>
-                <IndicatorActionsMenuProvider>
-                  <DrawingSettingsProvider>{children}</DrawingSettingsProvider>
-                </IndicatorActionsMenuProvider>
-              </IndicatorSettingsProvider>
-            </LockContext>
-          </ChartSettingsScope>
-        </BridgeSessionScope>
-      </ChartWorkspaceScope>
-    </ErrorNotificationsProvider>
+    <ObjectTreeScopes workspace={workspace} session={session} settingsRecord={settingsRecord} lockStore={lockStore}>
+      <IndicatorSettingsProvider>
+        <IndicatorActionsMenuProvider>
+          <DrawingSettingsProvider>{children}</DrawingSettingsProvider>
+        </IndicatorActionsMenuProvider>
+      </IndicatorSettingsProvider>
+    </ObjectTreeScopes>
   );
 }
 

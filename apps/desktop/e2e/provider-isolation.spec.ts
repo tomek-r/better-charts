@@ -49,14 +49,19 @@ async function expectActionRerender(page: Page, action: Locator, button: string,
   expect((await probeCounts(page))['ticket-action']).toBeGreaterThan(0);
 }
 
+/** Clicks the harness button `button`, then checks that the market consumer shows `quote`. */
+async function clickAndExpectMarketQuote(page: Page, button: string, quote: string): Promise<void> {
+  await page.getByRole('button', { name: button }).click();
+  await expect(page.getByTestId('probe-market')).toHaveText(quote);
+}
+
 async function probeCounts(page: Page): Promise<ProbeCounts> {
   return page.evaluate(() => (window as unknown as { __providerProbeCounts: ProbeCounts }).__providerProbeCounts);
 }
 
 test('quote updates rerender market and ticket consumers without waking unrelated domains', async ({ page }) => {
   await mountHarness(page);
-  await page.getByRole('button', { name: 'Update quote' }).click();
-  await expect(page.getByTestId('probe-market')).toHaveText('1.0852');
+  await clickAndExpectMarketQuote(page, 'Update quote', '1.0852');
 
   const counts = await probeCounts(page);
   expect(counts.market).toBeGreaterThan(0);
@@ -323,11 +328,9 @@ test('extra settings changes stay local to settings and preserve selection when 
 
 test('moving quotes keep unchanged sizing, exits and review action consumers idle', async ({ page }) => {
   await mountHarness(page);
-  await page.getByRole('button', { name: 'Update quote' }).click();
-  await expect(page.getByTestId('probe-market')).toHaveText('1.0852');
+  await clickAndExpectMarketQuote(page, 'Update quote', '1.0852');
   await resetProbeCounts(page);
-  await page.getByRole('button', { name: 'Move quote' }).click();
-  await expect(page.getByTestId('probe-market')).toHaveText('1.08530');
+  await clickAndExpectMarketQuote(page, 'Move quote', '1.08530');
   const counts = await probeCounts(page);
   expect(counts['ticket-quotes']).toBeGreaterThan(0);
   expect(counts['ticket-sizing'] ?? 0).toBe(0);

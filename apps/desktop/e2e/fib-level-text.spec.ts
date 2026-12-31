@@ -57,6 +57,13 @@ async function placeRetracementAndWriteLevelText(page: Page, levelText: string):
   return editor;
 }
 
+/** Writes a level text on the pane and commits it with Enter, which closes the in-place editor. */
+async function commitLevelTextOnPane(page: Page, levelText: string): Promise<void> {
+  const editor = await placeRetracementAndWriteLevelText(page, levelText);
+  await page.keyboard.press('Enter');
+  await expect(editor).toBeHidden();
+}
+
 /** The level text the stored drawing holds, empty while it holds none. */
 async function savedLevelText(page: Page): Promise<string> {
   const [retracement] = await savedDrawings(page);
@@ -101,17 +108,13 @@ async function headerPoint(page: Page): Promise<{ x: number; y: number }> {
 }
 
 test('a level text typed on the pane is stored on the drawing', async ({ page }) => {
-  const editor = await placeRetracementAndWriteLevelText(page, ENTRY_TEXT);
-  await page.keyboard.press('Enter');
+  await commitLevelTextOnPane(page, ENTRY_TEXT);
 
-  await expect(editor).toBeHidden();
   await expectSavedLevelText(page, ENTRY_TEXT);
 });
 
 test('the Style tab shows the text written on the pane and stores the one it fills in', async ({ page }) => {
-  const editor = await placeRetracementAndWriteLevelText(page, ENTRY_TEXT);
-  await page.keyboard.press('Enter');
-  await expect(editor).toBeHidden();
+  await commitLevelTextOnPane(page, ENTRY_TEXT);
 
   await drawingToolbar(page).getByRole('button', { name: SETTINGS_BUTTON_NAME }).click();
   await page.getByRole('tab', { name: STYLE_TAB_NAME, exact: true }).click();

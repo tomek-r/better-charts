@@ -779,6 +779,16 @@ function boxMargins(layout: FootprintSummaryLayout | null, style: FootprintTextS
   return { left: blockLeft - box.left, right: box.left + box.width - blockRight };
 }
 
+/**
+ * The block of a box's lines stands centred in it: its two margins alike, measured in the face the lines are drawn
+ * in at `style`'s size, and the left one holding the box's padding.
+ */
+function expectBoxBlockCentred(layout: FootprintSummaryLayout | null, style: FootprintTextStyle): void {
+  const margins = boxMargins(layout, style);
+  expect(margins.left).toBeCloseTo(margins.right, 5);
+  expect(margins.left).toBeGreaterThanOrEqual(SUMMARY_PADDING);
+}
+
 /** How far the two margins a box's block leaves it may differ, in css px: one device pixel on a one-to-one screen. */
 const MARGIN_TOLERANCE = 1;
 
@@ -996,9 +1006,7 @@ test('a one-column bar at the owner size writes both of its summary lines, centr
     expect(marks.map((text) => text.text)).toEqual(['Delta', deltaText, 'Total', totalText]);
     expect(marks[0].x).toBe(marks[2].x);
     expect(marks[1].x).toBe(marks[3].x);
-    const margins = boxMargins(layout, style);
-    expect(margins.left).toBeCloseTo(margins.right, 5);
-    expect(margins.left).toBeGreaterThanOrEqual(SUMMARY_PADDING);
+    expectBoxBlockCentred(layout, style);
   }
 });
 
@@ -1027,9 +1035,7 @@ test('a one-column box keeps only the summary line it has room for, and centres 
 
   expect(marks.map((text) => text.text)).toEqual(['Delta', '820']);
   expect(summaryBoxOf(layout).box.width).toBe(85);
-  const margins = boxMargins(layout, style);
-  expect(margins.left).toBeCloseTo(margins.right, 5);
-  expect(margins.left).toBeGreaterThanOrEqual(SUMMARY_PADDING);
+  expectBoxBlockCentred(layout, style);
 });
 
 test('a one-column box grows past its column into the slot, keeping its padding on both sides', () => {

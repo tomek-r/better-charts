@@ -225,9 +225,7 @@ test('the chart clears the strip when closed and the open drawer when open', asy
   await gotoWithStub(page);
   await expect.poll(() => chartGapTo(page, page.locator(SIDE_DRAWER_STRIP))).toBeGreaterThan(0);
 
-  await stripButton(page, OBJECT_TREE_LABEL).click();
-  const objectTreeDrawer = page.locator(OBJECT_TREE_DRAWER);
-  await expect(objectTreeDrawer).toBeVisible();
+  const objectTreeDrawer = await openDrawer(page, OBJECT_TREE_LABEL, OBJECT_TREE_DRAWER);
   await expect.poll(() => chartGapTo(page, objectTreeDrawer)).toBeGreaterThan(0);
 });
 
@@ -291,9 +289,7 @@ test('every drawer opens at the shared width', async ({ page }) => {
   await gotoWithStub(page);
   await widenTradePanel(page);
 
-  await stripButton(page, OBJECT_TREE_LABEL).click();
-  const objectTreeDrawer = page.locator(OBJECT_TREE_DRAWER);
-  await expect(objectTreeDrawer).toBeVisible();
+  const objectTreeDrawer = await openDrawer(page, OBJECT_TREE_LABEL, OBJECT_TREE_DRAWER);
   await expect.poll(() => widthOf(objectTreeDrawer)).toBe(WIDENED_WIDTH_PX);
 });
 

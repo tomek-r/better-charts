@@ -158,6 +158,16 @@ function paintedLast({ paintedParts }: TestDrawing): string | undefined {
   return paintedParts[paintedParts.length - 1];
 }
 
+/**
+ * Paints the test drawing again once a pointer event has asked for one repaint, proving that repaint happened and
+ * that the paint it asked for reports `hoveredPart`.
+ */
+function expectPaintedAfterOneRepaint(drawing: TestDrawing, repaintsBefore: number, hoveredPart: string): void {
+  expect(drawing.repaintCount()).toBe(repaintsBefore + 1);
+  drawing.tool.drawDrawing(TEST_PAINT_TARGET, drawing.drawingId);
+  expect(paintedLast(drawing)).toBe(hoveredPart);
+}
+
 test.describe('a drawing that holds several texts', () => {
   test('a press on the second text asks for that text under its own key', () => {
     const { tool, requests } = selectedTestDrawing();
@@ -191,9 +201,7 @@ test.describe('a drawing that holds several texts', () => {
     const drawing = selectedTestDrawing();
     const before = drawing.repaintCount();
     drawing.tool.pointerHover(PART_POINT.x, PART_POINT.y);
-    expect(drawing.repaintCount()).toBe(before + 1);
-    drawing.tool.drawDrawing(TEST_PAINT_TARGET, drawing.drawingId);
-    expect(paintedLast(drawing)).toBe(SECOND_TEXT_KEY);
+    expectPaintedAfterOneRepaint(drawing, before, SECOND_TEXT_KEY);
     // A pointer resting on the same part again asks for no repaint.
     drawing.tool.pointerHover(PART_POINT.x, PART_POINT.y);
     expect(drawing.repaintCount()).toBe(before + 1);
@@ -207,9 +215,7 @@ test.describe('a drawing that holds several texts', () => {
     const drawing = selectedTestDrawing();
     const before = drawing.repaintCount();
     expect(drawing.tool.pointerMove(PART_POINT.x, PART_POINT.y)).toBe(false);
-    expect(drawing.repaintCount()).toBe(before + 1);
-    drawing.tool.drawDrawing(TEST_PAINT_TARGET, drawing.drawingId);
-    expect(paintedLast(drawing)).toBe(SECOND_TEXT_KEY);
+    expectPaintedAfterOneRepaint(drawing, before, SECOND_TEXT_KEY);
     // A move that changes nothing the pointer rests on asks for no repaint.
     expect(drawing.tool.pointerMove(PART_POINT.x, PART_POINT.y)).toBe(false);
     expect(drawing.repaintCount()).toBe(before + 1);

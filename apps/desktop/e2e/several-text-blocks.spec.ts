@@ -10,7 +10,14 @@ import {
   type PointDrawingTool,
 } from '../src/features/tools/geometry/pointDrawingTool';
 import { boxHolds, type TextBlockBox } from '../src/features/tools/notes/textBlock';
-import { blockToolRun, blockToolSpec, placeAnchorAt, pressDrawingAt, TEXT_BLOCK_LOOK } from './helpers/blockTool';
+import {
+  blockToolRun,
+  blockToolSpec,
+  placeAnchorAt,
+  placeLockedDrawing,
+  pressDrawingAt,
+  TEXT_BLOCK_LOOK,
+} from './helpers/blockTool';
 
 /** The id the several-blocks test tool is registered under. */
 const TOOL_ID = 'several-text-blocks-test';
@@ -335,10 +342,7 @@ test.describe('a drawing that holds several text blocks', () => {
   });
 
   test('a handle or grip belongs to nothing while its drawing is locked', () => {
-    const run = blockToolRun(handleAndGripSpec());
-    placeAnchorAt(run.tool, PLACEMENT_POINT);
-    const [drawingId] = run.tool.drawings.drawingIds();
-    expect(run.tool.drawings.setLocked(drawingId, true)).toBe(true);
+    const { run, drawingId } = placeLockedDrawing(handleAndGripSpec(), PLACEMENT_POINT);
     expect(handleAndGripContainment(run.tool, drawingId)).toEqual([false, false]);
   });
 

@@ -1,6 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openChartMenu } from './helpers/chartMenu';
-import { chartSettingsDialog, openChartSettingsDialog, openChartSettingsTab } from './helpers/chartSettingsDialog';
+import {
+  chartSettingsDialog,
+  expectChartSettingsDialogOnFirstTab,
+  openChartSettingsDialog,
+  openChartSettingsTab,
+} from './helpers/chartSettingsDialog';
 import { expectUtcZoneSaved, lastSavedOverridesArgs, timeZoneButton, UTC_CLOCK } from './helpers/chartTimeZonePage';
 import { openChart, STUB_BAR_COUNT } from './helpers/openChart';
 import { expectOptionLabels } from './helpers/select';
@@ -67,6 +72,13 @@ async function openSettingsDialog(page: Page): Promise<Locator> {
 async function openCanvasTab(page: Page): Promise<Locator> {
   await openChart(page);
   return openChartSettingsTab(page, 'Canvas');
+}
+
+/** Opens the dialog on the Canvas tab with the vertical grid lines row already unticked. */
+async function openCanvasTabWithVerticalGridOff(page: Page): Promise<Locator> {
+  const dialog = await openCanvasTab(page);
+  await dialog.getByRole('checkbox', { name: 'Vertical grid lines', exact: true }).uncheck();
+  return dialog;
 }
 
 /** Waits for the bars, then opens the dialog on the Scales and lines tab, where the scales are edited. */
@@ -146,8 +158,7 @@ test('the chart menu lists the view command, a separator and the settings, which
 
   await rows.nth(1).click();
   const dialog = chartSettingsDialog(page);
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('tab', { name: 'Symbol' })).toHaveAttribute('aria-selected', 'true');
+  await expectChartSettingsDialogOnFirstTab(dialog);
   await expect(dialog.getByRole('heading', { name: 'Candles' })).toBeVisible();
   expectNoErrors(collected);
 });
@@ -456,9 +467,8 @@ test('the Crosshair picker offers four thicknesses, and choosing one then OK sto
 
 test('unchecking the vertical grid lines then OK stores exactly that canvas override', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  const dialog = await openCanvasTab(page);
+  const dialog = await openCanvasTabWithVerticalGridOff(page);
 
-  await dialog.getByRole('checkbox', { name: 'Vertical grid lines', exact: true }).uncheck();
   const overrides = { canvas: { verticalGrid: { visible: false, color: palette.borderSubtle, style: 'solid' } } };
   await expectKeptOverrides(page, dialog, overrides);
   expectNoErrors(collected);
@@ -488,9 +498,8 @@ test('typing 3 in the right margin then OK stores just that canvas override', as
 
 test('Cancel on the Canvas tab saves nothing', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  const dialog = await openCanvasTab(page);
+  const dialog = await openCanvasTabWithVerticalGridOff(page);
 
-  await dialog.getByRole('checkbox', { name: 'Vertical grid lines', exact: true }).uncheck();
   await cancelSettingsDialog(dialog);
 
   expect(await saveCount(page)).toBe(0);

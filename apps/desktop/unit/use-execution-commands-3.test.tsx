@@ -19,6 +19,7 @@ import type {
 } from '../src/shared/bridge/types';
 import { createFieldStore, type FieldStore } from '../src/shared/store/fieldStore';
 import { ErrorNotifications, ErrorNotificationsProvider } from '../src/shared/ui/notification/ErrorNotifications';
+import type { ModifyOrderCase } from './helpers/executionFixtures';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
 
 /** The open account every MT5 command is addressed to. */
@@ -94,16 +95,8 @@ const ORDER_MODIFY: PendingModification = {
   price: '1.0800',
 };
 
-interface ModifyCase {
-  readonly name: string;
-  readonly draft: PendingModification;
-  /** The in-flight target key while `modify_order` is being answered. */
-  readonly key: string;
-  readonly payload: Record<string, unknown>;
-}
-
 /** The two draft kinds, each carrying the levels the other omits, so every null and omitted field travels. */
-const MODIFY_CASES: readonly ModifyCase[] = [
+const MODIFY_CASES: readonly ModifyOrderCase[] = [
   {
     name: 'position stop-loss modification',
     draft: POSITION_MODIFY,

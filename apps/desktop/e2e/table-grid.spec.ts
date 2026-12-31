@@ -44,6 +44,13 @@ function twoByTwoGrid(): TableGrid {
   );
 }
 
+/** Checks the grid a change gave, part by part, against the grid that change should have given. */
+function expectGrid(actual: TableGrid, expected: TableGrid): void {
+  expect(actual.rows).toStrictEqual(expected.rows);
+  expect(actual.columns).toStrictEqual(expected.columns);
+  expect(actual.cells).toStrictEqual(expected.cells);
+}
+
 test('a new table starts with three columns 120 px wide and three rows of height 0', () => {
   const grid = defaultTableGrid();
   expect(grid.columns.length).toBe(STARTER_COLUMNS);
@@ -187,24 +194,34 @@ test('a row added after a row takes its place and stands at height 0 with empty 
     ],
   );
   const added = withRowAdded(grid, 0);
-  expect(added.rows).toStrictEqual([30, ROW_MIN_HEIGHT, 40]);
-  expect(added.columns).toStrictEqual([100, 200]);
-  expect(added.cells).toStrictEqual([
-    ['a', 'b'],
-    ['', ''],
-    ['c', 'd'],
-  ]);
+  expectGrid(
+    added,
+    gridOf(
+      [100, 200],
+      [30, ROW_MIN_HEIGHT, 40],
+      [
+        ['a', 'b'],
+        ['', ''],
+        ['c', 'd'],
+      ],
+    ),
+  );
 });
 
 test('a row added after no row goes at the end', () => {
   const grid = gridOf([100, 200], [30], [['a', 'b']]);
   const added = withRowAdded(grid, null);
-  expect(added.rows).toStrictEqual([30, ROW_MIN_HEIGHT]);
-  expect(added.columns).toStrictEqual([100, 200]);
-  expect(added.cells).toStrictEqual([
-    ['a', 'b'],
-    ['', ''],
-  ]);
+  expectGrid(
+    added,
+    gridOf(
+      [100, 200],
+      [30, ROW_MIN_HEIGHT],
+      [
+        ['a', 'b'],
+        ['', ''],
+      ],
+    ),
+  );
 });
 
 test('a removed column takes its width and its cells out of the grid', () => {

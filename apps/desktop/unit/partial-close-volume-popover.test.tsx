@@ -3,9 +3,7 @@ import { cleanup, createEvent, fireEvent, render, screen } from '@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PartialCloseVolumePopover } from '../src/features/partial-close/PartialCloseVolumePopover';
 import type { PartialCloseLimits } from '../src/shared/trading/partialCloseVolume';
-
-/** A 1.00 lot position: a quarter, a half and three quarters of it are all valid partial volumes. */
-const WHOLE_LOT: PartialCloseLimits = { volume: '1.00', min: '0.10000000', step: '0.10000000' };
+import { PARTIAL_CLOSE_TITLE, WHOLE_LOT } from './helpers/partial-close-volume-fixtures';
 
 /** A 0.30 lot position: a quarter of it snaps to nothing, so that chip has no volume to offer. */
 const THREE_STEPS: PartialCloseLimits = { volume: '0.30', min: '0.10000000', step: '0.10000000' };
@@ -15,8 +13,6 @@ const ONE_LOT: PartialCloseLimits = { volume: '0.10000000', min: '0.10000000', s
 
 /** A 0.2 minimum on a 0.1 step: closing 0.9 of it would leave less than the minimum behind. */
 const WIDE_MINIMUM: PartialCloseLimits = { volume: '1.00', min: '0.20000000', step: '0.10000000' };
-
-const TITLE = 'Close part of EURUSD BUY';
 
 /** The simulated page has no layout, so scrolling into view is the one DOM call a case has to fake. */
 const scrollIntoView = vi.fn<(options?: boolean | ScrollIntoViewOptions) => void>();
@@ -35,7 +31,14 @@ afterEach(() => {
 function mountPopover(limits: PartialCloseLimits) {
   const onConfirm = vi.fn<(volume: string | null) => void>();
   const onDismiss = vi.fn<() => void>();
-  render(<PartialCloseVolumePopover title={TITLE} limits={limits} onConfirm={onConfirm} onDismiss={onDismiss} />);
+  render(
+    <PartialCloseVolumePopover
+      title={PARTIAL_CLOSE_TITLE}
+      limits={limits}
+      onConfirm={onConfirm}
+      onDismiss={onDismiss}
+    />,
+  );
   return { onConfirm, onDismiss };
 }
 
@@ -51,13 +54,13 @@ function buttonNamed(name: string): HTMLButtonElement {
 
 /** The popover's form, found by the title it carries as its accessible name. */
 function popoverForm(): HTMLFormElement {
-  return screen.getByRole('form', { name: TITLE }) as HTMLFormElement;
+  return screen.getByRole('form', { name: PARTIAL_CLOSE_TITLE }) as HTMLFormElement;
 }
 
 test('the form opens on the half preset of the position under its title, not on the minimum', () => {
   mountPopover(WHOLE_LOT);
 
-  expect(screen.getByText(TITLE).tagName).toBe('STRONG');
+  expect(screen.getByText(PARTIAL_CLOSE_TITLE).tagName).toBe('STRONG');
   expect(volumeField().value).toBe('0.5');
 });
 

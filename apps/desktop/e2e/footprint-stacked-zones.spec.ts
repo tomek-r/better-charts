@@ -3,6 +3,7 @@ import { FootprintRenderCache } from '../src/features/chart/engine/barStyle/volu
 import type { FootprintSide } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintShades';
 import {
   footprintStackedZones,
+  type FootprintStackedZone,
   type FootprintZoneBar,
 } from '../src/features/chart/engine/barStyle/volumeFootprint/footprintStackedZones';
 import type {
@@ -88,10 +89,26 @@ function cachedBar(point: VolumeFootprintPoint): CachedZoneBar {
 /** Three consecutive buy-imbalanced rows of one bar, from 1.5 up to 2.25. */
 const THREE_BUY_ROWS: readonly ChartFootprintRow[] = [row(0, ['buy']), row(1, ['buy']), row(2, ['buy'])];
 
-test('three consecutive buy rows of one bar form a zone from their lowest down price to their highest up price', () => {
-  const zones = footprintStackedZones([zoneBar(1.5, 2.25, THREE_BUY_ROWS)], 3);
+/** The prices the three-row buy run spans: the down price of its lowest row and the up price of its highest. */
+const THREE_ROW_RUN_DOWN_PRICE = levelPrices(0).downPrice;
+const THREE_ROW_RUN_UP_PRICE = levelPrices(2).upPrice;
 
-  expect(zones).toEqual([{ startIndex: 0, endIndex: null, side: 'buy', downPrice: 1.5, upPrice: 2.25 }]);
+/**
+ * The one buy zone the three-row run forms when it belongs to the bar at `startIndex`: it ends at the bar at
+ * `endIndex`, or stays open to the pane edge while `endIndex` is null.
+ */
+function threeRowBuyZone(startIndex: number, endIndex: number | null): FootprintStackedZone {
+  return {
+    startIndex,
+    endIndex,
+    side: 'buy',
+    downPrice: THREE_ROW_RUN_DOWN_PRICE,
+    upPrice: THREE_ROW_RUN_UP_PRICE,
+  };
+}
+
+test('three consecutive buy rows of one bar form a zone from their lowest down price to their highest up price', () => {
+  expect(footprintStackedZones([zoneBar(1.5, 2.25, THREE_BUY_ROWS)], 3)).toEqual([threeRowBuyZone(0, null)]);
 });
 
 test('two consecutive rows of one side do not stack into a zone of three', () => {
@@ -170,9 +187,7 @@ test('a zone no later bar touches stays open to the pane edge', () => {
     quietBar(3, 3.25),
   ];
 
-  const zones = footprintStackedZones(bars, 3);
-
-  expect(zones).toEqual([{ startIndex: 0, endIndex: null, side: 'buy', downPrice: 1.5, upPrice: 2.25 }]);
+  expect(footprintStackedZones(bars, 3)).toEqual([threeRowBuyZone(0, null)]);
 });
 
 test('the count of a stack sets how many rows a run needs, and a longer run stays one zone', () => {

@@ -50,11 +50,25 @@ const PRESS_CASES: readonly PressCase[] = [
   { name: 'left of and below the box', clientX: 0, clientY: 100, point: { x: 0, y: 1 } },
 ];
 
+/** The pointer the move cases drag: the one a capture case holds, and the uncaptured case does not. */
+const DRAG_POINTER = 7;
+
+/** A second pointer: the one the uncaptured-move case presses, so the drag pointer stays uncaptured. */
+const OTHER_POINTER = 8;
+
+/** The sample of the drag pointer moved to the middle of the box, where its move point is (0.5, 0.5). */
+const MIDDLE_MOVE: PointerSample = { pointerId: DRAG_POINTER, clientX: 60, clientY: 40 };
+
 /** The rect of one box: the edges and size the handlers read, and the rest a DOMRect carries. */
 function rectOf(box: ControlBox): DOMRect {
   const { left, top, width, height } = box;
   const rect = { x: left, y: top, left, top, width, height, right: left + width, bottom: top + height };
   return { ...rect, toJSON: () => rect };
+}
+
+/** The sample of one pointer pressed on the box's top-left corner: the press point there is (0, 0). */
+function cornerPress(pointerId: number): PointerSample {
+  return { pointerId, clientX: 10, clientY: 20 };
 }
 
 /** A pointer event on one element: the handlers read only which element it hits and where the pointer is. */
@@ -99,18 +113,18 @@ for (const press of PRESS_CASES) {
   test(`a pointer pressed ${press.name} captures it and reports the point it landed on`, () => {
     const control = dragControl(PRESS_BOX);
 
-    control.down({ pointerId: 7, clientX: press.clientX, clientY: press.clientY });
+    control.down({ pointerId: DRAG_POINTER, clientX: press.clientX, clientY: press.clientY });
 
     expect(control.points).toStrictEqual([press.point]);
-    expect(control.captured).toStrictEqual(new Set([7]));
+    expect(control.captured).toStrictEqual(new Set([DRAG_POINTER]));
   });
 }
 
 test('a pointer move the control captured reports the point the pointer moved to', () => {
   const control = dragControl(PRESS_BOX);
-  control.down({ pointerId: 7, clientX: 10, clientY: 20 });
+  control.down(cornerPress(DRAG_POINTER));
 
-  control.move({ pointerId: 7, clientX: 60, clientY: 40 });
+  control.move(MIDDLE_MOVE);
 
   expect(control.points).toStrictEqual([
     { x: 0, y: 0 },
@@ -121,29 +135,29 @@ test('a pointer move the control captured reports the point the pointer moved to
 test('a pointer move the control did not capture reports nothing, holding no pointer or another', () => {
   const control = dragControl(PRESS_BOX);
 
-  control.move({ pointerId: 7, clientX: 60, clientY: 40 });
-  control.down({ pointerId: 8, clientX: 10, clientY: 20 });
-  control.move({ pointerId: 7, clientX: 60, clientY: 40 });
+  control.move(MIDDLE_MOVE);
+  control.down(cornerPress(OTHER_POINTER));
+  control.move(MIDDLE_MOVE);
 
   expect(control.points).toStrictEqual([{ x: 0, y: 0 }]);
 });
 
 test('a pointer up releases the capture the control holds for that pointer', () => {
   const control = dragControl(PRESS_BOX);
-  control.down({ pointerId: 7, clientX: 35, clientY: 40 });
+  control.down({ pointerId: DRAG_POINTER, clientX: 35, clientY: 40 });
 
-  control.up(7);
+  control.up(DRAG_POINTER);
 
-  expect(control.released).toStrictEqual([7]);
+  expect(control.released).toStrictEqual([DRAG_POINTER]);
   expect(control.captured).toStrictEqual(new Set());
 });
 
 test('a pointer up of a pointer the control does not hold releases nothing', () => {
   const control = dragControl(PRESS_BOX);
-  control.down({ pointerId: 7, clientX: 35, clientY: 40 });
+  control.down({ pointerId: DRAG_POINTER, clientX: 35, clientY: 40 });
 
-  control.up(8);
+  control.up(OTHER_POINTER);
 
   expect(control.released).toStrictEqual([]);
-  expect(control.captured).toStrictEqual(new Set([7]));
+  expect(control.captured).toStrictEqual(new Set([DRAG_POINTER]));
 });

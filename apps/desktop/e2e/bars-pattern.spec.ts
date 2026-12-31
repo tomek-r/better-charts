@@ -31,8 +31,8 @@ import { withOpacityPercent } from '../src/shared/theme/hexColor';
 import { MS_PER_SECOND } from '../src/shared/time/units';
 import {
   SERIES_BAR_SECONDS,
-  SERIES_FIRST_BAR_SECONDS,
   barAtSlot,
+  barTimeMs,
   createBarToolSession,
   paneSeriesOf,
   placeDrawingOnSlots,
@@ -45,6 +45,7 @@ import { withMeasuringDocument } from './helpers/measuringDocument';
 import {
   PANE_PRICE_AXIS,
   SLOT_WIDTH_PX,
+  paneY,
   recordingCanvas,
   type PaneSeries,
   type RecordedPaint,
@@ -116,16 +117,6 @@ interface ExpectedBox {
   readonly x: number;
   readonly high: number;
   readonly low: number;
-}
-
-/** The instant the bar at a slot of the test's series prints at, in whole milliseconds. */
-function barTimeMs(slot: number): number {
-  return (SERIES_FIRST_BAR_SECONDS + slot * SERIES_BAR_SECONDS) * MS_PER_SECOND;
-}
-
-/** Where a price sits on the test's pane. */
-function paneY(price: number): number {
-  return PANE_PRICE_AXIS.priceToY(price);
 }
 
 /** The pane's height in CSS px, which a placement raises the copy by a twentieth of. */

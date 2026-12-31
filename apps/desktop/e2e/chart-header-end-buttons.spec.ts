@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { chartSettingsDialog } from './helpers/chartSettingsDialog';
+import { chartSettingsDialog, expectChartSettingsDialogOnFirstTab } from './helpers/chartSettingsDialog';
 import { openChart } from './helpers/openChart';
 import { failOnPageNoise } from './helpers/pageNoise';
 import { gotoWithStub } from './helpers/tauriStub';
@@ -44,8 +44,6 @@ test('the header Settings button opens the chart settings dialog', async ({ page
 
   await settingsButton(page).click();
 
-  const dialog = chartSettingsDialog(page);
-  await expect(dialog).toBeVisible();
   // The button asks for no tab, so the dialog opens on the first of them.
-  await expect(dialog.getByRole('tab', { name: 'Symbol' })).toHaveAttribute('aria-selected', 'true');
+  await expectChartSettingsDialogOnFirstTab(chartSettingsDialog(page));
 });

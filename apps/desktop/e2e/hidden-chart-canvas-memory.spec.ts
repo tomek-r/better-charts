@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
-import { chartTab, EURUSD_CHART_ID, openThreeTabs } from './helpers/chartTabsPage';
+import { chartTab, EURUSD_CHART_ID, openThreeTabs, openThreeTabsShowingGbpUsd } from './helpers/chartTabsPage';
 import { expectChartsDrawn } from './helpers/chartGridPage';
 import { waitForPaint } from './helpers/viewportHarness';
 import { eurusdFormingBar, pushEvent, STUB_M5_INTERVAL_MS } from './helpers/tauriStub';
@@ -52,10 +52,7 @@ function largestVisibleCanvasHasManyColors(page: Page): Promise<boolean> {
 }
 
 test('a hidden chart holds no canvas memory, also after bars and a resize', async ({ page }) => {
-  await openThreeTabs(page);
-  await expectChartsDrawn(page, 1);
-  await chartTab(page, 'GBPUSD').click();
-  await expectChartsDrawn(page, 1);
+  await openThreeTabsShowingGbpUsd(page);
   await waitForEmptyHiddenCanvases(page);
 
   await pushEvent(page, 'bar-update', {

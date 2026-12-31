@@ -27,12 +27,13 @@ import {
 import { pointInPolygon, type PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
 import {
+  ANCHOR_A_PRESS,
+  ANCHOR_B_PRESS,
   dragAnchorTo,
   hitsAt,
   placeDrawing,
   shownRatios,
   type PlacedDrawing,
-  type PressPoint,
   type StoredSettings,
 } from './helpers/toolPreview';
 
@@ -41,12 +42,6 @@ import {
  * pane's edges, the wedge between its bands, the defaults its rows hold, its label places, the presses a
  * drawing takes and the handle drag it answers. Pure Node, no browser.
  */
-
-/** Anchor A of a fan placed on the preview host: bar slot 1 and price 300, at x 20 and y 100. */
-const ANCHOR_A_PRESS: PressPoint = [20, 100];
-
-/** Anchor B of a fan placed on the preview host: bar slot 3 and price 200, at x 60 and y 200. */
-const ANCHOR_B_PRESS: PressPoint = [60, 200];
 
 /** The seven coefficients a fan counts its levels at. */
 const FAN_COEFFICIENTS = [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1] as const;

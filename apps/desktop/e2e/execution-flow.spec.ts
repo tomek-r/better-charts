@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { candleX, profileSelection } from './helpers/chartTest';
 import { requests, respond } from './helpers/fixedRangeProfilePage';
 import { completeOrderCheck, fillRiskDraft, startOrderReview } from './helpers/orderReviewPage';
@@ -9,6 +9,7 @@ import { pickRailTool, railGroupHead } from './helpers/toolRailPage';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
 import { FORECAST_MEASURE_RAIL_GROUP } from '../src/features/tools/forecastMeasureRailGroup';
 import {
+  expectNoErrors,
   gotoWithStub,
   openPositionFixture,
   pausePageClockAhead,
@@ -17,7 +18,9 @@ import {
   pushEvent,
   STUB_NOW,
   stubInvocations,
+  SYMBOL_CONTRACT_FIGURES,
   wasInvoked,
+  type RecordedInvoke,
 } from './helpers/tauriStub';
 
 // Execution-flow coverage: the Order panel checklist, the outcome banner, the
@@ -27,9 +30,10 @@ import {
 // stub installed every invoke resolves or rejects in-page, so any console error
 // is a real regression.
 
-function expectClean({ pageErrors, consoleErrors }: { pageErrors: string[]; consoleErrors: string[] }) {
-  expect(pageErrors).toEqual([]);
-  expect(consoleErrors).toEqual([]);
+/** The page errors a stub run collected, as `gotoWithStub` returns them. */
+interface CollectedErrors {
+  pageErrors: string[];
+  consoleErrors: string[];
 }
 
 /** Page-coordinate geometry of the staged widget (DEV hook window.__stagedWidgetTest). */
@@ -64,6 +68,10 @@ async function stagedGeom(page: Page): Promise<StagedGeom | null> {
     return (w.__stagedWidgetTest?.geometry() as StagedGeom | null) ?? null;
   });
 }
+/** The price scale the chart is currently fitted to, or null while the widget has painted none. */
+async function stagedPriceRange(page: Page): Promise<{ min: number; max: number } | null> {
+  return (await stagedGeom(page))?.priceRange ?? null;
+}
 /**
  * Drag with a velocity-free tail. The library's drag momentum starts only
  * above 0.1px/ms and synthetic instant moves read as huge velocities, flinging
@@ -80,6 +88,10 @@ async function dragExact(page: Page, fromX: number, toX: number, y: number): Pro
 }
 async function chartData(page: Page): Promise<readonly RenderBar[]> {
   return page.evaluate(() => window.__chartTest?.data() ?? []);
+}
+/** Waits until the stub's ten-bar series is the data the chart draws. */
+async function expectStubSeriesOnChart(page: Page): Promise<void> {
+  await expect.poll(async () => (await chartData(page)).length, { timeout: 10_000 }).toBe(10);
 }
 async function chartRange(page: Page): Promise<{ from: number; to: number } | null> {
   return page.evaluate(() => window.__chartTest?.visibleRange() ?? null);
@@ -173,29 +185,6 @@ async function gotoWithOpenGbpusdPosition(page: Page): Promise<void> {
 }
 
 /**
- * The contract figures the stub ships for every instrument: the seeded favorite and the pushed
- * `symbol-info` metadata carry the same ones, so a spec overrides only what its money math pins.
- */
-const SYMBOL_CONTRACT_FIGURES = {
-  tickSize: '0.00001',
-  pointSize: '0.00001',
-  contractSize: '100000',
-  tickValueProfit: '1.00000',
-  tickValueLoss: '1.00000',
-  tickValueCurrency: 'USD',
-  volumeMin: '0.01',
-  volumeMax: '100',
-  volumeStep: '0.01',
-  stopsLevel: 0,
-  freezeLevel: 0,
-  fillingMode: 0,
-  orderMode: 0,
-  expirationMode: 0,
-  tradeExecution: 0,
-  tradeMode: 0,
-};
-
-/**
  * Seeds NAS100 as the account's only favorite before the app loads: the stub answers no symbol
  * search, so the favorites row is the one way to switch the chart to that instrument. The contract
  * figures arrive as the init script's argument, because the script is serialized into the page.
@@ -227,7 +216,7 @@ async function expectNas100PriceScale(page: Page): Promise<void> {
   await expect
     .poll(
       async () => {
-        const priceScale = (await stagedGeom(page))?.priceRange;
+        const priceScale = await stagedPriceRange(page);
         if (!priceScale) {
           return false;
         }
@@ -260,16 +249,60 @@ async function selectQuoteSide(page: Page, side: 'buy' | 'sell'): Promise<void> 
   await expect(row).toHaveAttribute('aria-pressed', 'true');
 }
 
+/** The two risk sizing bases the ticket's sizing menu offers. */
+type RiskSizingMode = 'equity' | 'money';
+
+/** The sizing-menu label of each mode. */
+const RISK_MODE_LABEL: Record<RiskSizingMode, string> = {
+  equity: 'Risk, % equity',
+  money: 'Risk, USD',
+};
+
+/** The ticket input each sizing mode types its budget into. */
+const RISK_AMOUNT_LABEL: Record<RiskSizingMode, string> = {
+  equity: 'Risk percent',
+  money: 'Risk amount',
+};
+
+/** Stub options for a spec that answers every `request_risk_preview` reply itself. */
+const NO_AUTO_RISK_PREVIEW_STUB = { responses: { request_risk_preview: null } };
+
+/** The same, with the ticket's native risk projections still answered reactively. */
+const REACTIVE_RISK_PROJECTION_STUB = {
+  responses: { request_risk_preview: null, project_risk_preview: 'reactive' },
+};
+
+/** Picks one sizing mode from the ticket's mode menu. */
+async function pickRiskMode(page: Page, mode: RiskSizingMode): Promise<void> {
+  await page.locator('.ticket-menu-trigger').click();
+  await page.getByRole('menuitemradio', { name: RISK_MODE_LABEL[mode] }).click();
+}
+
+/** Opens the ticket on `side` with `mode` picked, leaving its amount to the spec. */
+async function stageRiskMode(page: Page, side: 'buy' | 'sell', mode: RiskSizingMode): Promise<void> {
+  await openTradePanel(page);
+  await page.locator(`.ticket-quote-side.${side}`).click();
+  await pickRiskMode(page, mode);
+}
+
 /**
  * Stages the ticket on the Buy side with a risk sizing mode picked and its amount typed in: the
  * draft every sizing-mode spec starts from.
  */
-async function stageRiskSizedTicket(page: Page, mode: 'equity' | 'money', amount: string): Promise<void> {
+async function stageRiskSizedTicket(page: Page, mode: RiskSizingMode, amount: string): Promise<void> {
+  await stageRiskMode(page, 'buy', mode);
+  await page.getByLabel(RISK_AMOUNT_LABEL[mode]).fill(amount);
+}
+
+/**
+ * Opens the app on the self-answered sizing stub and fills the money-risk draft: where every spec
+ * that drives the sizing pipeline by its own broker replies starts.
+ */
+async function startRiskDraft(page: Page): Promise<CollectedErrors> {
+  const collected = await gotoWithStub(page, NO_AUTO_RISK_PREVIEW_STUB);
   await openTradePanel(page);
-  await page.locator('.ticket-quote-side.buy').click();
-  await page.locator('.ticket-menu-trigger').click();
-  await page.getByRole('menuitemradio', { name: mode === 'equity' ? 'Risk, % equity' : 'Risk, USD' }).click();
-  await page.getByLabel(mode === 'equity' ? 'Risk percent' : 'Risk amount').fill(amount);
+  await fillRiskDraft(page);
+  return collected;
 }
 
 /**
@@ -297,6 +330,12 @@ async function holdRiskProjection(page: Page, riskAmount?: string): Promise<void
   }, riskAmount ?? null);
 }
 
+/** Proves the draft went nowhere: neither a broker preflight nor a submit was dispatched. */
+async function expectNothingDispatched(page: Page): Promise<void> {
+  expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
+  expect(await wasInvoked(page, 'request_order_check')).toBeUndefined();
+}
+
 /**
  * Clicks the painted (✕) chip on the chart and proves the widget unstaged without dispatching:
  * the chart owns that cancel, so the geometry hook is the source of truth, and no order check
@@ -305,8 +344,7 @@ async function holdRiskProjection(page: Page, riskAmount?: string): Promise<void
 async function unstageWithPaintedChip(page: Page): Promise<void> {
   await clickUnstageChip(page);
   await expect.poll(async () => (await stagedGeom(page))?.staged, { timeout: 10_000 }).toBe(false);
-  expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expect(await wasInvoked(page, 'request_order_check')).toBeUndefined();
+  await expectNothingDispatched(page);
 }
 
 /** Enables both exits at the given prices: the bracketed draft the mode and side specs start from. */
@@ -325,25 +363,33 @@ async function expectExitsCleared(page: Page): Promise<void> {
   await expect(page.getByLabel('Take profit price')).toHaveValue('');
 }
 
+/** The newest `request_risk_preview` invoke the stub recorded, or undefined before the app sends one. */
+async function lastRiskPreviewRequest(page: Page): Promise<RecordedInvoke | undefined> {
+  const invocations = await stubInvocations(page);
+  return invocations.filter((entry) => entry.cmd === 'request_risk_preview').at(-1);
+}
+
+/**
+ * The newest `request_risk_preview` invoke, for a spec that has already polled one into existence
+ * and answers it: the reply has to echo the request the app is waiting on.
+ */
+async function latestRiskPreviewRequest(page: Page): Promise<RecordedInvoke> {
+  return (await lastRiskPreviewRequest(page))!;
+}
+
 /** Waits until the newest `request_risk_preview` invoke asks the broker for `takeProfit`. */
 async function expectRequestedTakeProfit(page: Page, takeProfit: string): Promise<void> {
-  await expect
-    .poll(
-      async () =>
-        (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)?.args.takeProfit,
-    )
-    .toBe(takeProfit);
+  await expect.poll(async () => (await lastRiskPreviewRequest(page))?.args.takeProfit).toBe(takeProfit);
 }
 
 /** Waits until the newest `request_risk_preview` invoke sizes against `percent` of the equity. */
 async function expectRequestedEquityAllocation(page: Page, percent: string): Promise<void> {
-  await expect
-    .poll(
-      async () =>
-        (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)?.args
-          .equityAllocationPercent,
-    )
-    .toBe(percent);
+  await expect.poll(async () => (await lastRiskPreviewRequest(page))?.args.equityAllocationPercent).toBe(percent);
+}
+
+/** Waits until the newest `request_risk_preview` invoke carries every field of `expectedArgs`. */
+async function expectRequestedRiskArgs(page: Page, expectedArgs: Record<string, unknown>): Promise<void> {
+  await expect.poll(async () => (await lastRiskPreviewRequest(page))?.args).toMatchObject(expectedArgs);
 }
 
 /**
@@ -356,6 +402,109 @@ async function dragStopLossHandleDown(page: Page, deltaYPx: number): Promise<voi
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(start.x, start.y + deltaYPx, { steps: 8 });
+}
+
+/**
+ * Proves the broker's sizing reply is the stop-loss money the staged widget shows, and that the
+ * draft dispatched no order.
+ */
+async function expectBrokerSizingApplied(page: Page, stopLossMoney: string): Promise<void> {
+  await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe(stopLossMoney);
+  expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
+}
+
+/**
+ * Opens the trade panel and stages the ticket on its Buy quote row — the CTA is enabled only for a
+ * staged order — returning the ticket the rest of the draft is driven through.
+ */
+async function openAndStageTicket(page: Page): Promise<Locator> {
+  const ticket = page.locator('section.order-ticket');
+  await openTradePanel(page);
+  await ticket.locator('.ticket-quote-side.buy').click();
+  return ticket;
+}
+
+/**
+ * Stages the ticket on Buy, waits for the painted widget and delivers the EURUSD instrument metadata
+ * the stub ships none of — the setup a spec that needs the stop-distance guard or the chart's money
+ * labels starts from. Returns the ticket the rest of the draft is driven through.
+ */
+async function stageTicketWithEurUsdInfo(page: Page): Promise<Locator> {
+  const ticket = await openAndStageTicket(page);
+  await expect.poll(async () => (await stagedGeom(page))?.staged, { timeout: 10_000 }).toBe(true);
+  await pushEvent(page, 'symbol-info', eurUsdSymbolInfo());
+  return ticket;
+}
+
+/** Opens the trade panel and sends the ticket: an accepted OrderCheck, then its Send. */
+async function sendAcceptedOrder(page: Page): Promise<void> {
+  await openTradePanel(page);
+  await completeOrderCheck(page);
+  await page.locator('.ticket-cta.send').click();
+}
+
+/** Enables the take profit and enters `price`. */
+async function fillTakeProfit(page: Page, price: string): Promise<void> {
+  await page.getByLabel('Take profit enabled').check();
+  await page.getByLabel('Take profit price').fill(price);
+}
+
+/** The broker figures a `risk-preview` reply reports for one sizing request. */
+interface BrokerSizingReply {
+  riskBudget: string;
+  volume: string;
+  estimatedRisk: string;
+  estimatedReward: string | null;
+  estimatedMargin: string;
+  rr: string | null;
+}
+
+/**
+ * The reply of a broker sizing request for a draft whose only exit is the stop loss: `volume`
+ * sized for `riskBudget`, risking `risk`, with `estimatedMargin` of the account held for it.
+ * With no take profit to protect, the broker's reward and its RR ratio come back null.
+ */
+function sizingReply(riskBudget: string, volume: string, risk: string, estimatedMargin = '100'): BrokerSizingReply {
+  return { riskBudget, volume, estimatedRisk: risk, estimatedMargin, estimatedReward: null, rr: null };
+}
+
+/**
+ * Answers a sizing request with `figures`, echoing the request args the way the reactive stub does
+ * and stamping the reply with the stub clock.
+ */
+async function pushRiskPreview(page: Page, request: RecordedInvoke, figures: BrokerSizingReply): Promise<void> {
+  await pushEvent(page, 'risk-preview', {
+    ...request.args,
+    ...figures,
+    currency: 'USD',
+    quotedAtMs: STUB_NOW,
+  });
+}
+
+/**
+ * Waits for the sizing request that the take profit price the spec entered triggered and answers it with `brokerSizing`,
+ * echoing the request args the way the reactive stub does.
+ */
+async function answerTakeProfitSizing(page: Page, price: string, brokerSizing: BrokerSizingReply): Promise<void> {
+  await expectRequestedTakeProfit(page, price);
+  await pushRiskPreview(page, await latestRiskPreviewRequest(page), brokerSizing);
+}
+
+/** Proves the draft holds a stop loss that is enabled and priced. */
+async function expectStopLossSet(page: Page): Promise<void> {
+  await expect(page.getByLabel('Stop loss enabled')).toBeChecked();
+  await expect(page.getByLabel('Stop loss price')).not.toHaveValue('');
+}
+
+/**
+ * Proves a switch into Risk, USD cleared the risk amount and both exits, and that a positive amount then
+ * seeds an enabled, priced stop loss on its own: the mode alone never turns SL on.
+ */
+async function expectDollarRiskSeedsStopLoss(page: Page): Promise<void> {
+  await expect(page.locator('section.order-ticket').getByLabel('Risk amount')).toHaveValue('');
+  await expectExitsCleared(page);
+  await page.getByLabel('Risk amount').fill('25');
+  await expectStopLossSet(page);
 }
 
 test('stubbed runtime connects: sidebar, account badge and chart data render', async ({ page }) => {
@@ -399,7 +548,7 @@ test('stubbed runtime connects: sidebar, account badge and chart data render', a
   for (const cmd of ['get_execution_safety_status', 'get_execution_recovery_snapshot', 'get_reconciliation_status']) {
     expect(invoked, `expected no invoke log entry for "${cmd}"`).not.toContain(cmd);
   }
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('command errors notify without frontend console logging', async ({ page }) => {
@@ -446,7 +595,7 @@ test('command errors notify without frontend console logging', async ({ page }) 
   await expect(rejectionNotification).toBeHidden();
   // The Order panel itself is gone from the DOM.
   await expect(page.locator('.order-panel-card')).toHaveCount(0);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('checklist gates: draft → Start creating order (OrderCheck) → Send order', async ({ page }) => {
@@ -488,7 +637,7 @@ test('checklist gates: draft → Start creating order (OrderCheck) → Send orde
     limitPrice: null,
     timeInForce: 'gtc',
   });
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('failed OrderCheck surfaces the broker comment verbatim', async ({ page }) => {
@@ -514,7 +663,7 @@ test('failed OrderCheck surfaces the broker comment verbatim', async ({ page }) 
   await expect(page.locator('.order-check-grid')).toContainText('Free margin after fill');
   // A failed check never enables Send.
   await expect(page.locator('.ticket-cta.send')).toBeDisabled();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('failed OrderCheck without a broker comment falls back to the retcode copy', async ({ page }) => {
@@ -527,15 +676,14 @@ test('failed OrderCheck without a broker comment falls back to the retcode copy'
     'Retcode 10019. Adjust the ticket and start the review again.',
   );
   await expect(page.locator('.notification-region [role=alert]')).toHaveCount(1);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('100 percent risk review flushes debounced sizing before OrderCheck', async ({ page }) => {
   const collected = await gotoWithStub(page, { orderCheckDelayMs: 500 });
   await openTradePanel(page);
   await fillRiskDraft(page);
-  await page.locator('.ticket-menu-trigger').click();
-  await page.getByRole('menuitemradio', { name: 'Risk, % equity' }).click();
+  await pickRiskMode(page, 'equity');
   await page.getByLabel('Risk percent').fill('100');
   await expect(page.locator('.ticket-cta')).toBeEnabled();
   await pausePageClockAhead(page, 1000);
@@ -566,7 +714,7 @@ test('100 percent risk review flushes debounced sizing before OrderCheck', async
   await page.clock.runFor(600);
   expect((await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview')).toHaveLength(before);
   await expect(page.locator('.order-check-result')).toBeVisible();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('review times out safely and ignores a late broker check', async ({ page }) => {
@@ -588,14 +736,12 @@ test('review times out safely and ignores a late broker check', async ({ page })
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.locator('.ticket-cta')).toBeEnabled();
   expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('submit sends the accepted draft', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await openTradePanel(page);
-  await completeOrderCheck(page);
-  await page.locator('.ticket-cta.send').click();
+  await sendAcceptedOrder(page);
   const submit = await wasInvoked(page, 'submit_order');
   expect(submit?.args).toMatchObject({
     draftId: 'draft-001',
@@ -621,37 +767,21 @@ test('submit sends the accepted draft', async ({ page }) => {
   await expect(page.locator('section.order-ticket .ticket-quote-side.active')).toHaveCount(0);
   await expect(page.locator('.command-status')).toHaveCount(0);
   await expect(page.locator('.notification-region [role=alert]')).toHaveCount(0);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('a second order using 1 percent risk keeps its accepted review through equity ticks', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await openTradePanel(page);
-  await completeOrderCheck(page);
-  await page.locator('.ticket-cta.send').click();
+  await sendAcceptedOrder(page);
   await expect
     .poll(async () => (await stubInvocations(page)).filter((item) => item.cmd === 'submit_order').length)
     .toBe(1);
   await page.locator('.ticket-quote-side.sell').click();
-  await page.locator('.ticket-menu-trigger').click();
-  await page.getByRole('menuitemradio', { name: 'Risk, % equity' }).click();
+  await pickRiskMode(page, 'equity');
   await page.getByLabel('Risk percent').fill('1');
   await page.getByLabel('Stop loss price').fill('1.0900');
-  await expect
-    .poll(async () => (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)?.args)
-    .toMatchObject({ side: 'sell', riskAmount: '100.00', stopLoss: '1.0900' });
-  const sizing = (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-  await pushEvent(page, 'risk-preview', {
-    ...sizing.args,
-    riskBudget: '100.00',
-    volume: '0.40',
-    estimatedRisk: '5.75',
-    estimatedReward: null,
-    estimatedMargin: '9390',
-    rr: null,
-    currency: 'USD',
-    quotedAtMs: STUB_NOW,
-  });
+  await expectRequestedRiskArgs(page, { side: 'sell', riskAmount: '100.00', stopLoss: '1.0900' });
+  await pushRiskPreview(page, await latestRiskPreviewRequest(page), sizingReply('100.00', '0.40', '5.75', '9390'));
   await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−5.75 USD');
   await page.locator('.ticket-cta').click();
   const send = page.locator('.ticket-cta.send');
@@ -689,7 +819,7 @@ test('a second order using 1 percent risk keeps its accepted review through equi
   expect((await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview')).toHaveLength(
     previewCount,
   );
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('closed market session blocks submission and explains why', async ({ page }) => {
@@ -718,7 +848,7 @@ test('closed market session blocks submission and explains why', async ({ page }
   );
   await expect(page.locator('section.order-ticket')).not.toContainText('Market is closed');
   expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('submit dispatch-lock rejection remains visible and re-enables the button', async ({ page }) => {
@@ -741,7 +871,7 @@ test('submit dispatch-lock rejection remains visible and re-enables the button',
   expect(infoLogs).toEqual([]);
   const submit = await wasInvoked(page, 'submit_order');
   expect(submit).toBeDefined();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('portfolio shows positions only and dispatches close through the stubbed bridge', async ({ page }) => {
@@ -793,7 +923,7 @@ test('portfolio shows positions only and dispatches close through the stubbed br
   });
   // Owner: pending orders never render — no Cancel action can run from the list.
   expect(await wasInvoked(page, 'cancel_order')).toBeUndefined();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('clicking a position row opens that symbol on the chart', async ({ page }) => {
@@ -900,7 +1030,7 @@ test('Stop Limit + TIF are wired to the ready backend', async ({ page }) => {
     stopLoss: '1.0800',
     takeProfit: null,
   });
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('staged-order widget: Sell/Buy stages the chart chip, ✕ unstages, nothing dispatched', async ({ page }) => {
@@ -919,7 +1049,7 @@ test('staged-order widget: Sell/Buy stages the chart chip, ✕ unstages, nothing
   // dispatches: no order-check / submit from quote-row clicks.
   await expect.poll(async () => (await stagedGeom(page))?.entryCancel != null, { timeout: 10_000 }).toBe(true);
   await unstageWithPaintedChip(page);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 // ── Canvas-gesture coverage: REAL pointer gestures on the chart, asserting
@@ -961,10 +1091,9 @@ test('canvas gesture: dragging the staged SL handle flips the SL toggle on and w
   // Entry untouched by an SL drag; nothing was dispatched by staging+dragging.
   await expect(page.getByLabel('Order price')).toHaveValue('1.0850');
   await expect.poll(async () => (await stagedGeom(page))?.staged).toBe(true);
-  expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expect(await wasInvoked(page, 'request_order_check')).toBeUndefined();
+  await expectNothingDispatched(page);
   void g;
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('canvas gesture: clicking the painted (\u2715) chip on the entry line unstages without dispatch', async ({
@@ -978,7 +1107,7 @@ test('canvas gesture: clicking the painted (\u2715) chip on the entry line unsta
   // Click EXACTLY where the chip was painted — the old host-frame hit test
   // missed painted targets by the widget-chrome offset (+41, +45)px.
   await unstageWithPaintedChip(page);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('canvas sanity: empty-space drag pans and wheel zooms while staged; widget only swallows its own targets', async ({
@@ -1035,7 +1164,7 @@ test('canvas sanity: empty-space drag pans and wheel zooms while staged; widget 
   await expect.poll(async () => (await stagedGeom(page))?.staged).toBe(true);
   await expect(page.getByLabel('Order price')).toHaveValue('1.0850');
   expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('units menu: ONE input rebinds per mode; TV menu opens from label and indicator, closes on select/outside/Escape', async ({
@@ -1081,16 +1210,10 @@ test('units menu: ONE input rebinds per mode; TV menu opens from label and indic
   await expect(ticket.locator('.ticket-menu')).toHaveCount(0);
   await expect(ticket.getByLabel('Risk amount')).toHaveCount(1);
   await expect(ticket.locator('.ticket-mode-indicator')).toContainText('Risk, USD');
-  await expect(ticket.getByLabel('Risk amount')).toHaveValue('');
-  await expectExitsCleared(page);
-
   // A positive risk amount seeds SL only after the mode is selected and the
   // draft is staged; selecting the mode alone leaves the exits untouched.
-  await page.getByLabel('Risk amount').fill('25');
-  await expect(page.getByLabel('Stop loss enabled')).toBeChecked();
-  await expect(page.getByLabel('Stop loss price')).not.toHaveValue('');
-  await page.getByLabel('Take profit enabled').check();
-  await page.getByLabel('Take profit price').fill('1.0900');
+  await expectDollarRiskSeedsStopLoss(page);
+  await fillTakeProfit(page, '1.0900');
 
   // Switching back clears the risk amount and exits and restores default units.
   await label.click();
@@ -1115,11 +1238,8 @@ test('units menu: ONE input rebinds per mode; TV menu opens from label and indic
   // Changing modes again clears that manual draft and does not retain budget.
   await label.click();
   await ticket.getByRole('menuitemradio', { name: 'Risk, USD' }).click();
-  await expect(ticket.getByLabel('Risk amount')).toHaveValue('');
-  await expectExitsCleared(page);
   // Mode selection alone never enables SL; entering a positive amount does.
-  await page.getByLabel('Risk amount').fill('25');
-  await expect(page.getByLabel('Stop loss enabled')).toBeChecked();
+  await expectDollarRiskSeedsStopLoss(page);
 
   // Changing from money to equity starts a separate sizing draft: the dollar
   // amount and both exits are cleared rather than reinterpreted as a percent.
@@ -1135,15 +1255,12 @@ test('units menu: ONE input rebinds per mode; TV menu opens from label and indic
   expect(Number.isFinite(seeded)).toBe(true);
   expect(seeded).toBeGreaterThan(0);
   expect(seeded).toBeLessThan(entryPrice);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('no-SL flow: SL off + units sizing → Check enabled → Send with stopLoss: null', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await openTradePanel(page);
-  const ticket = page.locator('section.order-ticket');
-  // Stage first (owner flow: the CTA is enabled only for a staged order).
-  await ticket.locator('.ticket-quote-side.buy').click();
+  const ticket = await openAndStageTicket(page);
   // Units sizing first (SL still on), then drop the stop loss.
   await ticket.locator('.ticket-menu-trigger').click();
   await ticket.getByRole('menuitemradio', { name: 'Units' }).click();
@@ -1174,7 +1291,7 @@ test('no-SL flow: SL off + units sizing → Check enabled → Send with stopLoss
   await page.locator('.ticket-cta.send').click();
   const submit = await wasInvoked(page, 'submit_order');
   expect(submit?.args).toMatchObject({ stopLoss: null, takeProfit: null, volume: '0.20', entry: '1.0850' });
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('timeframe switch issues exactly one request_history', async ({ page }) => {
@@ -1187,7 +1304,7 @@ test('timeframe switch issues exactly one request_history', async ({ page }) => 
   await page.getByRole('button', { name: '1m', exact: true }).click();
   await expect(page.locator('.timeframe-tabs button[aria-pressed="true"]')).toHaveText('1m');
   await expect.poll(count, { timeout: 10_000 }).toBe(before + 1);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 // Fixed range volume profile lifecycle: the fixed-range selection is TIME-anchored, so a TIMEFRAME
@@ -1225,7 +1342,7 @@ test('fixed range volume profile survives a timeframe switch and clears on a sym
     return (await profileState())!;
   };
   // Stub series ON the chart before selecting the drawing tool.
-  await expect.poll(async () => (await chartData(page)).length, { timeout: 10_000 }).toBe(10);
+  await expectStubSeriesOnChart(page);
   // Select the fixed range volume profile tool and select two real candle centers.
   await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
   const forecastGroupHead = railGroupHead(page, FORECAST_MEASURE_RAIL_GROUP.id);
@@ -1260,7 +1377,7 @@ test('fixed range volume profile survives a timeframe switch and clears on a sym
       { timeout: 10_000 },
     )
     .toBe(true);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('canvas gesture: cancelling the staged widget RESETS the SL/TP draft — no stale levels on re-stage (owner)', async ({
@@ -1278,11 +1395,9 @@ test('canvas gesture: cancelling the staged widget RESETS the SL/TP draft — no
   await page.mouse.down();
   await page.mouse.move(start.x, start.y + 40, { steps: 6 });
   await page.mouse.up();
-  await expect(slToggle).toBeChecked();
-  await expect(page.getByLabel('Stop loss price')).not.toHaveValue('');
+  await expectStopLossSet(page);
   // …and TP through the ticket (same state the widget mirrors).
-  await page.getByLabel('Take profit enabled').check();
-  await page.getByLabel('Take profit price').fill('1.0900');
+  await fillTakeProfit(page, '1.0900');
   // (✕) on the chart = cancel: the draft must NOT survive into the next stage.
   await clickUnstageChip(page);
   await expect.poll(async () => (await stagedGeom(page))?.staged).toBe(false);
@@ -1299,9 +1414,8 @@ test('canvas gesture: cancelling the staged widget RESETS the SL/TP draft — no
   expect(again.tpCancel).toBeNull();
   expect(again.tpHandle).not.toBeNull();
   // Cancel never dispatched anything.
-  expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expect(await wasInvoked(page, 'request_order_check')).toBeUndefined();
-  expectClean(collected);
+  await expectNothingDispatched(page);
+  expectNoErrors(collected);
 });
 
 test('switching side (Buy→Sell / Sell→Buy) mirrors SL and TP across the new entry (owner)', async ({ page }) => {
@@ -1322,9 +1436,8 @@ test('switching side (Buy→Sell / Sell→Buy) mirrors SL and TP across the new 
   await expect(page.getByLabel('Stop loss price')).toHaveValue('1.08');
   await expect(page.getByLabel('Take profit price')).toHaveValue('1.09');
   // Nothing was dispatched by staging or switching.
-  expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expect(await wasInvoked(page, 'request_order_check')).toBeUndefined();
-  expectClean(collected);
+  await expectNothingDispatched(page);
+  expectNoErrors(collected);
 });
 
 test('switching side without SL or TP starts a fresh draft, and the price reference follows the side', async ({
@@ -1342,18 +1455,14 @@ test('switching side without SL or TP starts a fresh draft, and the price refere
   await expect(reference).toHaveText('Bid');
   await ticket.locator('.ticket-quote-side.buy').click();
   await expect(reference).toHaveText('Ask');
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('risk sizing seeds a valid stop, then rejects previews for an invalid stop distance (owner)', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await openTradePanel(page);
-  const ticket = page.locator('section.order-ticket');
-  await ticket.locator('.ticket-quote-side.buy').click();
-  await expect.poll(async () => (await stagedGeom(page))?.staged, { timeout: 10_000 }).toBe(true);
   // Real instrument metadata (the stub ships none) → the stop-distance guard is
   // ACTIVE: EURUSD-like sizes, required minimum = 20 ticks = 20 pts.
-  await pushEvent(page, 'symbol-info', eurUsdSymbolInfo());
+  const ticket = await stageTicketWithEurUsdInfo(page);
   // Select the sizing basis first. The mode alone must not turn SL on or seed a
   // price; the positive budget below does that for the staged draft.
   await ticket.locator('.ticket-menu-trigger').click();
@@ -1378,20 +1487,16 @@ test('risk sizing seeds a valid stop, then rejects previews for an invalid stop 
   await page.waitForTimeout(250);
   await expect.poll(previewCount).toBe(validPreviewCount);
   await expect(ticket.getByLabel('Risk amount')).toHaveValue('25');
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('chart handles show the money at SL/TP in the account currency — only when the level is set (owner)', async ({
   page,
 }) => {
   const collected = await gotoWithStub(page);
-  await openTradePanel(page);
-  const ticket = page.locator('section.order-ticket');
-  await ticket.locator('.ticket-quote-side.buy').click();
-  await expect.poll(async () => (await stagedGeom(page))?.staged, { timeout: 10_000 }).toBe(true);
   // Instrument metadata: contract 100000, account currency USD (the stub) —
   // entry 1.0850 (market buy) × volume 1 makes the math deterministic.
-  await pushEvent(page, 'symbol-info', eurUsdSymbolInfo());
+  await stageTicketWithEurUsdInfo(page);
   // No levels set → both floating handles keep the plain SL/TP label.
   const g = (await stagedGeom(page))!;
   expect(g.slMoney).toBeNull();
@@ -1412,7 +1517,7 @@ test('chart handles show the money at SL/TP in the account currency — only whe
   // Turning a level OFF hides its money again.
   await page.getByLabel('Stop loss enabled').uncheck();
   await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBeNull();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('live bar updates preserve a panned viewport and following resumes near the latest candle', async ({ page }) => {
@@ -1440,7 +1545,7 @@ test('live bar updates preserve a panned viewport and following resumes near the
   await pushNextBarUpdate(page);
   await expect.poll(async () => (await chartData(page)).length).toBe(12);
   await expect.poll(async () => (await chartRange(page))!.to).toBeCloseTo(following.to + 1, 5);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('real panning can move every candle beyond the left edge and realtime keeps that view', async ({ page }) => {
@@ -1462,7 +1567,7 @@ test('real panning can move every candle beyond the left edge and realtime keeps
   expect(after.from).toBeGreaterThan(10);
   expect(after.from).toBeCloseTo(parked.from, 5);
   expect(after.to).toBeCloseTo(parked.to, 5);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('updates inside the follow zone preserve distance from the five-bar end anchor', async ({ page }) => {
@@ -1495,12 +1600,12 @@ test('updates inside the follow zone preserve distance from the five-bar end anc
   });
   await expect.poll(async () => (await chartData(page)).length).toBe(11);
   await expect.poll(async () => (await chartRange(page))!.to).toBeCloseTo(parked.to + 1, 5);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('price lines: live bid AND ask lines, ask above bid (owner, CFD)', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await expect.poll(async () => (await chartData(page)).length, { timeout: 10_000 }).toBe(10);
+  await expectStubSeriesOnChart(page);
   await pushEvent(page, 'quote-update', {
     symbol: 'EURUSD',
     timeMs: STUB_NOW,
@@ -1537,18 +1642,17 @@ test('price lines: live bid AND ask lines, ask above bid (owner, CFD)', async ({
       { timeout: 10_000 },
     )
     .toBeGreaterThan(narrow.bidY! - narrow.askY!);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('symbol switch re-fits the price scale — the previous ticker scale must not survive (owner)', async ({ page }) => {
   await seedNas100Favorite(page);
   const collected = await gotoWithStub(page);
-  const range = async () => (await stagedGeom(page))?.priceRange ?? null;
   // Wait for the stub series to be ON the chart (10 bars) before pinning the
   // fitted scale — an empty chart has a default priceRange too.
-  await expect.poll(async () => (await chartData(page)).length, { timeout: 10_000 }).toBe(10);
-  await expect.poll(async () => (await range()) !== null, { timeout: 10_000 }).toBe(true);
-  const fitted = (await range())!;
+  await expectStubSeriesOnChart(page);
+  await expect.poll(async () => (await stagedPriceRange(page)) !== null, { timeout: 10_000 }).toBe(true);
+  const fitted = (await stagedPriceRange(page))!;
   const rect = await page.evaluate(() => {
     const el = document.querySelector('.chart-host');
     const r = (el as HTMLElement).getBoundingClientRect();
@@ -1562,7 +1666,7 @@ test('symbol switch re-fits the price scale — the previous ticker scale must n
   await expect
     .poll(
       async () => {
-        const r = await range();
+        const r = await stagedPriceRange(page);
         return r ? Math.abs(r.min - fitted.min) > 1e-7 || Math.abs(r.max - fitted.max) > 1e-7 : false;
       },
       { timeout: 5_000 },
@@ -1573,15 +1677,14 @@ test('symbol switch re-fits the price scale — the previous ticker scale must n
   // The new series must get a REFIT scale: NAS100 data (stub series at ~30432)
   // on a NAS100 scale — never the previous ticker's ~1.085 scale.
   await expectNas100PriceScale(page);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('Risk, USD sizing must not break the chart scale after a symbol switch (owner)', async ({ page }) => {
   await seedNas100Favorite(page);
   const collected = await gotoWithStub(page);
   await openTradePanel(page);
-  const range = async () => (await stagedGeom(page))?.priceRange ?? null;
-  await expect.poll(async () => (await chartData(page)).length, { timeout: 10_000 }).toBe(10);
+  await expectStubSeriesOnChart(page);
   // Switch to the NAS100 series (stub candles at ~30432) and wait for the refit.
   await openNas100Chart(page);
   await expectNas100PriceScale(page);
@@ -1594,17 +1697,15 @@ test('Risk, USD sizing must not break the chart scale after a symbol switch (own
   // The scale must STILL fit the NAS100 series — no stale/foreign scale and no
   // collapsed view (owner: 'jak wlaczam opcje risk, usd to sie pojawia na
   // wykresie' — the chart broke on mode select).
-  const after = await range();
+  const after = await stagedPriceRange(page);
   expect(after).not.toBeNull();
   expect(after!.min).toBeGreaterThan(30_000);
   expect(after!.max).toBeGreaterThan(30_000);
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('pending risk sizing keeps loss and reward based on actual volume', async ({ page }) => {
-  const collected = await gotoWithStub(page, { responses: { request_risk_preview: null } });
-  await openTradePanel(page);
-  await fillRiskDraft(page);
+  const collected = await startRiskDraft(page);
   await pushEvent(
     page,
     'symbol-info',
@@ -1620,18 +1721,13 @@ test('pending risk sizing keeps loss and reward based on actual volume', async (
   await page.getByLabel('Take profit enabled').check();
   await page.getByRole('button', { name: 'Swap Take profit input to price' }).click();
   await page.getByLabel('Take profit price').fill('1.0900');
-  await expectRequestedTakeProfit(page, '1.0900');
-  const request = (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-  await pushEvent(page, 'risk-preview', {
-    ...request.args,
+  await answerTakeProfitSizing(page, '1.0900', {
     riskBudget: '25.00',
     volume: '4.20',
     estimatedRisk: '57.75',
     estimatedReward: '57.75',
     estimatedMargin: '105.00',
     rr: '1.00',
-    currency: 'USD',
-    quotedAtMs: STUB_NOW,
   });
   await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−57.75 USD');
   await page.getByLabel('Risk amount').fill('59');
@@ -1641,55 +1737,36 @@ test('pending risk sizing keeps loss and reward based on actual volume', async (
   await expect.poll(async () => (await stagedGeom(page))?.tpMoney).toBe('+57.75 USD');
   await expect.poll(async () => (await stagedGeom(page))?.riskRewardLabel).toBe('1.00');
   await expect(page.locator('.ticket-risk-reward')).toHaveText('RR 1.00');
-  await expect
-    .poll(
-      async () =>
-        (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)?.args.riskAmount,
-    )
-    .toBe('59');
-  const updated = (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-  await pushEvent(page, 'risk-preview', {
-    ...updated.args,
+  await expect.poll(async () => (await lastRiskPreviewRequest(page))?.args.riskAmount).toBe('59');
+  await pushRiskPreview(page, await latestRiskPreviewRequest(page), {
     riskBudget: '59.00',
     volume: '4.20',
     estimatedRisk: '58.80',
     estimatedReward: '64.68',
     estimatedMargin: '105.00',
     rr: '1.10',
-    currency: 'USD',
-    quotedAtMs: STUB_NOW,
   });
   await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−58.80 USD');
   await expect.poll(async () => (await stagedGeom(page))?.tpMoney).toBe('+64.68 USD');
   await expect.poll(async () => (await stagedGeom(page))?.riskRewardLabel).toBe('1.10');
   await expect(page.locator('.ticket-risk-reward')).toHaveText('RR 1.10');
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 for (const level of ['sl', 'tp'] as const) {
   test(`staged ${level.toUpperCase()} drag updates shared RR and holds SL dollars until release`, async ({ page }) => {
-    const collected = await gotoWithStub(page, { responses: { request_risk_preview: null } });
-    await openTradePanel(page);
-    await fillRiskDraft(page);
+    const collected = await startRiskDraft(page);
     await page.getByLabel('Stop loss price').fill('1.0840');
     await page.getByLabel('Take profit enabled').check();
     await page.getByLabel('Take profit price').fill('1.0860');
-    await expect
-      .poll(
-        async () => (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)?.args,
-      )
-      .toMatchObject({ stopLoss: '1.0840', takeProfit: '1.0860' });
-    const request = (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-    await pushEvent(page, 'risk-preview', {
-      ...request.args,
+    await expectRequestedRiskArgs(page, { stopLoss: '1.0840', takeProfit: '1.0860' });
+    await pushRiskPreview(page, await latestRiskPreviewRequest(page), {
       riskBudget: '25.00',
       volume: '2.60',
       estimatedRisk: '25.00',
       estimatedReward: '24.50',
       estimatedMargin: '105.00',
       rr: '0.98',
-      currency: 'USD',
-      quotedAtMs: STUB_NOW,
     });
     // RR is independent of volume: it can match while the passive broker-volume
     // sync still leaves amounts based on the previous size. Capture the drag
@@ -1724,34 +1801,26 @@ for (const level of ['sl', 'tp'] as const) {
       await expect.poll(async () => (await stagedGeom(page))?.slMoney).not.toBe(before.slMoney);
     }
     expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-    expectClean(collected);
+    expectNoErrors(collected);
   });
 }
 
 test('staged RR matches broker SL/TP amounts rather than equal price distances', async ({ page }) => {
-  const collected = await gotoWithStub(page, { responses: { request_risk_preview: null } });
-  await openTradePanel(page);
-  await fillRiskDraft(page);
-  await page.getByLabel('Take profit enabled').check();
-  await page.getByLabel('Take profit price').fill('1.0900');
-  await expectRequestedTakeProfit(page, '1.0900');
-  const request = (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-  await pushEvent(page, 'risk-preview', {
-    ...request.args,
+  const collected = await startRiskDraft(page);
+  await fillTakeProfit(page, '1.0900');
+  await answerTakeProfitSizing(page, '1.0900', {
     riskBudget: '25.00',
     volume: '2.60',
     estimatedRisk: '57.56',
     estimatedReward: '56.19',
     estimatedMargin: '105.00',
     rr: '0.98',
-    currency: 'USD',
-    quotedAtMs: STUB_NOW,
   });
   await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−57.56 USD');
   await expect.poll(async () => (await stagedGeom(page))?.tpMoney).toBe('+56.19 USD');
   await expect.poll(async () => (await stagedGeom(page))?.riskRewardLabel).toBe('0.98');
   await expect(page.locator('.ticket-risk-reward')).toHaveText('RR 0.98');
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('equity allocation defaults to 100 and invalidates sizing and review when edited', async ({ page }) => {
@@ -1774,11 +1843,7 @@ test('equity allocation defaults to 100 and invalidates sizing and review when e
       ?.args.draftVersion as number;
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect
-      .poll(
-        async () =>
-          (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)?.args
-            .draftVersion as number,
-      )
+      .poll(async () => (await lastRiskPreviewRequest(page))?.args.draftVersion as number)
       .toBeGreaterThan(checkedVersion);
   }
   const count = (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').length;
@@ -1794,78 +1859,48 @@ test('equity allocation defaults to 100 and invalidates sizing and review when e
   await expect(page.getByRole('button', { name: 'Start creating order' })).toBeDisabled();
   await allocation.fill('40');
   await expect(page.getByRole('button', { name: 'Start creating order' })).toBeEnabled();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('halving equity allocation halves the percent risk budget and updates checked volume', async ({ page }) => {
-  const collected = await gotoWithStub(page, { responses: { request_risk_preview: null } });
-  await openTradePanel(page);
-  await page.locator('.ticket-quote-side.buy').click();
-  await page.locator('.ticket-menu-trigger').click();
-  await page.getByRole('menuitemradio', { name: 'Risk, % equity' }).click();
+  const collected = await gotoWithStub(page, NO_AUTO_RISK_PREVIEW_STUB);
+  await stageRiskMode(page, 'buy', 'equity');
   await page.getByLabel('Risk percent').fill('1');
   await page.getByLabel('Stop loss price').fill('1.0800');
-  const latest = async () =>
-    (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
   // Wait for the request carrying the typed stop: the app first requests with the
   // seeded stop, and a reply to that superseded draftVersion is (correctly) ignored.
-  await expect
-    .poll(async () => (await latest())?.args)
-    .toMatchObject({ stopLoss: '1.0800', riskAmount: '100.00', equityAllocationPercent: '100' });
-  const full = await latest();
-  const preview = (args: Record<string, unknown>, volume: string, budget: string) => ({
-    ...args,
-    volume,
-    riskBudget: budget,
-    estimatedRisk: budget,
-    estimatedMargin: '1000',
-    estimatedReward: null,
-    rr: null,
-    currency: 'USD',
-    quotedAtMs: STUB_NOW,
+  await expectRequestedRiskArgs(page, {
+    stopLoss: '1.0800',
+    riskAmount: '100.00',
+    equityAllocationPercent: '100',
   });
-  await pushEvent(page, 'risk-preview', preview(full.args, '1.00', '100.00'));
+  const full = await latestRiskPreviewRequest(page);
+  const reply = (volume: string, budget: string): BrokerSizingReply => sizingReply(budget, volume, budget, '1000');
+  await pushRiskPreview(page, full, reply('1.00', '100.00'));
   await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−100.00 USD');
   await page.getByLabel('Equity allocation percent').fill('50');
-  await expect
-    .poll(async () => (await latest())?.args)
-    .toMatchObject({ riskAmount: '50.00', equityAllocationPercent: '50' });
+  await expectRequestedRiskArgs(page, { riskAmount: '50.00', equityAllocationPercent: '50' });
   await expect(page.locator('.ticket-hint').filter({ hasText: '≈' })).toHaveText('≈ 50.00 USD');
-  const half = await latest();
+  const half = await latestRiskPreviewRequest(page);
   expect(half.args.draftVersion as number).toBeGreaterThan(full.args.draftVersion as number);
-  await pushEvent(page, 'risk-preview', preview(half.args, '0.50', '50.00'));
+  await pushRiskPreview(page, half, reply('0.50', '50.00'));
   await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−50.00 USD');
   // A late full-equity response cannot restore the previous volume/budget.
-  await pushEvent(page, 'risk-preview', preview(full.args, '1.00', '100.00'));
+  await pushRiskPreview(page, full, reply('1.00', '100.00'));
   await page.getByRole('button', { name: 'Start creating order' }).click();
   await expect(page.getByRole('button', { name: 'Send order', exact: true })).toBeEnabled();
   expect((await wasInvoked(page, 'request_order_check'))?.args.volume).toBe('0.50');
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 for (const mode of ['equity', 'money'] as const) {
   test(`${mode} SL drag resizes volume before release and broker confirmation keeps risk stable`, async ({ page }) => {
-    const collected = await gotoWithStub(page, {
-      responses: { request_risk_preview: null, project_risk_preview: 'reactive' },
-    });
+    const collected = await gotoWithStub(page, REACTIVE_RISK_PROJECTION_STUB);
     await stageRiskSizedTicket(page, mode, mode === 'equity' ? '1' : '100');
     const riskBudget = mode === 'equity' ? '100.00' : '100';
     await page.getByLabel('Stop loss price').fill('1.0840');
-    const latest = async () =>
-      (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-    await expect.poll(async () => (await latest())?.args).toMatchObject({ stopLoss: '1.0840', riskAmount: riskBudget });
-    const request = await latest();
-    await pushEvent(page, 'risk-preview', {
-      ...request.args,
-      riskBudget: '100',
-      volume: '1.00',
-      estimatedRisk: '100',
-      estimatedMargin: '200',
-      estimatedReward: null,
-      rr: null,
-      currency: 'USD',
-      quotedAtMs: STUB_NOW,
-    });
+    await expectRequestedRiskArgs(page, { stopLoss: '1.0840', riskAmount: riskBudget });
+    await pushRiskPreview(page, await latestRiskPreviewRequest(page), sizingReply('100', '1.00', '100', '200'));
     await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−100.00 USD');
     await dragStopLossHandleDown(page, 24);
     await expect(page.getByLabel('Stop loss price')).not.toHaveValue('1.0840');
@@ -1878,41 +1913,20 @@ for (const mode of ['equity', 'money'] as const) {
     await expect(page.getByRole('button', { name: 'Send order', exact: true })).toBeDisabled();
     expect((await wasInvoked(page, 'request_order_check'))?.args.volume).toBe('0.50');
     await page.mouse.up();
-    await expect.poll(async () => (await latest())?.args.stopLoss).not.toBe('1.0840');
-    const finalRequest = await latest();
-    await pushEvent(page, 'risk-preview', {
-      ...finalRequest.args,
-      riskBudget: '100',
-      volume: '0.50',
-      estimatedRisk: '100',
-      estimatedMargin: '100',
-      estimatedReward: null,
-      rr: null,
-      currency: 'USD',
-      quotedAtMs: STUB_NOW,
-    });
+    await expect.poll(async () => (await latestRiskPreviewRequest(page))?.args.stopLoss).not.toBe('1.0840');
+    const finalRequest = await latestRiskPreviewRequest(page);
+    await pushRiskPreview(page, finalRequest, sizingReply('100', '0.50', '100'));
     await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−100.00 USD');
     await expect(page.getByRole('button', { name: 'Send order', exact: true })).toBeEnabled();
     // A delayed native projection must not overwrite a newer MT5 quote.
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect
-      .poll(async () => (await latest())?.args.draftVersion as number)
+      .poll(async () => (await latestRiskPreviewRequest(page))?.args.draftVersion as number)
       .toBeGreaterThan(finalRequest.args.draftVersion as number);
     await holdRiskProjection(page);
     await page.getByLabel('Stop loss price').fill('1.0835');
-    await expect.poll(async () => (await latest())?.args.stopLoss).toBe('1.0835');
-    const newest = await latest();
-    await pushEvent(page, 'risk-preview', {
-      ...newest.args,
-      riskBudget: '100',
-      volume: '0.40',
-      estimatedRisk: '80',
-      estimatedMargin: '100',
-      estimatedReward: null,
-      rr: null,
-      currency: 'USD',
-      quotedAtMs: STUB_NOW,
-    });
+    await expect.poll(async () => (await latestRiskPreviewRequest(page))?.args.stopLoss).toBe('1.0835');
+    await pushRiskPreview(page, await latestRiskPreviewRequest(page), sizingReply('100', '0.40', '80'));
     await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−80.00 USD');
     await page.evaluate(async () => {
       const w = window as unknown as { __releaseRiskProjection?: () => void };
@@ -1923,16 +1937,13 @@ for (const mode of ['equity', 'money'] as const) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     });
     await expect.poll(async () => (await stagedGeom(page))?.volume).toBe('0.40');
-    await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−80.00 USD');
-    expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-    expectClean(collected);
+    await expectBrokerSizingApplied(page, '−80.00 USD');
+    expectNoErrors(collected);
   });
 }
 
 test('live quotes do not move market entry or exits during a staged drag', async ({ page }) => {
-  const collected = await gotoWithStub(page, { responses: { request_risk_preview: null } });
-  await openTradePanel(page);
-  await fillRiskDraft(page);
+  const collected = await startRiskDraft(page);
   await page.getByLabel('Stop loss price').fill('1.0840');
   await expect.poll(async () => (await stagedGeom(page))?.slHandle).not.toBeNull();
   await dragStopLossHandleDown(page, 24);
@@ -1956,32 +1967,17 @@ test('live quotes do not move market entry or exits during a staged drag', async
     .poll(async () => Number(await page.getByLabel('Stop loss price').inputValue()))
     .toBeCloseTo(Number(draggedStop) + 0.001, 4);
   expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 for (const mode of ['equity', 'money'] as const) {
   test(`${mode} SL dollar label stays frozen until mouse release`, async ({ page }) => {
-    const collected = await gotoWithStub(page, {
-      responses: { request_risk_preview: null, project_risk_preview: 'reactive' },
-    });
+    const collected = await gotoWithStub(page, REACTIVE_RISK_PROJECTION_STUB);
     await stageRiskSizedTicket(page, mode, mode === 'equity' ? '1' : '100');
     await page.getByLabel('Stop loss price').fill('1.0840');
-    const latest = async () =>
-      (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-    await expect.poll(async () => (await latest())?.args.stopLoss).toBe('1.0840');
-    const initial = await latest();
-    const reply = (args: Record<string, unknown>, volume: string, risk: string) => ({
-      ...args,
-      riskBudget: '100',
-      volume,
-      estimatedRisk: risk,
-      estimatedMargin: '100',
-      estimatedReward: null,
-      rr: null,
-      currency: 'USD',
-      quotedAtMs: STUB_NOW,
-    });
-    await pushEvent(page, 'risk-preview', reply(initial.args, '1.00', '100'));
+    await expect.poll(async () => (await latestRiskPreviewRequest(page))?.args.stopLoss).toBe('1.0840');
+    const reply = (volume: string, risk: string): BrokerSizingReply => sizingReply('100', volume, risk);
+    await pushRiskPreview(page, await latestRiskPreviewRequest(page), reply('1.00', '100'));
     await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−100.00 USD');
     await dragStopLossHandleDown(page, 24);
     // The debounced request can run mid-drag under load; a reply echoing that
@@ -1990,57 +1986,42 @@ for (const mode of ['equity', 'money'] as const) {
     await expect
       .poll(async () => {
         const stop = await page.getByLabel('Stop loss price').inputValue();
-        return stop !== '1.0840' && (await latest())?.args.stopLoss === stop;
+        return stop !== '1.0840' && (await latestRiskPreviewRequest(page))?.args.stopLoss === stop;
       })
       .toBe(true);
-    const moved = await latest();
+    const moved = await latestRiskPreviewRequest(page);
     // A fresh broker result may refine volume while the display is held.
-    await pushEvent(page, 'risk-preview', reply(moved.args, '0.40', '80'));
+    await pushRiskPreview(page, moved, reply('0.40', '80'));
     await expect.poll(async () => (await stagedGeom(page))?.volume).toBe('0.40');
     await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−100.00 USD');
     await page.mouse.up();
-    await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−80.00 USD');
-    expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-    expectClean(collected);
+    await expectBrokerSizingApplied(page, '−80.00 USD');
+    expectNoErrors(collected);
   });
 }
 
 for (const mode of ['equity', 'money'] as const) {
   for (const side of ['buy', 'sell'] as const) {
     test(`${mode} ${side} risk increases volume while keeping the seeded SL visible`, async ({ page }) => {
-      const collected = await gotoWithStub(page, {
-        responses: { request_risk_preview: null, project_risk_preview: 'reactive' },
-      });
-      await openTradePanel(page);
-      await page.locator(`.ticket-quote-side.${side}`).click();
-      await page.locator('.ticket-menu-trigger').click();
-      await page.getByRole('menuitemradio', { name: mode === 'equity' ? 'Risk, % equity' : 'Risk, USD' }).click();
-      const input = page.getByLabel(mode === 'equity' ? 'Risk percent' : 'Risk amount');
+      const collected = await gotoWithStub(page, REACTIVE_RISK_PROJECTION_STUB);
+      await stageRiskMode(page, side, mode);
+      const input = page.getByLabel(RISK_AMOUNT_LABEL[mode]);
       await input.fill(mode === 'equity' ? '1' : '100');
-      const latest = async () =>
-        (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-      await expect.poll(async () => (await latest())?.args).toBeDefined();
-      const initial = await latest();
+      await expect.poll(async () => (await latestRiskPreviewRequest(page))?.args).toBeDefined();
+      const initial = await latestRiskPreviewRequest(page);
       const stop = String(initial.args.stopLoss);
-      const reply = (args: Record<string, unknown>, volume: string, risk: string) => ({
-        ...args,
-        riskBudget: args.riskAmount,
-        volume,
-        estimatedRisk: risk,
-        estimatedMargin: '100',
-        estimatedReward: null,
-        rr: null,
-        currency: 'USD',
-        quotedAtMs: STUB_NOW,
-      });
-      await pushEvent(page, 'risk-preview', reply(initial.args, '2', '100'));
+      const reply = (request: RecordedInvoke, volume: string, risk: string): BrokerSizingReply =>
+        sizingReply(request.args.riskAmount as string, volume, risk);
+      await pushRiskPreview(page, initial, reply(initial, '2', '100'));
       await expect.poll(async () => (await stagedGeom(page))?.volume).toBe('2');
       await expect(page.getByLabel('Stop loss price')).toHaveValue(stop);
       await input.fill(mode === 'equity' ? '100' : '1000');
-      await expect.poll(async () => (await latest())?.args.riskAmount).not.toBe(initial.args.riskAmount);
-      const increased = await latest();
+      await expect
+        .poll(async () => (await latestRiskPreviewRequest(page))?.args.riskAmount)
+        .not.toBe(initial.args.riskAmount);
+      const increased = await latestRiskPreviewRequest(page);
       expect(increased.args.stopLoss).toBe(stop);
-      await pushEvent(page, 'risk-preview', reply(increased.args, '17.3', '213.48'));
+      await pushRiskPreview(page, increased, reply(increased, '17.3', '213.48'));
       await expect.poll(async () => (await stagedGeom(page))?.volume).toBe('17.3');
       await expect(page.getByLabel('Stop loss price')).toHaveValue(stop);
       await expect.poll(async () => (await stagedGeom(page))?.slMoney).toBe('−213.48 USD');
@@ -2053,19 +2034,15 @@ for (const mode of ['equity', 'money'] as const) {
       ).toBe(false);
       // Capped broker sizing reports achievable risk; it must not move SL to spend the remainder.
       expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-      expectClean(collected);
+      expectNoErrors(collected);
     });
   }
 
   test(`${mode} risk sizing preserves SL distance through a quote before the broker reply`, async ({ page }) => {
-    const collected = await gotoWithStub(page, {
-      responses: { request_risk_preview: null, project_risk_preview: 'reactive' },
-    });
+    const collected = await gotoWithStub(page, REACTIVE_RISK_PROJECTION_STUB);
     await stageRiskSizedTicket(page, mode, mode === 'equity' ? '100' : '1000');
-    const latest = async () =>
-      (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-    await expect.poll(async () => (await latest())?.args).toBeDefined();
-    const initial = await latest();
+    await expect.poll(async () => (await latestRiskPreviewRequest(page))?.args).toBeDefined();
+    const initial = await latestRiskPreviewRequest(page);
     await pushEvent(page, 'quote-update', {
       symbol: 'EURUSD',
       bid: '1.0856',
@@ -2076,8 +2053,8 @@ for (const mode of ['equity', 'money'] as const) {
       flags: 3,
       timeMs: STUB_NOW + 1000,
     });
-    await expect.poll(async () => (await latest())?.args.entry).toBe('1.0860');
-    const moved = await latest();
+    await expect.poll(async () => (await latestRiskPreviewRequest(page))?.args.entry).toBe('1.0860');
+    const moved = await latestRiskPreviewRequest(page);
     expect(Number(moved.args.stopLoss)).toBeCloseTo(Number(initial.args.stopLoss) + 0.001, 4);
     await pushEvent(page, 'risk-preview', {
       ...moved.args,
@@ -2093,30 +2070,16 @@ for (const mode of ['equity', 'money'] as const) {
     await expect.poll(async () => (await stagedGeom(page))?.volume).toBe('17.3');
     await expect(page.getByLabel('Stop loss price')).toHaveValue(String(moved.args.stopLoss));
     expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-    expectClean(collected);
+    expectNoErrors(collected);
   });
 }
 
 test('manual SL edit wins over a delayed risk volume projection', async ({ page }) => {
-  const collected = await gotoWithStub(page, {
-    responses: { request_risk_preview: null, project_risk_preview: 'reactive' },
-  });
+  const collected = await gotoWithStub(page, REACTIVE_RISK_PROJECTION_STUB);
   await openTradePanel(page);
   await fillRiskDraft(page);
-  const latest = async () =>
-    (await stubInvocations(page)).filter((item) => item.cmd === 'request_risk_preview').at(-1)!;
-  const initial = await latest();
-  await pushEvent(page, 'risk-preview', {
-    ...initial.args,
-    riskBudget: '25',
-    volume: '1',
-    estimatedRisk: '25',
-    estimatedMargin: '100',
-    estimatedReward: null,
-    rr: null,
-    currency: 'USD',
-    quotedAtMs: STUB_NOW,
-  });
+  const latest = async () => (await lastRiskPreviewRequest(page))!;
+  await pushRiskPreview(page, await latest(), sizingReply('25', '1', '25'));
   await expect.poll(async () => (await stagedGeom(page))?.volume).toBe('1');
   await holdRiskProjection(page, '100');
   await page.getByLabel('Risk amount').fill('100');
@@ -2129,17 +2092,7 @@ test('manual SL edit wins over a delayed risk volume projection', async ({ page 
     .toBe('function');
   await page.getByLabel('Stop loss price').fill('1.0820');
   await expect.poll(async () => (await latest())?.args.stopLoss).toBe('1.0820');
-  await pushEvent(page, 'risk-preview', {
-    ...(await latest()).args,
-    riskBudget: '100',
-    volume: '3',
-    estimatedRisk: '100',
-    estimatedMargin: '100',
-    estimatedReward: null,
-    rr: null,
-    currency: 'USD',
-    quotedAtMs: STUB_NOW,
-  });
+  await pushRiskPreview(page, await latest(), sizingReply('100', '3', '100'));
   await expect.poll(async () => (await stagedGeom(page))?.volume).toBe('3');
   await page.evaluate(async () => {
     (window as unknown as { __releaseRiskProjection?: () => void }).__releaseRiskProjection!();
@@ -2148,16 +2101,13 @@ test('manual SL edit wins over a delayed risk volume projection', async ({ page 
   await expect(page.getByLabel('Stop loss price')).toHaveValue('1.0820');
   await expect.poll(async () => (await stagedGeom(page))?.volume).toBe('3');
   expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('Risk % input clamps to 0–100, keeps decimals, and leaves money risk unrestricted', async ({ page }) => {
-  const collected = await gotoWithStub(page, { responses: { request_risk_preview: null } });
-  await openTradePanel(page);
-  await page.locator('.ticket-quote-side.buy').click();
-  await page.locator('.ticket-menu-trigger').click();
-  await page.getByRole('menuitemradio', { name: 'Risk, % equity' }).click();
-  const percent = page.getByLabel('Risk percent');
+  const collected = await gotoWithStub(page, NO_AUTO_RISK_PREVIEW_STUB);
+  await stageRiskMode(page, 'buy', 'equity');
+  const percent = page.getByLabel(RISK_AMOUNT_LABEL.equity);
   await percent.fill('101');
   await expect(percent).toHaveValue('100');
   await expect(percent).toHaveAttribute('min', '0');
@@ -2168,23 +2118,19 @@ test('Risk % input clamps to 0–100, keeps decimals, and leaves money risk unre
   await expect(percent).toHaveValue('25.5');
   await percent.fill('');
   await expect(percent).toHaveValue('');
-  await page.locator('.ticket-menu-trigger').click();
-  await page.getByRole('menuitemradio', { name: 'Risk, USD' }).click();
+  await pickRiskMode(page, 'money');
   await page.getByLabel('Risk amount').fill('1000');
   await expect(page.getByLabel('Risk amount')).toHaveValue('1000');
   expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 for (const mode of ['money', 'equity'] as const) {
   for (const side of ['buy', 'sell'] as const) {
     test(`${side} selecting ${mode} risk waits for a value before notifying about missing SL`, async ({ page }) => {
-      const collected = await gotoWithStub(page, { responses: { request_risk_preview: null } });
-      await openTradePanel(page);
-      await page.locator(`.ticket-quote-side.${side}`).click();
-      await page.locator('.ticket-menu-trigger').click();
-      await page.getByRole('menuitemradio', { name: mode === 'money' ? 'Risk, USD' : 'Risk, % equity' }).click();
-      const input = page.getByLabel(mode === 'money' ? 'Risk amount' : 'Risk percent');
+      const collected = await gotoWithStub(page, NO_AUTO_RISK_PREVIEW_STUB);
+      await stageRiskMode(page, side, mode);
+      const input = page.getByLabel(RISK_AMOUNT_LABEL[mode]);
       await expect(input).toHaveValue('');
       await expect(page.getByLabel('Stop loss enabled')).not.toBeChecked();
       await expect(page.getByRole('button', { name: 'Start creating order' })).toBeDisabled();
@@ -2200,7 +2146,7 @@ for (const mode of ['money', 'equity'] as const) {
       await input.fill('');
       await expect(notice).toBeHidden();
       expect(await wasInvoked(page, 'submit_order')).toBeUndefined();
-      expectClean(collected);
+      expectNoErrors(collected);
     });
   }
 }

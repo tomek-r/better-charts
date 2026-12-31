@@ -1,16 +1,14 @@
-import { act } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { useEffect, type ComponentType, type ReactNode } from 'react';
-import { BridgeSessionScope } from '../../src/features/bridge/BridgeSessionProvider';
 import { createBridgeSession, type BridgeSession } from '../../src/features/bridge/bridgeSession';
 import { createSharedBridgeStores } from '../../src/features/bridge/bridgeSessionStores';
 import { createBridgeStartup } from '../../src/features/bridge/bridgeStartup';
-import { ChartWorkspaceScope } from '../../src/features/chart/ChartWorkspaceProvider';
 import { createChartWorkspace, type ChartWorkspace } from '../../src/features/chart/workspace/chartWorkspace';
-import { ExecutionProvider } from '../../src/features/execution/ExecutionProvider';
 import { OrderTicketProvider } from '../../src/features/order-ticket/OrderTicketProvider';
 import { useOrderTicketStores } from '../../src/features/order-ticket/draft/orderTicketContext';
 import type { OrderTicketStores } from '../../src/features/order-ticket/draft/orderTicketStores';
-import { ErrorNotificationsProvider } from '../../src/shared/ui/notification/ErrorNotifications';
+import { ErrorNotifications } from '../../src/shared/ui/notification/ErrorNotifications';
+import { ExecutionSurfaceScopes } from './executionScopes';
 
 export interface TicketTreeOptions {
   readonly onStores?: (stores: OrderTicketStores) => void;
@@ -41,18 +39,12 @@ export function createTicketTree(options: TicketTreeOptions = {}): TicketTree {
   };
   function Providers({ children }: { readonly children: ReactNode }) {
     return (
-      <ErrorNotificationsProvider>
-        <ChartWorkspaceScope workspace={workspace}>
-          <BridgeSessionScope session={session}>
-            <ExecutionProvider>
-              <OrderTicketProvider>
-                <TicketStoresProbe onStores={captureStores} />
-                {children}
-              </OrderTicketProvider>
-            </ExecutionProvider>
-          </BridgeSessionScope>
-        </ChartWorkspaceScope>
-      </ErrorNotificationsProvider>
+      <ExecutionSurfaceScopes workspace={workspace} session={session}>
+        <OrderTicketProvider>
+          <TicketStoresProbe onStores={captureStores} />
+          {children}
+        </OrderTicketProvider>
+      </ExecutionSurfaceScopes>
     );
   }
   return {
@@ -69,4 +61,19 @@ export function createTicketTree(options: TicketTreeOptions = {}): TicketTree {
       act(change);
     },
   };
+}
+
+/**
+ * Mounts ticket UI with the shared error notices inside the ticket providers, the way the app mounts
+ * both, and hands back the page it rendered into.
+ */
+export function renderTicketWithNotices(tree: TicketTree, ticketUi: ReactNode): HTMLElement {
+  const { container } = render(
+    <>
+      {ticketUi}
+      <ErrorNotifications />
+    </>,
+    { wrapper: tree.Providers },
+  );
+  return container;
 }

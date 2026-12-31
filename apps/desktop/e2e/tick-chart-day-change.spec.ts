@@ -103,17 +103,46 @@ class InstantSeriesSource extends FakeSeriesSource {
   }
 }
 
-/** One daily read under test: its fake source, the reader and the number of changes it reported. */
-function openDailyRead(source: FakeSeriesSource = new FakeSeriesSource()): {
+/** The source, the reader and the reported change count of one daily read. */
+interface DailyRead {
   source: FakeSeriesSource;
   previous: PreviousDailyClose;
   changeCount(): number;
-} {
+}
+
+/** One daily read under test: its fake source, the reader and the number of changes it reported. */
+function openDailyRead(source: FakeSeriesSource = new FakeSeriesSource()): DailyRead {
   let changes = 0;
   const previous = new PreviousDailyClose(source, () => {
     changes += 1;
   });
   return { source, previous, changeCount: () => changes };
+}
+
+/** A daily read of the stub symbol's second day, with the ask it made for that day's close. */
+interface SecondDayRead extends DailyRead {
+  query: IndicatorSeriesQuery;
+}
+
+/** A daily read of the stub symbol's second day, asking the host for that day's close. */
+function openSecondDayRead(): SecondDayRead {
+  const dailyRead = openDailyRead();
+  dailyRead.previous.closeBefore(SYMBOL, SECOND_DAY);
+  return { ...dailyRead, query: dailyRead.source.lastQuery };
+}
+
+/** A daily read of the stub symbol's second day whose ask the host has refused. */
+function refuseSecondDayRead(): SecondDayRead {
+  const dailyRead = openSecondDayRead();
+  dailyRead.source.answer(dailyRead.query.key, { kind: 'unavailable' });
+  return dailyRead;
+}
+
+/** Expects the second-day read to keep no close, report no change and have asked the host only once. */
+function expectSecondDayUnsettled(dailyRead: DailyRead): void {
+  expect(dailyRead.previous.closeBefore(SYMBOL, SECOND_DAY)).toBeNull();
+  expect(dailyRead.changeCount()).toBe(0);
+  expect(dailyRead.source.queries).toHaveLength(1);
 }
 
 /** Answers `query` with a daily page closing on `close`, as the host hands one back. */
@@ -196,53 +225,40 @@ const unreadableDailyPages = [
 
 for (const { label, candles } of unreadableDailyPages) {
   test(label, () => {
-    const { source, previous, changeCount } = openDailyRead();
-    previous.closeBefore(SYMBOL, SECOND_DAY);
-    const query = source.lastQuery;
+    const dailyRead = openSecondDayRead();
 
-    source.answer(query.key, pageOf(query.beforeMs, candles));
+    dailyRead.source.answer(dailyRead.query.key, pageOf(dailyRead.query.beforeMs, candles));
 
-    expect(previous.closeBefore(SYMBOL, SECOND_DAY)).toBeNull();
-    expect(changeCount()).toBe(0);
-    expect(source.queries).toHaveLength(1);
-    previous.destroy();
+    expectSecondDayUnsettled(dailyRead);
+    dailyRead.previous.destroy();
   });
 }
 
 test('a daily page anchored on another day is not taken', () => {
-  const { source, previous, changeCount } = openDailyRead();
-  previous.closeBefore(SYMBOL, SECOND_DAY);
-  const query = source.lastQuery;
+  const dailyRead = openSecondDayRead();
+  const anotherDayPage = pageOf(FIRST_DAY * MS_PER_SECOND, [dailyCandle(DAILY_CANDLE_MS, DAILY_CLOSE_TEXT)]);
 
-  source.answer(query.key, pageOf(FIRST_DAY * MS_PER_SECOND, [dailyCandle(DAILY_CANDLE_MS, DAILY_CLOSE_TEXT)]));
+  dailyRead.source.answer(dailyRead.query.key, anotherDayPage);
 
-  expect(previous.closeBefore(SYMBOL, SECOND_DAY)).toBeNull();
-  expect(changeCount()).toBe(0);
-  previous.release();
+  expect(dailyRead.previous.closeBefore(SYMBOL, SECOND_DAY)).toBeNull();
+  expect(dailyRead.changeCount()).toBe(0);
+  dailyRead.previous.release();
 });
 
 test('a refused daily read keeps the close unread and reports no change', () => {
-  const { source, previous, changeCount } = openDailyRead();
-  previous.closeBefore(SYMBOL, SECOND_DAY);
+  const dailyRead = refuseSecondDayRead();
 
-  source.answer(source.lastQuery.key, { kind: 'unavailable' });
-
-  expect(previous.closeBefore(SYMBOL, SECOND_DAY)).toBeNull();
-  expect(changeCount()).toBe(0);
   // The refusal leaves the retry the ask already scheduled as the read's only next ask.
-  expect(source.queries).toHaveLength(1);
-  previous.release();
+  expectSecondDayUnsettled(dailyRead);
+  dailyRead.previous.release();
 });
 
 test('a refused daily read does not ask again at once', () => {
-  const { source, previous } = openDailyRead();
-  previous.closeBefore(SYMBOL, SECOND_DAY);
+  const dailyRead = refuseSecondDayRead();
 
-  source.answer(source.lastQuery.key, { kind: 'unavailable' });
-
-  expect(previous.closeBefore(SYMBOL, SECOND_DAY + SECONDS_PER_HOUR)).toBeNull();
-  expect(source.queries).toHaveLength(1);
-  previous.release();
+  expect(dailyRead.previous.closeBefore(SYMBOL, SECOND_DAY + SECONDS_PER_HOUR)).toBeNull();
+  expect(dailyRead.source.queries).toHaveLength(1);
+  dailyRead.previous.release();
 });
 
 test('a daily answer handed back inside the request is held at once', () => {

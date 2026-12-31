@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { fillExitPrice, openTradePanel } from './helpers/panel';
+import { fillExitPrice, openOrderTicket, openTradePanel } from './helpers/panel';
 import { openPositionSnapshot } from './helpers/portfolioPage';
 import { brokerSymbolFixture, expectNoErrors, gotoWithStub, stubInvocations } from './helpers/tauriStub';
 
@@ -53,9 +53,7 @@ async function startReviewAndSend(ticket: Locator) {
 /** Opens the ticket, lets `draftOrder` fill it, then runs the check and sends; returns both payloads. */
 async function checkAndSubmit(page: Page, draftOrder: (page: Page) => Promise<void>) {
   const collected = await gotoWithStub(page, { symbolInfo: eurusd });
-  await openTradePanel(page);
-  const ticket = page.locator('section.order-ticket');
-  await expect(ticket.locator('.ticket-tick-value')).toBeVisible();
+  const ticket = await openOrderTicket(page);
   await draftOrder(page);
   await startReviewAndSend(ticket);
   await expect
@@ -175,8 +173,7 @@ test('ticket submit and portfolio close show the same dispatch-locked text', asy
   await page.getByRole('button', { name: 'Close position' }).click();
   await expect(alerts).toHaveText(DISPATCH_LOCKED_TEXT);
 
-  const ticket = page.locator('section.order-ticket');
-  await expect(ticket.locator('.ticket-tick-value')).toBeVisible();
+  const ticket = await openOrderTicket(page);
   await ticket.locator('.ticket-quote-side.buy').click();
   await startReviewAndSend(ticket);
   await expect(alerts.last()).toHaveText(DISPATCH_LOCKED_TEXT);

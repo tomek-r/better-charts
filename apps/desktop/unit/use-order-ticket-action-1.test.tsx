@@ -120,6 +120,23 @@ function readyRig(): ActionRig {
   return rig;
 }
 
+interface BridgeWriteOnReadyRig {
+  readonly rig: ActionRig;
+  /** How many gate derivations the write asked for. */
+  readonly derived: number;
+}
+
+/**
+ * Mounts a rig ready to check an order, makes one bridge write on it, and reports how many gate
+ * derivations the write asked for.
+ */
+function bridgeWriteOnReadyRig(write: (stores: StoreHandles) => void): BridgeWriteOnReadyRig {
+  const rig = readyRig();
+  expect(rig.action().canCheckOrder).toBe(true);
+  const derived = rig.derivationsFrom(write);
+  return { rig, derived };
+}
+
 beforeEach(() => {
   gateDerivations.count = 0;
 });
@@ -221,10 +238,7 @@ for (const symbolCase of SYMBOL_CASES) {
 }
 
 test('a bridge write that moves no source the gate reads derives nothing', () => {
-  const rig = readyRig();
-  expect(rig.action().canCheckOrder).toBe(true);
-
-  const derived = rig.derivationsFrom(({ bridge }) => {
+  const { rig, derived } = bridgeWriteOnReadyRig(({ bridge }) => {
     bridge.connection.setters.setTauriAvailable(false);
   });
 
@@ -233,10 +247,7 @@ test('a bridge write that moves no source the gate reads derives nothing', () =>
 });
 
 test('a market session the hook shows nothing of still derives the gate once', () => {
-  const rig = readyRig();
-  expect(rig.action().canCheckOrder).toBe(true);
-
-  const derived = rig.derivationsFrom(({ bridge }) => {
+  const { rig, derived } = bridgeWriteOnReadyRig(({ bridge }) => {
     bridge.connection.setters.setStatus({
       ...CONNECTED,
       marketSession: { symbol: SYMBOL, isOpen: true, tradeMode: 4, serverTimeMs: 1_700_000_000_000 },

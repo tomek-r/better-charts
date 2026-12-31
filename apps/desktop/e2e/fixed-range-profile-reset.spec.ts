@@ -34,6 +34,14 @@ function createToolWithPlacedRange() {
   return { tool, market, placeRange, barSeries: fakeHost.barSeries, setQuoteTime: fakeHost.setQuoteTime };
 }
 
+/** A created tool whose placed range already carries its profile result, as it does once the load finishes. */
+function createToolWithLoadedProfile() {
+  const created = createToolWithPlacedRange();
+  created.placeRange();
+  created.market.publisher.publishTickProfile(profileResultFor(created.market.requests[0], 'DEMO.TEST'));
+  return created;
+}
+
 for (const [reason, placed, expectedCancels] of [
   ['symbol', true, 1],
   ['disconnect', true, 0],
@@ -126,9 +134,7 @@ test('a timeframe switch re-requests a closed range whose result never arrived',
 
 test('a timeframe switch leaves a closed range with a loaded profile alone', () =>
   withFakeClock((clock) => {
-    const created = createToolWithPlacedRange();
-    created.placeRange();
-    created.market.publisher.publishTickProfile(profileResultFor(created.market.requests[0], 'DEMO.TEST'));
+    const created = createToolWithLoadedProfile();
     switchTimeframe(created, 'M15', CLOSED_COARSE_BARS);
     clock.advance(10_000);
     expect(created.market.requests).toHaveLength(1);
@@ -137,9 +143,7 @@ test('a timeframe switch leaves a closed range with a loaded profile alone', () 
 
 test('a closed range is never refreshed by new bars or quotes', () =>
   withFakeClock((clock) => {
-    const created = createToolWithPlacedRange();
-    created.placeRange();
-    created.market.publisher.publishTickProfile(profileResultFor(created.market.requests[0], 'DEMO.TEST'));
+    const created = createToolWithLoadedProfile();
     for (let step = 1; step <= 3; step += 1) {
       created.setQuoteTime(1_600_000 + step * 1_000);
       switchTimeframe(created, 'M1', [1_300, 1_540, 1_540 + step * BAR_SECONDS]);
@@ -150,9 +154,7 @@ test('a closed range is never refreshed by new bars or quotes', () =>
 
 test('a range that ended before the latest quote is closed even when a coarse bar opened before its end', () =>
   withFakeClock((clock) => {
-    const created = createToolWithPlacedRange();
-    created.placeRange();
-    created.market.publisher.publishTickProfile(profileResultFor(created.market.requests[0], 'DEMO.TEST'));
+    const created = createToolWithLoadedProfile();
     created.setQuoteTime(1_600_000);
     // The newest hourly-style bar opened at 900 s, before the range end (1_420 s), but the feed is already past it.
     switchTimeframe(created, 'H1', [0, 900], 3_600);

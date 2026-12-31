@@ -11,7 +11,7 @@ import { createChartWorkspace, type ChartWorkspace } from '../src/features/chart
 import type { BrokerSymbol, Candle, HistoryUnavailable, MarketSnapshot } from '../src/shared/bridge/types';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
 import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
-import { hostSymbolOf } from './helpers/marketRuntimeRig';
+import { hostSymbolOf, showSeriesOn } from './helpers/marketRuntimeRig';
 
 /** The window the market store opens with: no accepted window has reached the chart yet. */
 const EMPTY_SNAPSHOT: MarketSnapshot = { complete: false, candles: [] };
@@ -216,8 +216,7 @@ function createRig(options: RigOptions = {}): RuntimeRig {
 
 /** Leaves `symbol` and `timeframe` on screen, as an accepted window leaves the session's refs. */
 function showSelection(rig: RuntimeRig, symbol: string, timeframe: string): void {
-  rig.session.currentSymbol.current = symbol;
-  rig.session.currentTimeframe.current = timeframe;
+  showSeriesOn(rig.session, symbol, timeframe);
   rig.session.dataKeyRef.current = `${symbol}:${timeframe}`;
 }
 
@@ -255,6 +254,11 @@ function expectStillWaiting(rig: RuntimeRig, symbol: string): void {
   expect(rig.session.pendingMetadata.current, 'pick metadata').toBeDefined();
   expect(market.symbolLoading, 'symbol loading').toBe(true);
   expect(market.historyUnavailable, 'no-data notice').toBeUndefined();
+}
+
+/** Accepts the single-candle EURUSD M1 window, as the run publishes it to its chart. */
+function acceptWindow(rig: RuntimeRig): void {
+  rig.runtime.onMarketSnapshot({ payload: snapshotOf('EURUSD', 'M1', [FIRST_CANDLE]) });
 }
 
 /** The bridge reports that the EURUSD M1 pick could only be served by the chart's GER40. */
@@ -499,7 +503,7 @@ test('a window with no chart on it is still recorded as the selection shown', ()
   const rig = createRig({ bars: null });
   showSelection(rig, 'EURUSD', 'M1');
 
-  rig.runtime.onMarketSnapshot({ payload: snapshotOf('EURUSD', 'M1', [FIRST_CANDLE]) });
+  acceptWindow(rig);
 
   const market = rig.stores.market.getState();
   expect(market.chartError, 'chart error').toBeUndefined();
@@ -538,7 +542,7 @@ for (const scenario of TICK_PICK_CASES) {
     const instrument = beginPick(rig, 'EURUSD');
     rig.session.requestedTickIntervalRef.current = 'T10';
 
-    rig.runtime.onMarketSnapshot({ payload: snapshotOf('EURUSD', 'M1', [FIRST_CANDLE]) });
+    acceptWindow(rig);
 
     const market = rig.stores.market.getState();
     expect(market.snapshot, 'shown window').toStrictEqual(scenario.emptied ? TICK_WINDOW : EMPTY_SNAPSHOT);

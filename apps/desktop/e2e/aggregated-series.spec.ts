@@ -52,6 +52,15 @@ const m7Candle = (minute: number, fields: AggregatedFields): Candle => ({
   realVolume: 0,
 });
 
+/** The fields of the M7 candle the 00:00 block becomes once its seven M1 candles are complete. */
+const MIDNIGHT_BLOCK_FIELDS: AggregatedFields = {
+  open: '100.00',
+  high: '107.00',
+  low: '99.00',
+  close: '106.75',
+  tickVolume: 91,
+};
+
 /** The aggregated interval `code` names, for a series under test. */
 const aggregated = (code: string): AggregatedInterval => {
   const interval = chartIntervalOf(code);
@@ -91,9 +100,7 @@ test('an older page completes the held block and is prepended once', () => {
   const series = new AggregatedSeries(aggregated('M7'));
   series.window(m1Candles(3, 20));
   const prepended = series.olderPage(m1Candles(0, 2));
-  expect(prepended).toEqual([
-    m7Candle(0, { open: '100.00', high: '107.00', low: '99.00', close: '106.75', tickVolume: 91 }),
-  ]);
+  expect(prepended).toEqual([m7Candle(0, MIDNIGHT_BLOCK_FIELDS)]);
 });
 
 test('a page that began mid-block is held in its turn, until the page before it completes it', () => {
@@ -101,18 +108,14 @@ test('a page that began mid-block is held in its turn, until the page before it 
   series.window(m1Candles(7, 20));
   // 00:01 through 00:06 hold only part of the 00:00 block, whose first base candle is still missing.
   expect(series.olderPage(m1Candles(1, 6))).toEqual([]);
-  expect(series.olderPage(m1Candles(0, 0))).toEqual([
-    m7Candle(0, { open: '100.00', high: '107.00', low: '99.00', close: '106.75', tickVolume: 91 }),
-  ]);
+  expect(series.olderPage(m1Candles(0, 0))).toEqual([m7Candle(0, MIDNIGHT_BLOCK_FIELDS)]);
 });
 
 test('an empty page, the end of history, adds nothing and keeps the held block', () => {
   const series = new AggregatedSeries(aggregated('M7'));
   series.window(m1Candles(3, 20));
   expect(series.olderPage([])).toEqual([]);
-  expect(series.olderPage(m1Candles(0, 2))).toEqual([
-    m7Candle(0, { open: '100.00', high: '107.00', low: '99.00', close: '106.75', tickVolume: 91 }),
-  ]);
+  expect(series.olderPage(m1Candles(0, 2))).toEqual([m7Candle(0, MIDNIGHT_BLOCK_FIELDS)]);
 });
 
 test('a live base candle of the forming block replaces its own and is never counted twice', () => {

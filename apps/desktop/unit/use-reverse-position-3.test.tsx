@@ -211,6 +211,14 @@ function scriptReverse(): void {
   host.replies.submit_order = () => null;
 }
 
+/** Scripts those standard replies and starts the reverse: it now waits for the answer to its close command. */
+async function startScriptedReversal(
+  position: OpenPosition = BUY_POSITION,
+): Promise<{ readonly rig: ReverseRig; readonly reversal: Promise<void> }> {
+  scriptReverse();
+  return startReversal(position);
+}
+
 /** The ticket fields `request_order_check` and `submit_order` carry for one opposite side. */
 function ticketFields(sideCase: SideCase): Record<string, unknown> {
   return {
@@ -406,8 +414,7 @@ const SIDE_CASES: readonly SideCase[] = [
 
 for (const sideCase of SIDE_CASES) {
   test(`a filled close and an accepted check reverse when ${sideCase.name}`, async () => {
-    scriptReverse();
-    const { rig, reversal } = await startReversal(sideCase.position);
+    const { rig, reversal } = await startScriptedReversal(sideCase.position);
     expect(appCommands()).toEqual(['close_position']);
     expect(rig.store.getState().closingTarget).toBe('Reverse:position:1001');
     expect(rig.store.getState().closeCancelStatus).toBeUndefined();
@@ -449,9 +456,8 @@ for (const sideCase of SIDE_CASES) {
 }
 
 test('a position with no id falls back to its ticket in the key and the close payload', async () => {
-  scriptReverse();
   const position: OpenPosition = { ...BUY_POSITION, positionId: '', ticket: '9001' };
-  const { rig, reversal } = await startReversal(position);
+  const { rig, reversal } = await startScriptedReversal(position);
 
   expect(rig.store.getState().closingTarget).toBe('Reverse:position:9001');
   expect(payloadOf('close_position')).toEqual({
@@ -499,8 +505,7 @@ const OPEN_LEG_BREAKS: readonly OpenLegBreak[] = [
 
 for (const breakCase of OPEN_LEG_BREAKS) {
   test(`the opposite side is never opened when ${breakCase.name} while the close is in flight`, async () => {
-    scriptReverse();
-    const { rig, reversal } = await startReversal(BUY_POSITION);
+    const { rig, reversal } = await startScriptedReversal();
     expect(appCommands()).toEqual(['close_position']);
 
     breakCase.breakSession(rig);
@@ -533,8 +538,7 @@ const CHECK_REFUSALS: readonly { name: string; comment: string; reason: string }
 
 for (const refused of CHECK_REFUSALS) {
   test(`a check that did not pass fails the opposite open when ${refused.name}`, async () => {
-    scriptReverse();
-    const { rig, reversal } = await startReversal(BUY_POSITION);
+    const { rig, reversal } = await startScriptedReversal();
 
     await publish('execution-command-update', closeUpdate(CLOSE_ID, 'filled'));
     await publish('order-check-result', orderCheckResult({ checkPassed: false, comment: refused.comment }));
@@ -546,8 +550,7 @@ for (const refused of CHECK_REFUSALS) {
 }
 
 test('an order check error event fails the opposite open with its message and submits nothing', async () => {
-  scriptReverse();
-  const { rig, reversal } = await startReversal(BUY_POSITION);
+  const { rig, reversal } = await startScriptedReversal();
 
   await publish('execution-command-update', closeUpdate(CLOSE_ID, 'filled'));
   expect(appCommands()).toEqual(['close_position', 'request_order_check']);

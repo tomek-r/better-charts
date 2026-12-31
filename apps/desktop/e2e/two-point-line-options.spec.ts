@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { formatPointPrice } from '../src/features/chart/engine/drawings/drawingRecord';
 import type { SettingValues } from '../src/features/chart/engine/settings/settingInputs';
-import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
 import type { PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import type { GeometricDrawingContext } from '../src/features/tools/geometry/pointDrawingTool';
 import { paintLineStyleOptions } from '../src/features/tools/lines/lineDecorations';
@@ -13,6 +12,7 @@ import {
   anchorAt,
   FIRST_POINT,
   inputOf,
+  resolvedSavedTrendLineSettings,
   SECOND_POINT,
   settingsOf,
   stubHost,
@@ -124,10 +124,8 @@ test('a trend angle with its middle point switched on paints the point halfway b
 });
 
 test('a drawing saved before the Style options existed resolves to their defaults', () => {
-  const values = resolveSettingValues(trendlinePlugin, { extendLeft: true, text: 'Breakout' });
+  const values = resolvedSavedTrendLineSettings();
 
-  expect(values.extendLeft).toBe(true);
-  expect(values.text).toBe('Breakout');
   expect(values.showMiddlePoint).toBe(false);
   expect(values.showPriceLabels).toBe(false);
   expect(values.leftEnd).toBe('normal');

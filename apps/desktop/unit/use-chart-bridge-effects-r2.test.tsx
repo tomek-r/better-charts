@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { renderHook } from '@testing-library/react';
+import { expect, test } from 'vitest';
 import type { ChartBridge } from '../src/features/bridge/chartBridge';
 import { createBridgeSession } from '../src/features/bridge/bridgeSession';
 import { createSharedBridgeStores } from '../src/features/bridge/bridgeSessionStores';
@@ -8,7 +8,7 @@ import { createBridgeStartup, type BridgeStartup } from '../src/features/bridge/
 import { useChartBridgeEffects } from '../src/features/bridge/useChartBridgeEffects';
 import { createChartWorkspace } from '../src/features/chart/workspace/chartWorkspace';
 import { stubChartBridge } from './helpers/chartBridgeStub';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { registerPerCaseTauriHost } from './helpers/tauriHost';
 
 /** The chart's own state reads the host has not answered yet. */
 const PENDING_READ_COMMANDS = new Set(['get_market_snapshot', 'get_quote_snapshot']);
@@ -53,16 +53,8 @@ function watchJoinedReads(startup: BridgeStartup): JoinedReadsWatch {
   return watch;
 }
 
-let host: TauriHost;
-
-beforeEach(() => {
-  host = createTauriHost();
-});
-
-afterEach(() => {
-  cleanup();
-  host.restore();
-});
+/** Each case runs against a host of its own; the effects reach the host through the stub chart bridge only. */
+registerPerCaseTauriHost();
 
 test('unmounting before the chart state arrives leaves the startup join, so joined reads settle', async () => {
   const startup = createBridgeStartup();

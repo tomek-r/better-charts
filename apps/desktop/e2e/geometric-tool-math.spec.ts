@@ -31,7 +31,7 @@ import { flatTopBottomPlugin } from '../src/features/tools/channels/flatTopBotto
 import { parallelChannelPlugin } from '../src/features/tools/channels/parallelChannelPlugin';
 import { palette } from '../src/shared/theme/palette';
 import { fakePane, newPaneCalls } from './helpers/fakePane';
-import { createPreviewToolHost } from './helpers/fakeToolHost';
+import { createHalfPlacedTool, createPreviewToolHost } from './helpers/fakeToolHost';
 
 /**
  * The geometry the line, channel, pitchfork and regression drawings are built on, checked on its own:
@@ -530,11 +530,8 @@ test.describe('channel tools', () => {
     for (const plugin of CHANNEL_PLUGINS) {
       const calls = newPaneCalls();
       const pane = fakePane(calls);
-      const tool = new plugin.toolClass(createPreviewToolHost());
+      const tool = createHalfPlacedTool(plugin);
 
-      tool.pointerDown?.(20, 100, 'startNewDrawing');
-      tool.pointerUp?.('released');
-      tool.pointerHover?.(60, 200);
       tool.draw?.({
         context: pane,
         layer: { surface: 'pane', depth: 'belowTradingOverlays' },

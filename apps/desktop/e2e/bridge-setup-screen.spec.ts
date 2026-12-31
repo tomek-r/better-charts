@@ -9,6 +9,7 @@ import {
   markSetupCompleted,
   openConnectStepUnderPausedClock,
   openSetupGuide,
+  openStandaloneSetupGuide,
   revealLazyGuide,
   setupCompleteDialog,
   setupGuideDialog,
@@ -192,8 +193,7 @@ async function expectSetupCompleteAfterConnect(page: Page, entrance: SetupComple
 /** Loads a waiting bridge, opens the guide from the setup screen and lets the bridge connect; returns the finished screen. */
 async function connectThroughStandaloneGuide(page: Page): Promise<Locator> {
   await gotoWithStub(page, { responses: WAITING_FOR_BRIDGE });
-  await setupScreen(page).getByRole('button', { name: 'Open setup guide' }).click();
-  await expect(setupGuideDialog(page)).toBeVisible();
+  await openStandaloneSetupGuide(page);
 
   await pushBridgeStatus(page, CONNECTED_STATUS);
   const complete = setupCompleteDialog(page);
@@ -310,8 +310,7 @@ test('a completed setup with a token mismatch offers the install notice instead 
 
 test('the standalone guide gives way to the setup complete screen once the bridge connects', async ({ page }) => {
   await gotoWithStub(page, { responses: WAITING_FOR_BRIDGE });
-  await setupScreen(page).getByRole('button', { name: 'Open setup guide' }).click();
-  await expect(setupGuideDialog(page)).toBeVisible();
+  await openStandaloneSetupGuide(page);
 
   await expectSetupCompleteAfterConnect(page, 'over-setup-screen');
 });

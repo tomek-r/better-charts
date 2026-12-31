@@ -59,6 +59,7 @@ import {
   type RecordedHistory,
   type RecordedInvoke,
 } from './helpers/tauriStub';
+import { tickAt } from './helpers/tickChartPage';
 import {
   MS_PER_HOUR,
   MS_PER_MINUTE,
@@ -688,17 +689,11 @@ async function openWithRecordedHours(page: Page, newestM5OpenMs = NEWEST_M5_OPEN
   return hourlyCandles;
 }
 
-/** A tick of `timeMs` quoting `price` on both sides, as the bridge's tick pages carry it. */
-function tickQuote(timeMs: number, price: number): IndicatorTick {
-  const quote = price.toFixed(2);
-  return { timeMs, bid: quote, ask: quote, last: quote, volume: 1 };
-}
-
 /** The ticks the tick-mode case reads: one a second, each a point higher, ending before the newest M5 bar does. */
 function ticksBeforeNewestBarEnd(): IndicatorTick[] {
   const rangeEndMs = NEWEST_M5_OPEN_MS + MILLISECONDS_PER_M5;
   return Array.from({ length: TICK_FEED_SIZE }, (_, index) =>
-    tickQuote(rangeEndMs - (TICK_FEED_SIZE - index) * MS_PER_SECOND, 100 + index),
+    tickAt(rangeEndMs - (TICK_FEED_SIZE - index) * MS_PER_SECOND, (100 + index).toFixed(2)),
   );
 }
 
@@ -1091,10 +1086,15 @@ test.describe('keeping a higher-timeframe read across a chart timeframe switch',
     });
     const readValues = waitedBars(M5_BARS, seriesSma(HOURLY_CANDLES));
 
+    /** Answers the read with the recorded hourly candles, asserting the drawn bars carry their values. */
+    const answerHourlyRead = (): void => {
+      source.answer(pageAnswer(HOURLY_CANDLES, null));
+      expect(pushed.at(-1)?.bars.map((bar) => bar.values[0])).toEqual(readValues);
+    };
+
     indicator.load(M5_BARS, SETTINGS, CHART_TIMEFRAME);
     expect(source.queries).toHaveLength(1);
-    source.answer(pageAnswer(HOURLY_CANDLES, null));
-    expect(pushed.at(-1)?.bars.map((bar) => bar.values[0])).toEqual(readValues);
+    answerHourlyRead();
 
     // The same symbol on a longer chart timeframe keeps the candles the read holds: nothing is asked for them,
     // and the values stay the hourly series' own instead of the truncated buckets the M15 bars group into.
@@ -1115,8 +1115,7 @@ test.describe('keeping a higher-timeframe read across a chart timeframe switch',
     expect(dropped.bars.map((bar) => bar.values[0])).toEqual(waitedBars(M5_BARS, groupedSma));
 
     // The answer to that read draws the hourly series' values again, so the drop only outlives one request.
-    source.answer(pageAnswer(HOURLY_CANDLES, null));
-    expect(pushed.at(-1)?.bars.map((bar) => bar.values[0])).toEqual(readValues);
+    answerHourlyRead();
     indicator.dispose();
   });
 });

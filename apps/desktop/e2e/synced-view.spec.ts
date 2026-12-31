@@ -152,6 +152,12 @@ function answerOlderPage(pane: FakePane, view: SyncedView, count: number): void 
   view.barsChanged();
 }
 
+/** The pane has asked for an older page `requests` times and is still waiting for it to arrive. */
+function expectWaitingForOlderPage(pane: FakePane, requests: number): void {
+  expect(pane.olderRequests).toBe(requests);
+  expect(pane.centredSlots).toEqual([]);
+}
+
 test('shownRange covers the whole slots inside a fractional visible range', () => {
   const { view } = viewShowing(1.5, 4.25);
   expect(view.shownRange()).toEqual({ fromSeconds: barTime(2), toSeconds: barTime(4) });
@@ -185,12 +191,10 @@ test('a moment off screen is centred', () => {
 test('a moment before the oldest bar waits for a page and is centred once it arrives', () => {
   const { pane, view } = viewWithBars(4);
   view.goToMoment(barTime(0) - 1000);
-  expect(pane.olderRequests).toBe(1);
-  expect(pane.centredSlots).toEqual([]);
+  expectWaitingForOlderPage(pane, 1);
 
   answerOlderPage(pane, view, 2);
-  expect(pane.olderRequests).toBe(2);
-  expect(pane.centredSlots).toEqual([]);
+  expectWaitingForOlderPage(pane, 2);
 
   answerOlderPage(pane, view, 2);
   expect(pane.olderRequests).toBe(2);

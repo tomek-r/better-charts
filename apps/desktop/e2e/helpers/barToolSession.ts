@@ -6,6 +6,7 @@ import { resolveSettingValues } from '../../src/features/chart/engine/settings/s
 import type { ChartTool, ChartToolHost } from '../../src/features/chart/engine/tools/toolContract';
 import type { GeometricAnchor } from '../../src/features/tools/geometry/anchorPoint';
 import type { GeometricDrawingContext } from '../../src/features/tools/geometry/pointDrawingTool';
+import { MS_PER_SECOND } from '../../src/shared/time/units';
 import { SLOT_WIDTH_PX, paneHostAxesOf, type PaneBar, type PanePriceAxis, type PaneSeries } from './positionPane';
 
 /** The settings rules a plugin declares, which the default settings of its tool resolve from. */
@@ -14,6 +15,11 @@ type SettingsRules = Parameters<typeof resolveSettingValues>[0];
 /** The instant the series of a bar-tool spec starts at, and how many seconds one of its bars spans. */
 export const SERIES_FIRST_BAR_SECONDS = 1_700_000_000;
 export const SERIES_BAR_SECONDS = 60;
+
+/** The instant the bar at a slot of a spec's series prints at, in whole milliseconds. */
+export function barTimeMs(slot: number): number {
+  return (SERIES_FIRST_BAR_SECONDS + slot * SERIES_BAR_SECONDS) * MS_PER_SECOND;
+}
 
 /** A session over one bar tool: the host over a series, the defaults of its plugin and the context it draws in. */
 export interface BarToolSession {

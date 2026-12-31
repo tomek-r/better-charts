@@ -79,6 +79,15 @@ async function pushHistoryPage(page: Page, beforeMs: number, candles: unknown[])
   await pushEvent(page, 'history-page', { symbol: 'EURUSD', timeframe: 'M5', complete: true, beforeMs, candles });
 }
 
+/**
+ * Answers the superseded `beforeMs` request with `candles` and asserts the chart ignores that stale
+ * page, still holding exactly the refreshed tail.
+ */
+async function expectStaleHistoryPageIgnored(page: Page, beforeMs: number, candles: unknown[]): Promise<void> {
+  await pushHistoryPage(page, beforeMs, candles);
+  expect(await page.evaluate(() => window.__chartTest!.data().length)).toBe(REFRESHED_TAIL_BARS);
+}
+
 async function pageRequests(page: Page) {
   return (await stubInvocations(page)).filter((entry) => entry.cmd === 'request_history_page');
 }
@@ -142,8 +151,7 @@ test('disconnect clears an older-page request and rejects its stale response', a
   await reconnectWithShiftedTail(page, history);
   await waitForPaint(page);
 
-  await pushHistoryPage(page, oldBeforeMs, history.slice(0, 290));
-  expect(await page.evaluate(() => window.__chartTest!.data().length)).toBe(10);
+  await expectStaleHistoryPageIgnored(page, oldBeforeMs, history.slice(0, 290));
 
   await page.evaluate(() => window.__chartTest!.scrollToRange({ from: -10, to: 20 }));
   await expect.poll(async () => (await pageRequests(page)).length).toBe(2);
@@ -151,8 +159,7 @@ test('disconnect clears an older-page request and rejects its stale response', a
   const freshBeforeMs = Number(freshRequest.args.beforeMs);
   expect(freshBeforeMs).not.toBe(oldBeforeMs);
 
-  await pushHistoryPage(page, oldBeforeMs, history.slice(0, 290));
-  expect(await page.evaluate(() => window.__chartTest!.data().length)).toBe(10);
+  await expectStaleHistoryPageIgnored(page, oldBeforeMs, history.slice(0, 290));
 
   await pushHistoryPage(page, freshBeforeMs, history.slice(-20, -10));
   await expect.poll(() => page.evaluate(() => window.__chartTest!.data().length)).toBe(20);

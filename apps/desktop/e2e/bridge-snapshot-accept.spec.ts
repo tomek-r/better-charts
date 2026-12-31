@@ -25,26 +25,44 @@ const snapshotOf = (candles: Candle[]) => ({ symbol: 'EURUSD', timeframe: 'M5', 
 
 const chartBarCount = (page: Page) => page.evaluate(() => window.__chartTest?.data().length ?? 0);
 
-test('the bootstrap snapshot keeps only the valid candles', async ({ page }) => {
-  await gotoWithStub(page, { responses: { get_market_snapshot: snapshotOf(mixedWindow()) } });
+/** Startup path: the snapshot is the answer to the app's `get_market_snapshot` fetch. */
+async function openWithBootstrapSnapshot(page: Page, candles: Candle[]): Promise<void> {
+  await gotoWithStub(page, { responses: { get_market_snapshot: snapshotOf(candles) } });
+}
+
+/** Later path: the app opens without a snapshot and the bridge pushes it as an event. */
+async function openAndPushMarketSnapshot(page: Page, candles: Candle[]): Promise<void> {
+  await gotoWithStub(page);
+  await pushEvent(page, 'market-snapshot', snapshotOf(candles));
+}
+
+/** The renderable candles reach the chart, and no unusable-candle report is shown. */
+async function expectOnlyValidCandlesRendered(page: Page): Promise<void> {
   await expect.poll(() => chartBarCount(page)).toBe(VALID_COUNT);
   await expect(page.getByText(NONE_VALID_MESSAGE)).toHaveCount(0);
+}
+
+/** The bridge sent candles and none of them is renderable, so the user is told. */
+async function expectNoneValidReported(page: Page): Promise<void> {
+  await expect(page.getByText(NONE_VALID_MESSAGE)).toBeVisible();
+}
+
+test('the bootstrap snapshot keeps only the valid candles', async ({ page }) => {
+  await openWithBootstrapSnapshot(page, mixedWindow());
+  await expectOnlyValidCandlesRendered(page);
 });
 
 test('the bootstrap snapshot reports when none of its candles are valid', async ({ page }) => {
-  await gotoWithStub(page, { responses: { get_market_snapshot: snapshotOf(allBrokenWindow()) } });
-  await expect(page.getByText(NONE_VALID_MESSAGE)).toBeVisible();
+  await openWithBootstrapSnapshot(page, allBrokenWindow());
+  await expectNoneValidReported(page);
 });
 
 test('a later market snapshot keeps only the valid candles', async ({ page }) => {
-  await gotoWithStub(page);
-  await pushEvent(page, 'market-snapshot', snapshotOf(mixedWindow()));
-  await expect.poll(() => chartBarCount(page)).toBe(VALID_COUNT);
-  await expect(page.getByText(NONE_VALID_MESSAGE)).toHaveCount(0);
+  await openAndPushMarketSnapshot(page, mixedWindow());
+  await expectOnlyValidCandlesRendered(page);
 });
 
 test('a later market snapshot reports when none of its candles are valid', async ({ page }) => {
-  await gotoWithStub(page);
-  await pushEvent(page, 'market-snapshot', snapshotOf(allBrokenWindow()));
-  await expect(page.getByText(NONE_VALID_MESSAGE)).toBeVisible();
+  await openAndPushMarketSnapshot(page, allBrokenWindow());
+  await expectNoneValidReported(page);
 });

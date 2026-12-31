@@ -1,4 +1,9 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { chartDrawings } from './drawingToolbarPage';
+import { openChart } from './openChart';
+import { savedProfile, type SavedProfileFlags } from './savedProfile';
+import { EURUSD_CHART, openWithSavedIndicators } from './savedIndicators';
+import { gotoWithStub } from './tauriStub';
 
 /** The names the seeded moving average goes by: its legend name, which its object tree row shows, and its dialog. */
 export const SMA_9_CLOSE = 'SMA 9 close';
@@ -90,6 +95,31 @@ export async function openObjectTree(page: Page): Promise<void> {
   const drawer = page.locator(OBJECT_TREE_DRAWER_SELECTOR);
   await expect(drawer.getByRole('heading', { name: 'Object tree' })).toBeVisible();
   await expect(drawer).toHaveCSS('transform', SETTLED_DRAWER_TRANSFORM);
+}
+
+/** Boots the app with the given saved indicators and opens the object tree drawer on their rows. */
+export async function openTreeWith(page: Page, savedIndicators: unknown[]): Promise<void> {
+  await openWithSavedIndicators(page, savedIndicators);
+  await openObjectTree(page);
+}
+
+/**
+ * Boots the app with one saved indicator and the seeded fixed-range profile drawing on the seeded chart,
+ * waits for the chart to draw the profile and opens the object tree drawer on their rows.
+ */
+export async function openTreeWithIndicatorAndProfile(
+  page: Page,
+  savedIndicator: unknown,
+  drawingId: string,
+  drawingFlags: SavedProfileFlags,
+): Promise<void> {
+  await gotoWithStub(page, {
+    chartSettingOverrides: { [EURUSD_CHART]: { indicators: [savedIndicator] } },
+    chartDrawings: { [EURUSD_CHART]: [savedProfile(drawingId, drawingFlags)] },
+  });
+  await openChart(page);
+  await expect.poll(async () => (await chartDrawings(page)).length).toBe(1);
+  await openObjectTree(page);
 }
 
 /** Opens the settings dialog of the chart's moving average, through the settings button its row offers on hover. */

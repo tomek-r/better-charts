@@ -30,6 +30,7 @@ import {
   type RecordedInvoke,
   type RecordedTicks,
 } from './helpers/tauriStub';
+import { tickAt } from './helpers/tickChartPage';
 import { MS_PER_MINUTE, MS_PER_SECOND } from '../src/shared/time/units';
 
 /**
@@ -53,15 +54,11 @@ const NEWEST_M5_OPEN_MS = Math.floor(STUB_NOW / MILLISECONDS_PER_M5) * MILLISECO
 /** The M5 bar before the newest one, which the feed's first ticks fall in. */
 const PREVIOUS_M5_OPEN_MS = NEWEST_M5_OPEN_MS - MILLISECONDS_PER_M5;
 
-/** A tick of `timeMs` at `price`, quoted around it so the bid is the price a bar carries. */
-function tickAt(timeMs: number, price: number): IndicatorTick {
-  const quote = price.toFixed(2);
-  return { timeMs, bid: quote, ask: quote, last: quote, volume: 1 };
-}
-
 /** `count` ticks `spacingMs` apart from one spacing after `startMs`, each a point higher than the one before. */
 function risingTicks(count: number, startingPrice: number, startMs: number, spacingMs: number): IndicatorTick[] {
-  return Array.from({ length: count }, (_, index) => tickAt(startMs + (index + 1) * spacingMs, startingPrice + index));
+  return Array.from({ length: count }, (_, index) =>
+    tickAt(startMs + (index + 1) * spacingMs, (startingPrice + index).toFixed(2)),
+  );
 }
 
 /** The chart's bar time of an epoch-millisecond instant, which a drawn point is keyed by. */
@@ -99,7 +96,7 @@ test.describe('building N-tick bars from raw ticks', () => {
 
   test('a tick without a bid takes its last price, and a tick without either is left out', () => {
     const ticks: readonly IndicatorTick[] = [
-      tickAt(FIRST_BAR_MS, 100),
+      tickAt(FIRST_BAR_MS, '100.00'),
       { timeMs: FIRST_BAR_MS + 1, bid: '0', ask: '0', last: '101.5', volume: 1 },
       { timeMs: FIRST_BAR_MS + 2, bid: '0', ask: '0', last: '0', volume: 1 },
     ];
@@ -145,7 +142,7 @@ test.describe('projecting N-tick bars onto the chart bars', () => {
       { time: FIRST_BAR_SECONDS + 900, open: 102, high: 102, low: 102, close: 102, volume: 10 },
     ];
     const ticks = [1_000, 2_500, 800_000, 1_500_000].map((offsetMs, index) =>
-      tickAt(FIRST_BAR_MS + offsetMs, 100 + index),
+      tickAt(FIRST_BAR_MS + offsetMs, (100 + index).toFixed(2)),
     );
     const tickSeries = buildTickBars(ticks, 1);
 

@@ -326,6 +326,29 @@ export type StubInternals = {
   __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
 };
 
+/**
+ * The contract figures a standard 5-digit FX instrument ships with: every fixture starts from
+ * them, so a spec overrides only what its money math pins.
+ */
+export const SYMBOL_CONTRACT_FIGURES = {
+  tickSize: '0.00001',
+  pointSize: '0.00001',
+  contractSize: '100000',
+  tickValueProfit: '1.00000',
+  tickValueLoss: '1.00000',
+  tickValueCurrency: 'USD',
+  volumeMin: '0.01',
+  volumeMax: '100',
+  volumeStep: '0.01',
+  stopsLevel: 0,
+  freezeLevel: 0,
+  fillingMode: 0,
+  orderMode: 0,
+  expirationMode: 0,
+  tradeExecution: 0,
+  tradeMode: 0,
+};
+
 /** A standard 5-digit FX instrument; `overrides` adjusts only what a spec cares about. */
 export function brokerSymbolFixture(
   symbol: string,
@@ -336,12 +359,7 @@ export function brokerSymbolFixture(
     symbol,
     description,
     digits: 5,
-    tickSize: '0.00001',
-    pointSize: '0.00001',
-    contractSize: '100000',
-    tickValueProfit: '1.00000',
-    tickValueLoss: '1.00000',
-    tickValueCurrency: 'USD',
+    ...SYMBOL_CONTRACT_FIGURES,
     currencyProfit: 'USD',
     currencyBase: 'USD',
     exchange: null,
@@ -349,16 +367,6 @@ export function brokerSymbolFixture(
     calcMode: 0,
     sector: null,
     priceBasis: 'bid',
-    volumeMin: '0.01',
-    volumeMax: '100',
-    volumeStep: '0.01',
-    stopsLevel: 0,
-    freezeLevel: 0,
-    fillingMode: 0,
-    orderMode: 0,
-    expirationMode: 0,
-    tradeExecution: 0,
-    tradeMode: 0,
     ...overrides,
   };
 }
@@ -2701,10 +2709,25 @@ export async function stubInvocations(page: Page): Promise<RecordedInvoke[]> {
   );
 }
 
+/** How many times the app invoked `cmd` on the stub, so a command that must not run is visible. */
+export async function stubInvocationCount(page: Page, cmd: string): Promise<number> {
+  const invocations = await stubInvocations(page);
+  return invocations.filter((entry) => entry.cmd === cmd).length;
+}
+
 /** First recorded invoke of `cmd`, or undefined if it never ran. */
 export async function wasInvoked(page: Page, cmd: string): Promise<RecordedInvoke | undefined> {
   const all = await stubInvocations(page);
   return all.find((entry) => entry.cmd === cmd);
+}
+
+/**
+ * The volume the recorded `close_position` carried, once the app has issued it: null for a full
+ * close, which names no volume.
+ */
+export async function closePositionVolume(page: Page): Promise<unknown> {
+  await expect.poll(async () => (await wasInvoked(page, 'close_position')) !== undefined).toBe(true);
+  return (await wasInvoked(page, 'close_position'))?.args.volume;
 }
 
 /**
@@ -2732,8 +2755,7 @@ export async function storedDrawingIds(page: Page, accountKey: string, symbol: s
 
 /** How many `save_chart_drawings` calls the app sent, so a save that must not happen is visible. */
 export async function chartDrawingSaveCount(page: Page): Promise<number> {
-  const all = await stubInvocations(page);
-  return all.filter((entry) => entry.cmd === 'save_chart_drawings').length;
+  return stubInvocationCount(page, 'save_chart_drawings');
 }
 
 /**

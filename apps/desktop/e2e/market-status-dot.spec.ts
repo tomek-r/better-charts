@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { BridgeStatus } from '../src/shared/bridge/types';
 import { expectNoErrors, gotoWithStub, pushBridgeStatus, STUB_NOW } from './helpers/tauriStub';
 
@@ -21,6 +21,22 @@ function connectedStatus(symbol: string, isOpen: boolean): BridgeStatus {
   };
 }
 
+/**
+ * Opens the app on the stub, whose default session must leave the market dot open, then pushes
+ * `status` so the dot reports it. Returns the dot to assert on and the errors the test reports last.
+ */
+async function gotoWithMarketStatus(
+  page: Page,
+  status: BridgeStatus,
+): Promise<{ dot: Locator; errors: Awaited<ReturnType<typeof gotoWithStub>> }> {
+  const errors = await gotoWithStub(page);
+  const dot = page.locator('.chart-market-dot');
+  await expect(dot).toHaveClass(/chart-market-open/);
+
+  await pushBridgeStatus(page, status);
+  return { dot, errors };
+}
+
 test('the default stub session is open, so the dot is green and reads Market open', async ({ page }) => {
   const errors = await gotoWithStub(page);
 
@@ -34,11 +50,7 @@ test('the default stub session is open, so the dot is green and reads Market ope
 });
 
 test('a closed session for the shown symbol turns the dot red', async ({ page }) => {
-  const errors = await gotoWithStub(page);
-  const dot = page.locator('.chart-market-dot');
-  await expect(dot).toHaveClass(/chart-market-open/);
-
-  await pushBridgeStatus(page, connectedStatus('EURUSD', false));
+  const { dot, errors } = await gotoWithMarketStatus(page, connectedStatus('EURUSD', false));
 
   await expect(dot).toHaveClass(/chart-market-closed/);
   await expect(dot).toHaveAttribute('aria-label', 'Market closed');
@@ -47,11 +59,7 @@ test('a closed session for the shown symbol turns the dot red', async ({ page })
 });
 
 test('a session reported for another symbol leaves the dot unknown', async ({ page }) => {
-  const errors = await gotoWithStub(page);
-  const dot = page.locator('.chart-market-dot');
-  await expect(dot).toHaveClass(/chart-market-open/);
-
-  await pushBridgeStatus(page, connectedStatus('GBPUSD', true));
+  const { dot, errors } = await gotoWithMarketStatus(page, connectedStatus('GBPUSD', true));
 
   await expect(dot).toHaveClass(/chart-market-unknown/);
   await expect(dot).toHaveAttribute('aria-label', 'Market status unknown');
@@ -59,11 +67,7 @@ test('a session reported for another symbol leaves the dot unknown', async ({ pa
 });
 
 test('a disconnected bridge leaves the dot unknown and names the disconnect', async ({ page }) => {
-  const errors = await gotoWithStub(page);
-  const dot = page.locator('.chart-market-dot');
-  await expect(dot).toHaveClass(/chart-market-open/);
-
-  await pushBridgeStatus(page, { state: 'disconnected' });
+  const { dot, errors } = await gotoWithMarketStatus(page, { state: 'disconnected' });
 
   await expect(dot).toHaveClass(/chart-market-unknown/);
   await expect(dot).toHaveAttribute('aria-label', 'Market status unknown: MT5 disconnected');

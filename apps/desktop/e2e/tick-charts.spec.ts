@@ -33,7 +33,7 @@ import {
   recordPriceAxisText,
   type CanvasPaint,
 } from './helpers/canvasText';
-import { openChartSettingsTab } from './helpers/chartSettingsDialog';
+import { confirmChartSettings, openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { confirmSettingsDialog, openSmaSettingsFromRow } from './helpers/indicatorObjectTree';
 import { openChart } from './helpers/openChart';
 import { EURUSD_CHART } from './helpers/savedIndicators';
@@ -48,6 +48,7 @@ import {
   lightM5Countdown,
   openingPaneBars,
   quote,
+  singleTickBarsShow,
   tickAt,
   tickReads,
 } from './helpers/tickChartPage';
@@ -239,16 +240,15 @@ test('choosing 10 ticks asks the host for the bars of the chart symbol’s ticks
     { time: FEED_BAR_TIMES[0], open: 1.085, high: 1.094, low: 1.085, close: 1.094, volume: TICKS_PER_BAR },
     { time: FEED_BAR_TIMES[1], open: 1.095, high: 1.104, low: 1.095, close: 1.104, volume: TICKS_PER_BAR },
   ]);
-  const shows = await invocationsOf(page, 'show_chart_tick_bars');
-  expect(shows).toHaveLength(1);
-  expect(shows[0].args).toMatchObject({
+  const show = await singleTickBarsShow(page);
+  expect(show.args).toMatchObject({
     symbol: 'EURUSD',
     interval: 'T10',
     grouping: { kind: 'ticks', count: TICKS_PER_BAR },
     // The chart follows the symbol's MT5 chart mode until another price is chosen for it.
     priceBasis: null,
   });
-  expect(typeof shows[0].args.newestMs).toBe('number');
+  expect(typeof show.args.newestMs).toBe('number');
   // The host reads the ticks itself: the chart never asks for them under its own key.
   const chartTickReads = (await invocationsOf(page, 'request_indicator_ticks')).filter(
     (entry) => entry.args.key === 'chart-ticks',
@@ -276,8 +276,7 @@ test('choosing Last for the chart price rebuilds the shown tick interval from th
   await expect(dialog.getByText(chartPriceHint, { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Chart price', exact: true }).click();
   await page.getByRole('option', { name: 'Last', exact: true }).click();
-  await dialog.getByRole('button', { name: 'OK' }).click();
-  await expect(dialog).toHaveCount(0);
+  await confirmChartSettings(dialog);
 
   await expect
     .poll(async () => (await invocationsOf(page, 'show_chart_tick_bars')).length)

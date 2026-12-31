@@ -23,13 +23,26 @@ import {
   type PositionCardSizes,
   type PositionLabelPaint,
 } from '../src/features/tools/positions/positionLabelCards';
-import { positionHandles, positionPaneOf, type PositionPane } from '../src/features/tools/positions/positionGeometry';
+import {
+  ENTRY_ANCHOR,
+  ENTRY_HANDLE_ID,
+  positionHandles,
+  positionPaneOf,
+  RIGHT_EDGE_ANCHOR,
+  RIGHT_EDGE_HANDLE_ID,
+  STOP_ANCHOR,
+  STOP_HANDLE_ID,
+  TARGET_ANCHOR,
+  TARGET_HANDLE_ID,
+  type PositionPane,
+} from '../src/features/tools/positions/positionGeometry';
 import type { PositionLabels, PositionMoneySign } from '../src/features/tools/positions/positionLabels';
 import type { PositionSide } from '../src/features/tools/positions/positionLevels';
 import { longPositionPlugin, shortPositionPlugin } from '../src/features/tools/positions/positionPlugins';
 import type { BrokerSymbol } from '../src/shared/bridge/types';
 import { MS_PER_SECOND } from '../src/shared/time/units';
 import { expectEachPluginBuildsItsTool, FAKE_SYMBOL } from './helpers/fakeToolHost';
+import { positionAnchors } from './helpers/positionAnchors';
 import {
   PANE_HEIGHT_PX,
   PANE_WIDTH_PX,
@@ -162,18 +175,6 @@ const FURTHER_RIGHT_SLOT = 9;
 
 /** How far a body drag carries every price of a position, in price units. */
 const BODY_PRICE_TRAVEL = 50;
-
-/** The anchors a position is stored as, in the order one press commits them. */
-const ENTRY_ANCHOR = 0;
-const RIGHT_EDGE_ANCHOR = 1;
-const STOP_ANCHOR = 2;
-const TARGET_ANCHOR = 3;
-
-/** The ids of the handles a selected position offers. */
-const ENTRY_HANDLE_ID = 'entry';
-const RIGHT_EDGE_HANDLE_ID = 'rightEdge';
-const STOP_HANDLE_ID = 'stop';
-const TARGET_HANDLE_ID = 'target';
 
 /** The rows a position keeps an account's size and the risk it takes in. */
 const ACCOUNT_SIZE_INPUT_ID = 'accountSize';
@@ -415,19 +416,22 @@ test('each position plugin builds its tool from a bare chart host', () => {
 
 test('one press commits the entry, the right edge, the stop and the target of either side', () => {
   const placedLong = placedPositionOf(LONG_POSITION, PRESS_POINT);
-  expect(placedLong.anchors).toEqual([
-    { timeMs: ENTRY_TIME_MS, price: ENTRY_PRICE },
-    { timeMs: RIGHT_EDGE_TIME_MS, price: ENTRY_PRICE },
-    { timeMs: ENTRY_TIME_MS, price: STOP_PRICE },
-    { timeMs: ENTRY_TIME_MS, price: TARGET_PRICE },
-  ]);
+  expect(placedLong.anchors).toEqual(
+    positionAnchors(ENTRY_TIME_MS, RIGHT_EDGE_TIME_MS, {
+      entry: ENTRY_PRICE,
+      stop: STOP_PRICE,
+      target: TARGET_PRICE,
+    }),
+  );
   const placedShort = placedPositionOf(SHORT_POSITION, PRESS_POINT);
-  expect(placedShort.anchors).toEqual([
-    { timeMs: ENTRY_TIME_MS, price: ENTRY_PRICE },
-    { timeMs: RIGHT_EDGE_TIME_MS, price: ENTRY_PRICE },
-    { timeMs: ENTRY_TIME_MS, price: TARGET_PRICE },
-    { timeMs: ENTRY_TIME_MS, price: STOP_PRICE },
-  ]);
+  // A short position's stop sits above its entry and its target below it.
+  expect(placedShort.anchors).toEqual(
+    positionAnchors(ENTRY_TIME_MS, RIGHT_EDGE_TIME_MS, {
+      entry: ENTRY_PRICE,
+      stop: TARGET_PRICE,
+      target: STOP_PRICE,
+    }),
+  );
 });
 
 test('a dragged entry stays inside the stop and the target and one bar left of the right edge', () => {

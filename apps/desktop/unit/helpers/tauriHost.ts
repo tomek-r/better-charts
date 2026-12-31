@@ -1,5 +1,7 @@
 import { emit as emitTauriEvent } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { cleanup } from '@testing-library/react';
+import { afterEach, beforeEach } from 'vitest';
 
 /** One command the app sent, as the simulated host received it: its name and the arguments it carried. */
 export interface TauriCall {
@@ -62,4 +64,21 @@ export function createTauriHost(
       clearMocks();
     },
   };
+}
+
+/**
+ * Registers the simulated host every case runs against: a fresh host before each case, and the host
+ * with the rendered trees cleaned up after it, so no case sees another's commands or replies.
+ * `handOver` receives the new host, for the cases that script or read it.
+ */
+export function registerPerCaseTauriHost(handOver: (host: TauriHost) => void = () => undefined): void {
+  let liveHost: TauriHost | undefined;
+  beforeEach(() => {
+    liveHost = createTauriHost();
+    handOver(liveHost);
+  });
+  afterEach(() => {
+    cleanup();
+    liveHost?.restore();
+  });
 }

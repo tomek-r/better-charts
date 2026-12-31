@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { RefObject } from 'react';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, test } from 'vitest';
 import { ColorPickerPopover } from '../src/shared/ui/colorPicker/ColorPickerPopover';
+import { spyPopoverCallbacks } from './helpers/colorPickerPopoverSpies';
 
 /** jsdom has no ResizeObserver, and no case here resizes the popover, so watching its size reports nothing. */
 class SimulatedResizeObserver implements ResizeObserver {
@@ -32,8 +33,7 @@ interface PopoverRig {
 }
 
 function renderPopover(color: string): PopoverRig {
-  const onColorChange = vi.fn<(color: string) => void>();
-  const onClose = vi.fn<(returnFocus: boolean) => void>();
+  const { onColorChange, onClose } = spyPopoverCallbacks();
   const anchorRef: RefObject<HTMLElement | null> = { current: document.createElement('button') };
   const rendered = render(
     <ColorPickerPopover

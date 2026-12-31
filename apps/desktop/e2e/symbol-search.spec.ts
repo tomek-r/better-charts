@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { accountSnapshotFixture, connectBridgeSession } from './helpers/bridgeConnect';
 import { dragBy } from './helpers/dragPanel';
 import { readStoredJson } from './helpers/pageStorage';
-import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './helpers/panel';
+import { answerSymbolSearch, chooseSearchResult, openSymbolSearch, searchAndPickNas100 } from './helpers/panel';
 import { brokerSymbolFixture, gotoWithStub, pushEvent, stubInvocations, type StubInternals } from './helpers/tauriStub';
 
 // Headless Chromium hides scrollbars by default; keep them visible for layout checks and screenshots.
@@ -322,9 +322,7 @@ test('failed symbol history clears loading and does not record a recent selectio
         : invoke(cmd, args);
   });
 
-  const { dialog, input } = await openSymbolSearch(page);
-  await answerSymbolSearch(page, input, 'NAS100', [brokerSymbolFixture('NAS100', 'US Tech 100')]);
-  await chooseSearchResult(dialog, 'NAS100');
+  await searchAndPickNas100(page);
 
   await expect(page.getByText('History request could not be sent.')).toBeVisible();
   await expect(page.locator('.chart-heading h1')).toHaveText('EURUSD');

@@ -34,6 +34,14 @@ function expectSameCorners(actual: readonly PanePoint[], expected: readonly Pane
   });
 }
 
+/**
+ * The corners of the rectangle the fixed slanted axis from (0, 0) to (30, 40) names, its width how far
+ * `offAxis` sits off that axis line.
+ */
+function slantedRectangleCorners(offAxis: PanePoint): PanePoint[] {
+  return rotatedRectangleCorners({ x: 0, y: 0 }, { x: 30, y: 40 }, offAxis);
+}
+
 test.describe('rectangleCorners', () => {
   test('the two diagonal corners name the four corners of an upright rectangle', () => {
     expect(rectangleCorners({ x: 10, y: 20 }, { x: 40, y: 60 })).toEqual([
@@ -73,7 +81,7 @@ test.describe('rotatedRectangleCorners', () => {
   test('a slanted axis turns the rectangle with it, its width the third point distance from the line', () => {
     // The axis runs from (0, 0) to (30, 40), 50 px long, so its unit normal is (-0.8, 0.6); the third point
     // (0, 10) sits 6 px off the line, which moves each axis end 6 px both ways along that normal.
-    const corners = rotatedRectangleCorners({ x: 0, y: 0 }, { x: 30, y: 40 }, { x: 0, y: 10 });
+    const corners = slantedRectangleCorners({ x: 0, y: 10 });
 
     expectSameCorners(corners, [
       { x: -4.8, y: 3.6 },
@@ -84,15 +92,15 @@ test.describe('rotatedRectangleCorners', () => {
   });
 
   test('a third point on the other side of a slanted axis names the same rectangle', () => {
-    const oneSide = rotatedRectangleCorners({ x: 0, y: 0 }, { x: 30, y: 40 }, { x: 0, y: 10 });
+    const oneSide = slantedRectangleCorners({ x: 0, y: 10 });
     // (30, 30) sits 6 px off the same line, on its other side.
-    const otherSide = rotatedRectangleCorners({ x: 0, y: 0 }, { x: 30, y: 40 }, { x: 30, y: 30 });
+    const otherSide = slantedRectangleCorners({ x: 30, y: 30 });
 
     expectSameCorners(otherSide, oneSide);
   });
 
   test('the axis runs through the middle of the rectangle it names', () => {
-    const corners = rotatedRectangleCorners({ x: 0, y: 0 }, { x: 30, y: 40 }, { x: 0, y: 10 });
+    const corners = slantedRectangleCorners({ x: 0, y: 10 });
     const centre = corners.reduce(
       (sum, point) => ({ x: sum.x + point.x / corners.length, y: sum.y + point.y / corners.length }),
       { x: 0, y: 0 },

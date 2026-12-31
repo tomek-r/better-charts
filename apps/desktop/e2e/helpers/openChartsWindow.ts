@@ -1,5 +1,5 @@
 import type { BridgeActions } from '../../src/features/bridge/bridgeSession';
-import type { ChartGroup, SavedChart } from '../../src/features/chart-groups/chartGroups';
+import type { ChartGroup, ChartSelection, SavedChart } from '../../src/features/chart-groups/chartGroups';
 import type { ChartGroupsBackend } from '../../src/features/chart-groups/chartGroupsBackend';
 import type { ChartPointerPosition } from '../../src/features/chart/engine/legend/pointerPosition';
 import type { ShownRange } from '../../src/features/chart/engine/viewport/syncedView';
@@ -28,6 +28,11 @@ export const SECOND_CHART_ID = `${STUB_CHART_ID}-2`;
 export const GROUP_ID = 'stub-group';
 /** A tool other than the pointer, to see it move with the active chart. */
 export const PICKED_TOOL: ChartToolId = 'trendline';
+/** The selections the fixture charts show. */
+export const EURUSD_M5: ChartSelection = { symbol: 'EURUSD', timeframe: 'M5' };
+export const GBPUSD_M15: ChartSelection = { symbol: 'GBPUSD', timeframe: 'M15' };
+/** A symbol no saved selection holds, as a fresh pick shows it. */
+export const USDJPY_H1: ChartSelection = { symbol: 'USDJPY', timeframe: 'H1' };
 
 const DEFAULT_TEMPLATE_ID = 'default';
 const SINGLE_LAYOUT_ID = 'single';

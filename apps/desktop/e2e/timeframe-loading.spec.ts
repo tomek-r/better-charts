@@ -177,6 +177,17 @@ async function openSlowChart(page: Page, options: SlowChartOptions = {}): Promis
   return errors;
 }
 
+/**
+ * Opens the chart with the stub answering late and picks the 1 hour timeframe through its header button, leaving
+ * that button's read on its way: the button, and the errors the page collected so far.
+ */
+async function openSlowChartLoadingHourly(page: Page): Promise<{ hourly: Locator; errors: PageErrors }> {
+  const errors = await openSlowChart(page);
+  const hourly = intervalButton(page, '1H');
+  await hourly.click();
+  return { hourly, errors };
+}
+
 /** The stub's ticks and broker entry for a case that moves the chart to `symbol`, its ticks priced apart. */
 function configuredFor(symbol: string, description: string, firstPrice: number): SlowChartOptions {
   return {
@@ -186,10 +197,8 @@ function configuredFor(symbol: string, description: string, firstPrice: number):
 }
 
 test('a picked timeframe the chart has not drawn after three seconds spins until its bars arrive', async ({ page }) => {
-  const errors = await openSlowChart(page);
-  const hourly = intervalButton(page, '1H');
+  const { hourly, errors } = await openSlowChartLoadingHourly(page);
 
-  await hourly.click();
   await page.clock.runFor(SLOW_INTERVAL_MS - 100);
   await expect(hourly).toHaveAttribute('aria-busy', 'false');
   await expect(hourly.locator('.timeframe-spinner')).toHaveCount(0);
@@ -240,10 +249,8 @@ function loadingLookOf(loadingButton: Locator): Promise<LoadingLook> {
 }
 
 test('a hovered loading timeframe keeps its label hidden and its ring spinning', async ({ page }) => {
-  const errors = await openSlowChart(page);
-  const hourly = intervalButton(page, '1H');
+  const { hourly, errors } = await openSlowChartLoadingHourly(page);
 
-  await hourly.click();
   await page.clock.runFor(SLOW_INTERVAL_MS + 100);
   await expect(hourly).toHaveAttribute('aria-busy', 'true');
 

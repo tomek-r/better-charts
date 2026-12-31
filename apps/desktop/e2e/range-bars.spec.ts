@@ -50,6 +50,7 @@ import {
   openIntervalMenu,
   quote,
   rangeCountdownTexts,
+  singleTickBarsShow,
   tickAt,
   tickReads,
 } from './helpers/tickChartPage';
@@ -87,9 +88,8 @@ const COUNTDOWN_FEED: RecordedTicks[] = [
 
 test('picking R10 asks the host for its range bars, which draw two bars of ten ticks of price', async ({ page }) => {
   await openRangeChart(page, SMALL_FEED);
-  const shows = await invocationsOf(page, 'show_chart_tick_bars');
-  expect(shows).toHaveLength(1);
-  expect(shows[0].args).toMatchObject({
+  const show = await singleTickBarsShow(page);
+  expect(show.args).toMatchObject({
     symbol: 'EURUSD',
     interval: RANGE_INTERVAL,
     grouping: { kind: 'range', count: RANGE_TICKS },

@@ -3,7 +3,13 @@ import type { ChartLayoutSizes } from '../src/features/chart/layout/chartLayoutS
 import { MIN_PANE_WIDTH_PX } from '../src/features/chart/layout/layoutDividers';
 import { expectChartsDrawn, FIRST_CHART_ID, SECOND_CHART_ID, TWO_PANE_LAYOUT_ID } from './helpers/chartGridPage';
 import { savedGroupOf, savedSelections, type SavedChartOptions } from './helpers/savedChartGroups';
-import { brokerSymbolFixture, gotoWithStub, STUB_CHART_ID, stubInvocations } from './helpers/tauriStub';
+import {
+  brokerSymbolFixture,
+  gotoWithStub,
+  STUB_CHART_ID,
+  stubInvocationCount,
+  stubInvocations,
+} from './helpers/tauriStub';
 
 /** The layout that draws two charts side by side over one wide chart. */
 const ROWS_TWO_ONE_LAYOUT_ID = 'rows-2-1';
@@ -110,11 +116,6 @@ async function pressDividerTo(page: Page, divider: Locator, toX: number): Promis
   await page.mouse.move(toX, y, { steps: 5 });
 }
 
-/** How often the window has sent `cmd` since the test started. */
-async function sentCount(page: Page, cmd: string): Promise<number> {
-  return (await stubInvocations(page)).filter((entry) => entry.cmd === cmd).length;
-}
-
 /** The sizes the window saved with its one `save_chart_group`. */
 async function oneSavedSizes(page: Page): Promise<ChartLayoutSizes> {
   const saved = (await stubInvocations(page)).filter((entry) => entry.cmd === SAVE_CHART_GROUP);
@@ -135,7 +136,7 @@ async function expectPaneWidthMoved(page: Page, before: GridPanes, position: num
 /** Lets the pressed pointer go, then waits for the one save and the two panes to have parted by `deltaPx`. */
 async function releaseDividerAndExpectMoved(page: Page, before: GridPanes, deltaPx: number): Promise<void> {
   await page.mouse.up();
-  await expect.poll(() => sentCount(page, SAVE_CHART_GROUP)).toBe(1);
+  await expect.poll(() => stubInvocationCount(page, SAVE_CHART_GROUP)).toBe(1);
   await expectPaneWidthMoved(page, before, 0, deltaPx);
   await expectPaneWidthMoved(page, before, 1, -deltaPx);
 }
@@ -156,7 +157,7 @@ test('dragging the divider of two columns by 100px widens the first pane and nar
 
   const { x } = await centerOf(divider);
   await pressDividerTo(page, divider, x + DRAG_PX);
-  expect(await sentCount(page, SAVE_CHART_GROUP)).toBe(0);
+  expect(await stubInvocationCount(page, SAVE_CHART_GROUP)).toBe(0);
   await releaseDividerAndExpectMoved(page, before, DRAG_PX);
   const sizes = await oneSavedSizes(page);
   expect(sizes.groups[0]).toBeCloseTo(0.5 + DRAG_PX / before.grid.width, 4);
@@ -168,7 +169,7 @@ test('a drag far past the edge stops the second pane at its minimum width', asyn
   await pressDividerTo(page, divider, before.grid.left + before.grid.width - 1);
   await page.mouse.up();
 
-  await expect.poll(() => sentCount(page, SAVE_CHART_GROUP)).toBe(1);
+  await expect.poll(() => stubInvocationCount(page, SAVE_CHART_GROUP)).toBe(1);
   const secondPaneWidth = async () => paneBox(await gridPanes(page), 1).width;
   await expect.poll(secondPaneWidth).toBeCloseTo(MIN_PANE_WIDTH_PX - PANE_GAP_PX / 2, 0);
   const sizes = await oneSavedSizes(page);
@@ -180,7 +181,7 @@ test('ArrowRight on the focused divider moves it 16px and saves once', async ({ 
   await divider.focus();
   await page.keyboard.press('ArrowRight');
 
-  await expect.poll(() => sentCount(page, SAVE_CHART_GROUP)).toBe(1);
+  await expect.poll(() => stubInvocationCount(page, SAVE_CHART_GROUP)).toBe(1);
   await expectPaneWidthMoved(page, before, 0, ARROW_STEP_PX);
   await expectPaneWidthMoved(page, before, 1, -ARROW_STEP_PX);
   await expectFirstShare(page, before, ARROW_STEP_PX);
@@ -193,7 +194,7 @@ test('a divider losing the focus with ArrowRight held saves the move once and th
   // Tab hands the focus to another control while the arrow key is still held down.
   await page.keyboard.press('Tab');
 
-  await expect.poll(() => sentCount(page, SAVE_CHART_GROUP)).toBe(1);
+  await expect.poll(() => stubInvocationCount(page, SAVE_CHART_GROUP)).toBe(1);
   await page.keyboard.up('ArrowRight');
   await expectFirstShare(page, before, ARROW_STEP_PX);
 });
@@ -202,15 +203,15 @@ test('pressing a divider activates no other chart and saves nothing', async ({ p
   const { divider } = await openTwoColumnDivider(page);
   const panes = page.locator('.chart-pane');
   await expect(panes.nth(1)).toHaveClass(/chart-pane-active/);
-  const shownBefore = await sentCount(page, SHOW_CHARTS);
+  const shownBefore = await stubInvocationCount(page, SHOW_CHARTS);
 
   const { x, y } = await centerOf(divider);
   await page.mouse.click(x, y);
 
   await expect(panes.nth(1)).toHaveClass(/chart-pane-active/);
   await expect(panes.nth(0)).not.toHaveClass(/chart-pane-active/);
-  expect(await sentCount(page, SHOW_CHARTS)).toBe(shownBefore);
-  expect(await sentCount(page, SAVE_CHART_GROUP)).toBe(0);
+  expect(await stubInvocationCount(page, SHOW_CHARTS)).toBe(shownBefore);
+  expect(await stubInvocationCount(page, SAVE_CHART_GROUP)).toBe(0);
 });
 
 test('in rows 2-1 the upper divider moves only the two upper panes', async ({ page }) => {

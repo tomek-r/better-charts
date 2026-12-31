@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { expect, test } from 'vitest';
 import type { OrderKind } from '../src/shared/bridge/types';
 import { renderPricingTicket, type PricingTicket } from './helpers/pricingTicket';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { registerPerCaseTauriHost } from './helpers/tauriHost';
 import { quoteOf, testSymbolOf } from './helpers/tradingData';
 
 /** A two-digit instrument of known tick, so an offset on this ticket always converts to a price. */
@@ -50,17 +50,8 @@ const SWAP_CASES: readonly SwapCase[] = [
   },
 ];
 
-/** The host each case runs against; the pricing controls alone send it nothing. */
-let host: TauriHost;
-
-beforeEach(() => {
-  host = createTauriHost();
-});
-
-afterEach(() => {
-  cleanup();
-  host.restore();
-});
+/** Each case runs against a host of its own; the pricing controls alone send it nothing. */
+registerPerCaseTauriHost();
 
 /** Mounts the pricing controls inside the ticket they belong to, on a chart of their own. */
 function renderPricing(): PricingTicket {

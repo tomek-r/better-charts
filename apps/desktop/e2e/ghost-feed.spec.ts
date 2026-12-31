@@ -29,20 +29,14 @@ import {
 import { timePriceOf, type GeometricAnchor, type TimePriceAnchor } from '../src/features/tools/geometry/anchorPoint';
 import { PointDrawingTool, type GeometricDrawingContext } from '../src/features/tools/geometry/pointDrawingTool';
 import { readLineStyle } from '../src/features/tools/geometry/lineSettingsSchemas';
-import { MS_PER_SECOND } from '../src/shared/time/units';
-import {
-  SERIES_BAR_SECONDS,
-  SERIES_FIRST_BAR_SECONDS,
-  createBarToolSession,
-  seriesOf,
-  type BarPrices,
-} from './helpers/barToolSession';
+import { barTimeMs, createBarToolSession, seriesOf, type BarPrices } from './helpers/barToolSession';
 import type { BodyDragStartSeam, PlacementStartSeam } from './helpers/drawingToolSeams';
 import { createPreviewToolHost, expectEachPluginBuildsItsTool } from './helpers/fakeToolHost';
 import {
   PANE_HEIGHT_PX,
   PANE_PRICE_AXIS,
   SLOT_WIDTH_PX,
+  paneY,
   recordingCanvas,
   type PanePriceAxis,
   type RecordedPaint,
@@ -101,6 +95,10 @@ const CANDLE_SETTINGS = {
 /** How far in price a body drag of the checks moves a feed, with no slot asked for. */
 const DRAG_PRICE_SHIFT = 4;
 
+/** The slot and the price the checks' body drag starts on, before it shifts the price by `DRAG_PRICE_SHIFT`. */
+const DRAG_START_SLOT = 2;
+const DRAG_START_PRICE = 12;
+
 const TEST_DRAWING_ID = 'ghost-feed-1';
 
 /** The session the checks drive the ghost feed with: the host it sits on, its defaults and its contexts. */
@@ -146,16 +144,6 @@ const LINE_ONLY_SETTINGS = { averageHighLow: 1, variance: 1, 'candles.visible': 
 interface PaneCoordinates {
   readonly x: number;
   readonly y: number;
-}
-
-/** The instant the bar at a slot of the checks' series prints at, in whole milliseconds. */
-function barTimeMs(slot: number): number {
-  return (SERIES_FIRST_BAR_SECONDS + slot * SERIES_BAR_SECONDS) * MS_PER_SECOND;
-}
-
-/** Where a price sits on the checks' pane. */
-function paneY(price: number): number {
-  return PANE_PRICE_AXIS.priceToY(price);
 }
 
 /** The pane point of a slot of the checks' series at a price. */
@@ -217,6 +205,12 @@ function dragFeed(tool: PointDrawingTool, from: PaneCoordinates, to: PaneCoordin
   expect(tool.pointerMove(to.x, to.y)).toBe(true);
 }
 
+/** Drags the feed's body up by the checks' price shift on its own slot, asking for no slot at all. */
+function dragFeedByPriceShift(tool: PointDrawingTool): void {
+  const from = pointAt(DRAG_START_SLOT, DRAG_START_PRICE);
+  dragFeed(tool, from, pointAt(DRAG_START_SLOT, DRAG_START_PRICE + DRAG_PRICE_SHIFT));
+}
+
 /** The tool's one placed drawing, failing loudly while the tool holds another number of them. */
 function onlyEntryOf(tool: PointDrawingTool) {
   const entries = tool.drawings.entries();
@@ -254,6 +248,11 @@ function paneDrawTarget(recorded: ReturnType<typeof recordingCanvas>): ChartDraw
  */
 function paintedContentOf(paint: RecordedPaint) {
   return { paths: paint.paths, shapes: paint.shapes, texts: paint.texts, boxes: paint.boxes };
+}
+
+/** Asserts the tool's one drawing paints the same content as a paint the checks took before. */
+function expectSamePaintAsBefore(tool: PointDrawingTool, host: ChartToolHost, before: RecordedPaint): void {
+  expect(paintedContentOf(paintOfTool(tool, host))).toEqual(paintedContentOf(before));
 }
 
 /** The ys of the candle bodies a paint filled, in the order it painted them. */
@@ -472,14 +471,14 @@ test('a repaint, a move and a cancelled move keep the same candles', () => {
   placeFeed(tool, [1, 3]);
   const before = paintOfTool(tool, host);
   expect(before.shapes.length).toBeGreaterThan(0);
-  expect(paintedContentOf(paintOfTool(tool, host))).toEqual(paintedContentOf(before));
+  expectSamePaintAsBefore(tool, host, before);
 
   // A move of no slot and a few prices raises every candle with its line and leaves none behind.
-  dragFeed(tool, pointAt(2, 12), pointAt(2, 12 + DRAG_PRICE_SHIFT));
+  dragFeedByPriceShift(tool);
   tool.cancelGesture();
-  expect(paintedContentOf(paintOfTool(tool, host))).toEqual(paintedContentOf(before));
+  expectSamePaintAsBefore(tool, host, before);
 
-  dragFeed(tool, pointAt(2, 12), pointAt(2, 12 + DRAG_PRICE_SHIFT));
+  dragFeedByPriceShift(tool);
   expect(tool.pointerUp('released')).toBe(true);
   const moved = paintOfTool(tool, host);
   expect(moved.shapes).toHaveLength(before.shapes.length);

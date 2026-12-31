@@ -46,6 +46,12 @@ function storeHiddenBy(hiddenBy: HideMode | null): HideStore {
   return store;
 }
 
+/** A fresh store's state: the default mode drawings, with nothing hidden. */
+function expectDefaultHide(store: HideStore): void {
+  expect(store.getState().mode).toBe('drawings');
+  expect(hiddenParts(store.getState())).toEqual(NOTHING_HIDDEN);
+}
+
 /** One choice of a mode: the parts hidden before it, named by the choice that left them so, and after it. */
 interface ModeChoice {
   readonly mode: HideMode;
@@ -83,8 +89,7 @@ const MODE_CHOICES: readonly ModeChoice[] = [
 
 test('the hide starts on mode drawings with nothing hidden', () => {
   const store = createHideStore(settingsStorage(HIDE_SETTINGS_KEY));
-  expect(store.getState().mode).toBe('drawings');
-  expect(hiddenParts(store.getState())).toEqual(NOTHING_HIDDEN);
+  expectDefaultHide(store);
 });
 
 test('a malformed stored mode falls back to the default', () => {
@@ -96,8 +101,7 @@ test('hide settings that cannot be read back read as the defaults', () => {
   const storage = settingsStorage(HIDE_SETTINGS_KEY);
   storage.setItem(HIDE_SETTINGS_KEY, '{');
   const store = createHideStore(storage);
-  expect(store.getState().mode).toBe('drawings');
-  expect(hiddenParts(store.getState())).toEqual(NOTHING_HIDDEN);
+  expectDefaultHide(store);
 });
 
 test('choosing a mode hides its part and shows the others, and choosing it again shows it', () => {

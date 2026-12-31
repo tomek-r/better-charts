@@ -3,6 +3,7 @@ import { Profiler, useRef, type ReactElement, type ReactNode } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { useDraggablePanel } from '../src/shared/ui/dialog/useDraggablePanel';
+import { sizeWindow } from './helpers/windowSize';
 
 /** The inner size of the simulated window the drag measures its reach in. */
 const WINDOW_SIZE = { width: 1024, height: 768 };
@@ -57,12 +58,6 @@ function DraggablePanel({ children }: { readonly children?: ReactNode }) {
       </div>
     </div>
   );
-}
-
-/** Sets the window's inner size, the only thing the drag's limits read of the window. */
-function sizeWindow(width: number, height: number): void {
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
 }
 
 /** Reports the panel's box where the layout would: the drag measures its left, top and width only. */

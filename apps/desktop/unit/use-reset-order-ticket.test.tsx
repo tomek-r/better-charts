@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
-import type { ChartController } from '../src/features/chart/engine/surface/chartController';
+import { act, renderHook } from '@testing-library/react';
+import { expect, test } from 'vitest';
 import type { PositionDrag } from '../src/features/chart/engine/trading/positionOverlayTypes';
 import type { StagedOrderLevels } from '../src/features/chart/engine/trading/stagedOrderOverlay';
 import { createChartWorkspace, type ChartWorkspace } from '../src/features/chart/workspace/chartWorkspace';
@@ -16,9 +15,16 @@ import {
   useResetOrderTicket,
 } from '../src/features/order-ticket/lifecycle/useResetOrderTicket';
 import type { PendingModification } from '../src/shared/bridge/types';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { stubChartController } from './helpers/chartControllerStub';
+import { registerPerCaseTauriHost, type TauriHost } from './helpers/tauriHost';
 import { createTicketTree } from './helpers/ticketTree';
-import { filledDraftOf, orderCheckOf, riskPreviewOf } from './helpers/tradingData';
+import {
+  filledDraftOf,
+  liveStopLossDrag,
+  orderCheckOf,
+  positionStopLossDraft,
+  riskPreviewOf,
+} from './helpers/tradingData';
 
 /** The staged Buy limit the previous symbol left on the chart widget. */
 const STAGED_ORDER: StagedOrderLevels = {
@@ -31,15 +37,10 @@ const STAGED_ORDER: StagedOrderLevels = {
 };
 
 /** The stop-loss drag the chart overlay held in flight. */
-const LIVE_DRAG: PositionDrag = { kind: 'sl', id: '1001', price: 1.084, money: '-$10.00' };
+const LIVE_DRAG: PositionDrag = liveStopLossDrag();
 
 /** The modification the chart still awaited from the previous account. */
-const AWAITED_MODIFICATION: PendingModification = {
-  kind: 'positionModify',
-  summary: 'position 1001 stop loss → 1.0840',
-  targetId: '1001',
-  stopLoss: '1.0840',
-};
+const AWAITED_MODIFICATION: PendingModification = positionStopLossDraft();
 
 /** The sizing preview the previous account's draft showed. */
 const RISK_PREVIEW = riskPreviewOf();
@@ -134,29 +135,15 @@ interface ResetRig {
 /** The host each case runs against; a reset must never talk to it. */
 let host: TauriHost;
 
-beforeEach(() => {
-  host = createTauriHost();
+registerPerCaseTauriHost((caseHost) => {
+  host = caseHost;
 });
-
-afterEach(() => {
-  cleanup();
-  host.restore();
-});
-
-/** A chart controller whose one recorded work is the overlay repaint the reset asks for. */
-function countingChart(repaints: { count: number }): ChartController {
-  return {
-    refreshOverlays: () => {
-      repaints.count += 1;
-    },
-  } as unknown as ChartController;
-}
 
 /** Mounts the reset inside the ticket the app mounts it in, on a chart workspace of its own. */
 function renderResetRig(): ResetRig {
   const tree = createTicketTree();
   const repaints = { count: 0 };
-  tree.workspace.chart.current = countingChart(repaints);
+  tree.workspace.chart.current = stubChartController(repaints);
   const hook = renderHook(
     ({ revision }: { revision: number }) => ({
       revision,
@@ -297,7 +284,7 @@ for (const leftover of LEFTOVER_CASES) {
     const workspace = createChartWorkspace();
     const repaints = { count: 0 };
     if (leftover.chartOpen) {
-      workspace.chart.current = countingChart(repaints);
+      workspace.chart.current = stubChartController(repaints);
     }
     workspace.positionOverlayState.current.drag = LIVE_DRAG;
     workspace.setPendingModification(AWAITED_MODIFICATION);

@@ -111,12 +111,18 @@ function createFakeContext(): FakeContext {
   return context;
 }
 
-function emptyOverlayState(): ChartOverlayState {
+type TradingHitShapes = Readonly<Record<string, unknown>>;
+
+function overlayStateWithTradingHits(stagedHit: TradingHitShapes, positionsHit: TradingHitShapes): ChartOverlayState {
   return {
     priceLines: { hit: {} },
-    staged: { hit: {} },
-    positions: { hit: {} },
+    staged: { hit: stagedHit },
+    positions: { hit: positionsHit },
   } as unknown as ChartOverlayState;
+}
+
+function emptyOverlayState(): ChartOverlayState {
+  return overlayStateWithTradingHits({}, {});
 }
 
 function canvasAt(host: HTMLElement, index: number): HTMLCanvasElement {
@@ -191,24 +197,19 @@ afterEach(() => {
 
 describe('collectTradingClipRects', () => {
   it('gathers staged and position hit rects and circles, each padded by one pixel', () => {
-    const overlayState = {
-      priceLines: { hit: {} },
-      staged: {
-        hit: {
-          labels: [{ x: 10, y: 20, w: 30, h: 40 }],
-          entryCancel: { x: 100, y: 100, r: 5 },
-          slHandle: { x: 1, y: 2, w: 3, h: 4 },
-          tpCancel: { x: 50, y: 60, r: 2 },
-        },
+    const overlayState = overlayStateWithTradingHits(
+      {
+        labels: [{ x: 10, y: 20, w: 30, h: 40 }],
+        entryCancel: { x: 100, y: 100, r: 5 },
+        slHandle: { x: 1, y: 2, w: 3, h: 4 },
+        tpCancel: { x: 50, y: 60, r: 2 },
       },
-      positions: {
-        hit: {
-          slHandles: [{ x: 200, y: 200, w: 8, h: 8 }],
-          posCloses: [{ x: 20, y: 30, r: 4 }],
-          tpClears: [{ x: 5, y: 5, r: 1 }],
-        },
+      {
+        slHandles: [{ x: 200, y: 200, w: 8, h: 8 }],
+        posCloses: [{ x: 20, y: 30, r: 4 }],
+        tpClears: [{ x: 5, y: 5, r: 1 }],
       },
-    } as unknown as ChartOverlayState;
+    );
     expect(collectTradingClipRects(overlayState)).toEqual([
       { x: 9, y: 19, w: 32, h: 42 },
       { x: 94, y: 94, w: 12, h: 12 },
@@ -259,11 +260,10 @@ describe('QuoteOverlayCanvas', () => {
   });
 
   it('clips the quote lines out of the trading hit shapes with an even-odd rule', () => {
-    const overlayState = {
-      priceLines: { hit: {} },
-      staged: { hit: { labels: [{ x: 10, y: 20, w: 30, h: 40 }] } },
-      positions: { hit: { posCloses: [{ x: 100, y: 100, r: 5 }] } },
-    } as unknown as ChartOverlayState;
+    const overlayState = overlayStateWithTradingHits(
+      { labels: [{ x: 10, y: 20, w: 30, h: 40 }] },
+      { posCloses: [{ x: 100, y: 100, r: 5 }] },
+    );
     const mounted = mountOverlay({ overlayState });
     mounted.overlay.paintNow();
     expect(mounted.lines.clipRules).toEqual(['evenodd']);

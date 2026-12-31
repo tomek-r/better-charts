@@ -67,6 +67,12 @@ export async function expectNoOrderCommand(page: Page): Promise<void> {
   expect(await sentOrderCommands(page)).toEqual([]);
 }
 
+/** Waits for a released drag to send one command and pins it to the stop loss modification. */
+export async function expectSingleModifyOrder(page: Page): Promise<void> {
+  await expect.poll(async () => (await sentOrderCommands(page)).length).toBe(1);
+  expect(await sentOrderCommands(page)).toEqual(['modify_order']);
+}
+
 /** The page height the chart draws the position's stop loss line at. */
 export async function slLineY(page: Page): Promise<number> {
   const { slLines } = await tradingLineGeometry(page);

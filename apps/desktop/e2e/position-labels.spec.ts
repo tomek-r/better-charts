@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { positionLabels } from '../src/features/tools/positions/positionLabels';
+import { LONG_POSITION as LONG, SHORT_POSITION as SHORT } from './helpers/positionFixtures';
 import type {
   PositionLabelInput,
   PositionLabels,
@@ -32,10 +33,6 @@ const RATES: PositionMoneyRates = {
   lossRate: 4,
   volumeStep: 0.01,
 };
-
-/** A long position risking 1.0 of price to make 1.5, and the short position that mirrors it. */
-const LONG: PositionPrices = { side: 'long', entry: 100, stop: 99, target: 101.5 };
-const SHORT: PositionPrices = { side: 'short', entry: 100, stop: 101, target: 98 };
 
 /** The outcome of a position whose entry has filled and that has not closed yet. */
 const OPEN: PositionOutcome = { entryBarIndex: 1, close: undefined };

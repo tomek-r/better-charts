@@ -107,6 +107,14 @@ async function answerSavedSearch(rig: Rig, listed = true): Promise<void> {
   await settle();
 }
 
+/** A rig whose symbol search lists the saved selection and whose saved window has been restored. */
+async function restoreSavedWindow(): Promise<Rig> {
+  const rig = mountRestore({ saved: { [SAVED_ACCOUNT_KEY]: SAVED }, listed: [SAVED.symbol] });
+  await rig.restore.restoreForAccount();
+  await settle();
+  return rig;
+}
+
 test('a failure of no watched window asks for nothing and names no symbol', () => {
   const rig = mountRestore();
 
@@ -134,9 +142,7 @@ const FAILURE_CASES: readonly FailureCase[] = [
 
 for (const failure of FAILURE_CASES) {
   test(`a watched window fails again only on ${failure.name}`, async () => {
-    const rig = mountRestore({ saved: { [SAVED_ACCOUNT_KEY]: SAVED }, listed: [SAVED.symbol] });
-    await rig.restore.restoreForAccount();
-    await settle();
+    const rig = await restoreSavedWindow();
 
     expect(rig.restore.onWindowFailed(failure.symbol, failure.timeframe)).toBe(failure.askedAgain);
     expect(rig.session.stores.market.getState().retriedSavedSymbol).toBe(failure.askedAgain ? SAVED.symbol : undefined);
@@ -152,9 +158,7 @@ test('an accepted window with no watch asks for nothing', () => {
 });
 
 test('another accepted window leaves the session own ask alone', async () => {
-  const rig = mountRestore({ saved: { [SAVED_ACCOUNT_KEY]: SAVED }, listed: [SAVED.symbol] });
-  await rig.restore.restoreForAccount();
-  await settle();
+  const rig = await restoreSavedWindow();
   expect(sentSearches(rig.host)).toBe(1);
 
   rig.restore.onWindowAccepted(START.symbol, START.timeframe);

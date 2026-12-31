@@ -4,6 +4,7 @@ import {
   PRICE_PANE_GROUP,
   SMA_9_CLOSE,
   openObjectTree,
+  openTreeWith,
   paneGroup,
   paneGroupNames,
   paneIndicatorRows,
@@ -16,7 +17,7 @@ import {
   seriesOrderOf,
 } from './helpers/indicatorOrder';
 import { openChart } from './helpers/openChart';
-import { latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
+import { latestSavedIndicators } from './helpers/savedIndicators';
 import { readSavedIndicators, type SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
 import type { IndicatorPointState } from '../src/features/chart/engine/indicators/indicatorPlotState';
 
@@ -95,12 +96,6 @@ function indicatorRow(page: Page, instanceId: string): Locator {
 /** The name button of one price-pane indicator row. */
 function indicatorRowName(page: Page, instanceId: string, name: string): Locator {
   return indicatorRow(page, instanceId).getByRole('button', { name, exact: true });
-}
-
-/** Boots the app with the given indicators saved and opens the object tree drawer. */
-async function openTreeWith(page: Page, savedIndicators: unknown[]): Promise<void> {
-  await openWithSavedIndicators(page, savedIndicators);
-  await openObjectTree(page);
 }
 
 /** The indicators the chart's settings document holds, as the app saved them last. */

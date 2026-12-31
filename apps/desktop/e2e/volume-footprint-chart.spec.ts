@@ -18,7 +18,7 @@ import { palette } from '../src/shared/theme/palette';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
 import { chooseBarStyle } from './helpers/barStyleMenu';
 import { observeFillText } from './helpers/canvasText';
-import { openChartSettingsTab } from './helpers/chartSettingsDialog';
+import { confirmChartSettings, openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { chooseOption } from './helpers/select';
 import { chartBars, chooseInterval, tickAt } from './helpers/tickChartPage';
 import { DEFAULT_FOOTPRINT_SETTINGS } from './helpers/footprintFixtures';
@@ -417,6 +417,12 @@ async function openFootprintWindow(page: Page) {
   return { collected, drawn: await barStyle(page) };
 }
 
+/** Publishes the forming footprint the host re-read and waits for the newest bar's rows to take it. */
+async function publishFormingFootprint(page: Page): Promise<void> {
+  await pushEvent(page, 'chart-footprint-forming', formingFootprintEvent());
+  await expect.poll(() => newestRowVolume(page)).toBe(FORMED_ROW_VOLUME);
+}
+
 /** The notice as the page watches it: the count of the DOM writes it took since `watchNotice`. */
 interface NoticeWatch {
   __noticeMutations?: number;
@@ -505,6 +511,18 @@ async function openFootprintChart(page: Page, event: ChartFootprintEvent, record
   await openChart(page);
   await expect.poll(async () => (await barStyle(page)).points.filter((point) => 'footprint' in point)).toHaveLength(1);
   return collected;
+}
+
+/**
+ * Opens the chart on `event`'s footprint and reads the pane once the footprint zoom has settled, with the fixture
+ * bar's x at the spacing the renderer lays the bars out with.
+ */
+async function openSettledFootprintBar(page: Page, event: ChartFootprintEvent) {
+  const collected = await openFootprintChart(page, event);
+  // The footprint zoom settles after the style's first paint, so no column is measured before it has.
+  await expect.poll(() => barSpacing(page)).toBe(FOOTPRINT_BAR_SPACING);
+  const image = await paneImage(page);
+  return { collected, image, barX: Math.round(await barTimeX(page, NEWEST_BAR_OPEN_MS)) };
 }
 
 /** The pane's own columns of a screenshot, without the price axis the last-value label is drawn on. */
@@ -912,12 +930,7 @@ function rowBand(region: PixelRegion, y: number): PixelRegion {
 }
 
 test('the value area is marked by a dotted line across the bar and past both of its columns', async ({ page }) => {
-  const collected = await openFootprintChart(page, FOOTPRINT_EVENT);
-  // The footprint zoom settles after the style's first paint, so the columns and the line are read only once the pane
-  // draws at the spacing the renderer lays them out with.
-  await expect.poll(() => barSpacing(page)).toBe(FOOTPRINT_BAR_SPACING);
-  const image = await paneImage(page);
-  const barX = Math.round(await barTimeX(page, NEWEST_BAR_OPEN_MS));
+  const { collected, image, barX } = await openSettledFootprintBar(page, FOOTPRINT_EVENT);
   const vahY = Math.round(await panePriceY(page, Number(FOOTPRINT_EVENT.bars[0].rows.at(-1)!.upPrice)));
   // The bar's columns at the pane's own zoom, and the line they carry: the overhang past the sell column's left edge
   // and the same past the buy column's right one.
@@ -957,14 +970,9 @@ test('the value area is marked by a dotted line across the bar and past both of 
 });
 
 test('an imbalanced cell is marked in the candle gap at its inner edge, in its own side colour', async ({ page }) => {
-  const collected = await openFootprintChart(page, imbalancedFootprintEvent());
-  // The footprint zoom settles after the style's first paint, so the columns are read only once the pane draws at the
-  // spacing the renderer lays them out with.
-  await expect.poll(() => barSpacing(page)).toBe(FOOTPRINT_BAR_SPACING);
-  const image = await paneImage(page);
+  const { collected, image, barX } = await openSettledFootprintBar(page, imbalancedFootprintEvent());
   // The bar's columns at the pane's own zoom: the sell column, the gap the thin candle leaves it, the candle, another
   // gap and the buy column.
-  const barX = Math.round(await barTimeX(page, NEWEST_BAR_OPEN_MS));
   const columns = footprintBarColumns(barX, BAR_BODY_WIDTH, PANE_PIXEL_RATIO);
   const space = IMBALANCE_MARK_SPACE * PANE_PIXEL_RATIO;
   const sellEdge = columns.sell.left + columns.sell.width;
@@ -1074,8 +1082,7 @@ test('switching the app theme keeps the footprints drawn and asks the host for n
 test('a forming footprint rewrites the newest bar alone', async ({ page }) => {
   const { collected, drawn } = await openFootprintWindow(page);
 
-  await pushEvent(page, 'chart-footprint-forming', formingFootprintEvent());
-  await expect.poll(() => newestRowVolume(page)).toBe(FORMED_ROW_VOLUME);
+  await publishFormingFootprint(page);
 
   const after = await barStyle(page);
   expect(after.points).toHaveLength(drawn.points.length);
@@ -1089,8 +1096,7 @@ test('a forming footprint rewrites the newest bar alone', async ({ page }) => {
 
 test('a window that lists only the complete bars keeps the forming bar footprint', async ({ page }) => {
   const { collected } = await openFootprintWindow(page);
-  await pushEvent(page, 'chart-footprint-forming', formingFootprintEvent());
-  await expect.poll(() => newestRowVolume(page)).toBe(FORMED_ROW_VOLUME);
+  await publishFormingFootprint(page);
   const formed = await footprintOfPoint(page, NEWEST_POINT);
   expect(formed).not.toBeNull();
 
@@ -1128,8 +1134,7 @@ test('a closed-bars event rewrites the bars it lists and keeps every other footp
 
 test('a closed-bars event finishes the bar that was forming', async ({ page }) => {
   const { collected } = await openFootprintWindow(page);
-  await pushEvent(page, 'chart-footprint-forming', formingFootprintEvent());
-  await expect.poll(() => newestRowVolume(page)).toBe(FORMED_ROW_VOLUME);
+  await publishFormingFootprint(page);
 
   // The bar's draw finished, so the host's closed footprint for it replaces the forming one it was drawn with.
   const finishedBar = footprintTrading(NEWEST_FIXTURE_BAR, REPUBLISHED_ROW_VOLUME);
@@ -1266,8 +1271,7 @@ test('choosing Delta redraws the bar as one column where Buy and Sell drew two',
   await chooseOption(dialog.getByRole('button', { name: 'Type', exact: true }), 'Delta');
   await expect.poll(async () => (await barStyle(page)).options.type).toBe('delta');
   // OK keeps the edit and closes the dialog, so the pane is read with no backdrop over it.
-  await dialog.getByRole('button', { name: 'OK' }).click();
-  await expect(dialog).toHaveCount(0);
+  await confirmChartSettings(dialog);
 
   const after = await paneImage(page);
   const afterRegion = wholeImage(after);
@@ -1328,8 +1332,7 @@ test('Stacked levels bands a run of buy imbalances right of its bar, and no band
 
   const dialog = await openChartSettingsTab(page, 'Symbol');
   await dialog.getByRole('checkbox', { name: 'Stacked levels', exact: true }).check();
-  await dialog.getByRole('button', { name: 'OK' }).click();
-  await expect(dialog).toHaveCount(0);
+  await confirmChartSettings(dialog);
   await expect.poll(async () => (await barStyle(page)).options.stackedImbalance).toMatchObject({ visible: true });
 
   // The bar's three imbalanced rows stack into a zone, which washes the pane from the bar's right edge to the
@@ -1340,8 +1343,7 @@ test('Stacked levels bands a run of buy imbalances right of its bar, and no band
   // Highlighting off takes the cells' marks away and leaves the zones, which no highlighting switch reaches.
   await openChartSettingsTab(page, 'Symbol');
   await dialog.getByRole('checkbox', { name: 'Highlighting', exact: true }).uncheck();
-  await dialog.getByRole('button', { name: 'OK' }).click();
-  await expect(dialog).toHaveCount(0);
+  await confirmChartSettings(dialog);
   await expect.poll(async () => (await barStyle(page)).options.imbalanceHighlight).toMatchObject({ visible: false });
 
   await expect.poll(() => zoneSiteCount(page, zoneWashes)).toBeGreaterThan(0);

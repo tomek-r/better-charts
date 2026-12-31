@@ -1,3 +1,5 @@
+// Every module states its own imports, so this block is a deliberately independent copy.
+// jscpd:ignore-start
 import { expect, test } from '@playwright/test';
 import type { SettingValue } from '../src/features/chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
@@ -8,6 +10,7 @@ import { FIB_LEVEL_STYLES } from '../src/features/tools/fibonacci/fibLevels';
 import { EXTEND_RIGHT_INPUT_ID } from '../src/features/tools/lines/lineSettings';
 import { createPreviewToolHost } from './helpers/fakeToolHost';
 import { placeChannelWith, soleDrawingId } from './helpers/placedChannel';
+// jscpd:ignore-end
 
 /**
  * The Fib channel tool: the level every ratio sits along from the three anchors, the three presses that

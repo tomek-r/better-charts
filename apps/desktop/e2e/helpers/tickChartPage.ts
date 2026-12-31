@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { IndicatorTick } from '../../src/shared/bridge/types';
 import { assembleGlyphRows, priceAxisPaints } from './canvasText';
+import { openChart } from './openChart';
 import { STUB_NOW, eurusdFormingBar, eurusdQuote, pushEvent, stubInvocations, type RecordedInvoke } from './tauriStub';
 
 /**
@@ -75,9 +76,22 @@ export async function openingPaneBars(page: Page): Promise<number> {
   return Number(shows.at(-1)?.args.paneBars);
 }
 
+/** The one `show_chart_tick_bars` ask the chart made, asserted to be its only one. */
+export async function singleTickBarsShow(page: Page): Promise<RecordedInvoke> {
+  const shows = await invocationsOf(page, 'show_chart_tick_bars');
+  expect(shows).toHaveLength(1);
+  return shows[0];
+}
+
 /** The header button of the interval `label` names. */
 export const intervalButton = (page: Page, label: string) =>
   page.getByRole('group', { name: 'Chart timeframe' }).getByRole('button', { name: label, exact: true });
+
+/** Picks the interval `label` names, once the stub's own bar window is on the chart. */
+export async function switchIntervalOnWindow(page: Page, label: string): Promise<void> {
+  await openChart(page);
+  await page.getByRole('button', { name: label, exact: true }).click();
+}
 
 /** Opens the interval menu hanging from the header's chevron. */
 export async function openIntervalMenu(page: Page): Promise<Locator> {

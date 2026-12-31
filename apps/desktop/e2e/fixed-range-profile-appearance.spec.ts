@@ -72,6 +72,15 @@ function paint(stored?: SettingValues, newestBarX = NEWEST_BAR_X): Painted {
 const widthOf = (op: PaintOp) => op.maxX - op.minX;
 const withColor = (rows: PaintOp[], color: string) => rows.filter((row) => row.style === color);
 
+// The three fixture bins paint a down and an up bar each: six bars in all.
+const HISTOGRAM_BAR_COUNT = 6;
+
+/** Asserts a transparent histogram box paints the bars only and reports no box. */
+function expectNoHistogramBox({ ops, hit }: Painted) {
+  expect(ops.filter((op) => op.kind === 'fillRect')).toHaveLength(HISTOGRAM_BAR_COUNT);
+  expect(hit.boxLeft).toBeUndefined();
+}
+
 test('no stored settings paint exactly what the defaults paint, and what the tool always painted', () => {
   const defaults = paint();
   expect(paint({}).ops).toEqual(defaults.ops);
@@ -140,9 +149,7 @@ test('a row with equal down and up volume has no delta bar', () => {
 
 test('the histogram box is the raised colour at alpha 00 by default, so it paints nothing', () => {
   expect(readFixedRangeProfileSettings(undefined).appearance.histogramBoxColor).toBe(`${palette.raised}00`);
-  const { ops, hit } = paint();
-  expect(ops.filter((op) => op.kind === 'fillRect')).toHaveLength(6);
-  expect(hit.boxLeft).toBeUndefined();
+  expectNoHistogramBox(paint());
 });
 
 test('the histogram box takes a stored #rrggbbaa colour and falls back to the default for an invalid one', () => {
@@ -172,9 +179,7 @@ test('under Extend Right the histogram box reaches the newest bar and is painted
 });
 
 test('a fully transparent histogram box paints nothing and reports no box', () => {
-  const { ops, hit } = paint({ 'histogramBox.color': '#ffffff00' });
-  expect(ops.filter((op) => op.kind === 'fillRect')).toHaveLength(6);
-  expect(hit.boxLeft).toBeUndefined();
+  expectNoHistogramBox(paint({ 'histogramBox.color': '#ffffff00' }));
 });
 
 test('there is no histogram box without bins, and none while previewing', () => {

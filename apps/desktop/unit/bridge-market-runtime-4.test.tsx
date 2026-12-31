@@ -10,7 +10,7 @@ import { createChartWorkspace } from '../src/features/chart/workspace/chartWorks
 import { HISTORY_BARS } from '../src/shared/bridge/config';
 import type { BrokerSymbol, Candle, HistoryPage, HistoryUnavailable, MarketSnapshot } from '../src/shared/bridge/types';
 import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
-import { hostSymbolOf } from './helpers/marketRuntimeRig';
+import { hostSymbolOf, showSeriesOn } from './helpers/marketRuntimeRig';
 
 /** The symbol the chart shows, and the one an event of another chart names. */
 const EURUSD = 'EURUSD';
@@ -177,8 +177,7 @@ function runtimeRig(): RuntimeRig {
 
 /** Puts the chart on `symbol`'s `timeframe` series, as an accepted window leaves the selection refs. */
 function showSelection(rig: RuntimeRig, symbol: string, timeframe: string): void {
-  rig.session.currentSymbol.current = symbol;
-  rig.session.currentTimeframe.current = timeframe;
+  showSeriesOn(rig.session, symbol, timeframe);
 }
 
 /** Starts a pick of `symbol`'s `timeframe` bars: its target, its metadata, its loading flags and its wait. */

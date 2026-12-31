@@ -3,6 +3,7 @@ import { dragBy } from './helpers/dragPanel';
 import {
   currentGuideStep,
   expectGuideOnStep,
+  expectInstallationOffered,
   guideSteps,
   mt5Choices,
   mt5Installation,
@@ -61,8 +62,7 @@ test('the guide opens on Find MetaTrader 5 and walks to Install and back', async
   await expect(stepTitle).toBeVisible();
   await expect(stepTitle).toHaveCSS('position', 'absolute');
   // The detected installation is shown by the folder it lives in.
-  await expect(guide.locator('.setup-guide-install-target')).toHaveText(DETECTED_FOLDER_NOTE);
-  await expect(guide.getByRole('button', { name: 'Next' })).toBeEnabled();
+  await expectInstallationOffered(guide, DETECTED_FOLDER_NOTE);
   // The first step has nothing to go back to.
   await expect(guide.getByRole('button', { name: 'Back' })).toHaveCount(0);
 
@@ -140,8 +140,7 @@ test('Choose folder points the guide at a terminal outside the detected folders'
   await scriptPickedTerminal(page, PICKED_TERMINAL);
   await guide.getByRole('button', { name: 'Choose folder…' }).click();
 
-  await expect(guide.locator('.setup-guide-install-target')).toHaveText(PICKED_FOLDER_NOTE);
-  await expect(guide.getByRole('button', { name: 'Next' })).toBeEnabled();
+  await expectInstallationOffered(guide, PICKED_FOLDER_NOTE);
   expect(await mt5Choices(page)).toEqual([PICKED_TERMINAL]);
   expect(await pickerOptions(page)).toEqual({
     defaultPath: 'C:\\Program Files',
@@ -171,8 +170,7 @@ test('a cancelled pick changes nothing', async ({ page }) => {
   await guide.getByRole('button', { name: 'Choose folder…' }).click();
 
   await expect.poll(() => pickerOptions(page)).toBeDefined();
-  await expect(guide.locator('.setup-guide-install-target')).toHaveText(DETECTED_FOLDER_NOTE);
-  await expect(guide.getByRole('button', { name: 'Next' })).toBeEnabled();
+  await expectInstallationOffered(guide, DETECTED_FOLDER_NOTE);
   await expect(guide.getByRole('alert')).toHaveCount(0);
   expect(await mt5Choices(page)).toEqual([]);
 });

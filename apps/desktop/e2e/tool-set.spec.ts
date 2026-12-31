@@ -328,6 +328,16 @@ function harnessWithUnselectedDrawing(): { harness: Harness; selected: string; o
   return { harness, selected, other };
 }
 
+/**
+ * Asserts that the selected drawing is no longer selected and that the set reported the cleared selection and
+ * the change to the drawings once each, as deleting or hiding the selected drawing does.
+ */
+function expectSelectionDropped(harness: Harness): void {
+  expect(harness.tools.selectedDrawing()).toBeNull();
+  expect(harness.selections).toEqual([null]);
+  expect(harness.reports.drawingsChanged).toBe(1);
+}
+
 test('selecting a tool cancels every gesture in progress before the switch', () => {
   const { tools, log, gesturing } = buildToolSet();
   gesturing.add('b');
@@ -458,9 +468,7 @@ test('deleting the selected drawing by id drops the selection', () => {
 
   expect(harness.tools.deleteDrawing('a', drawingId)).toBe(true);
 
-  expect(harness.tools.selectedDrawing()).toBeNull();
-  expect(harness.selections).toEqual([null]);
-  expect(harness.reports.drawingsChanged).toBe(1);
+  expectSelectionDropped(harness);
 });
 
 test('deleting an unknown drawing or an unknown tool reports false and reports nothing', () => {
@@ -765,9 +773,7 @@ test('hiding the selected drawing clears the selection and reports the change on
 
   harness.tools.setDrawingVisible('a', drawingId, false);
 
-  expect(harness.tools.selectedDrawing()).toBeNull();
-  expect(harness.selections).toEqual([null]);
-  expect(harness.reports.drawingsChanged).toBe(1);
+  expectSelectionDropped(harness);
   expect(harness.drawings.get('a')?.exportRecords()[0]?.visible).toBe(false);
 });
 

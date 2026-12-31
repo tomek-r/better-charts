@@ -10,6 +10,10 @@ const TAB_LABEL = 'EURUSD, M5';
 const DONT_ASK_LABEL = "Don't ask again";
 /** The hint under the dialog's checkbox, naming the settings page that turns the question back on. */
 const TURN_BACK_ON_HINT = 'You can turn this back on in App settings, under Tabs.';
+/** The label of the dialog's button that closes the tab. */
+const CLOSE_TAB_LABEL = 'Close tab';
+/** The label of the dialog's button that keeps the tab open. */
+const CANCEL_LABEL = 'Cancel';
 /** The label of the switch in App settings. */
 const SETTINGS_LABEL = 'Ask before closing a tab';
 /** The hint under the switch in App settings. */
@@ -53,11 +57,6 @@ function loadTabCloseConfirmation(): Promise<TabCloseConfirmationModule> {
   return import('../src/features/chart-tabs/tabCloseConfirmation');
 }
 
-/** Ends the dialog's exit animation at once, so a close lands within the click that started it. */
-function stubReducedMotion(): void {
-  vi.stubGlobal('matchMedia', (): { readonly matches: boolean } => ({ matches: true }));
-}
-
 /** The dialog's "Don't ask again" box. */
 function dontAskAgainBox(): HTMLInputElement {
   return screen.getByRole<HTMLInputElement>('checkbox', { name: DONT_ASK_LABEL });
@@ -80,6 +79,24 @@ async function renderCloseQuestion(): Promise<RenderedQuestion> {
     />,
   );
   return { calls, asksBeforeTabClose };
+}
+
+/** Ends the dialog's exit animation at once, so a close lands within the click that started it. */
+async function renderCloseQuestionWithInstantExit(): Promise<RenderedQuestion> {
+  vi.stubGlobal('matchMedia', (): { readonly matches: boolean } => ({ matches: true }));
+  return renderCloseQuestion();
+}
+
+/** The question on screen with its "Don't ask again" box already ticked. */
+async function renderCloseQuestionWithDontAskAgainTicked(): Promise<RenderedQuestion> {
+  const question = await renderCloseQuestionWithInstantExit();
+  fireEvent.click(dontAskAgainBox());
+  return question;
+}
+
+/** Clicks the dialog's button carrying the given accessible name. */
+function clickDialogButton(label: string): void {
+  fireEvent.click(screen.getByRole('button', { name: label }));
 }
 
 test('the question is asked when nothing is stored', async () => {
@@ -143,10 +160,9 @@ test('the question names the tab, what is kept and where the switch is turned ba
 });
 
 test('confirming without the box closes the tab and leaves the question on', async () => {
-  stubReducedMotion();
-  const { calls, asksBeforeTabClose } = await renderCloseQuestion();
+  const { calls, asksBeforeTabClose } = await renderCloseQuestionWithInstantExit();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Close tab' }));
+  clickDialogButton(CLOSE_TAB_LABEL);
 
   expect(calls.confirm).toBe(1);
   expect(asksBeforeTabClose()).toBe(true);
@@ -154,11 +170,9 @@ test('confirming without the box closes the tab and leaves the question on', asy
 });
 
 test('confirming with the box ticked turns the question off and closes the tab once', async () => {
-  stubReducedMotion();
-  const { calls, asksBeforeTabClose } = await renderCloseQuestion();
+  const { calls, asksBeforeTabClose } = await renderCloseQuestionWithDontAskAgainTicked();
 
-  fireEvent.click(dontAskAgainBox());
-  fireEvent.click(screen.getByRole('button', { name: 'Close tab' }));
+  clickDialogButton(CLOSE_TAB_LABEL);
 
   expect(calls.confirm).toBe(1);
   expect(asksBeforeTabClose()).toBe(false);
@@ -166,11 +180,9 @@ test('confirming with the box ticked turns the question off and closes the tab o
 });
 
 test('cancelling with the box ticked leaves the question on and closes no tab', async () => {
-  stubReducedMotion();
-  const { calls, asksBeforeTabClose } = await renderCloseQuestion();
+  const { calls, asksBeforeTabClose } = await renderCloseQuestionWithDontAskAgainTicked();
 
-  fireEvent.click(dontAskAgainBox());
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  clickDialogButton(CANCEL_LABEL);
 
   expect(calls.confirm).toBe(0);
   expect(calls.dismiss).toBe(1);

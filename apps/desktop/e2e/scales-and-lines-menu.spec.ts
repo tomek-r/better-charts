@@ -123,6 +123,13 @@ async function openLabelsSubmenu(page: Page): Promise<Locator> {
   return submenu;
 }
 
+/** Opens the chart and the menu the gear draws, and finds the row the Labels submenu hangs beside. */
+async function openChartAtLabelsRow(page: Page): Promise<{ menu: Locator; labelsRow: Locator }> {
+  await openChart(page);
+  const menu = await openScalesAndLinesMenu(page);
+  return { menu, labelsRow: menu.getByRole('menuitem', { name: 'Labels' }) };
+}
+
 /** The four rows of the menu that read and set the price scale itself: its fitting, its direction and its mode. */
 interface ScaleRows {
   readonly autoRow: Locator;
@@ -348,10 +355,8 @@ test('the logarithmic row saves the mode the L toggle then shows', async ({ page
 
 test('the Labels submenu opens to the left of the menu', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await openChart(page);
 
-  const menu = await openScalesAndLinesMenu(page);
-  const labelsRow = menu.getByRole('menuitem', { name: 'Labels' });
+  const { menu, labelsRow } = await openChartAtLabelsRow(page);
   await labelsRow.click();
   const submenu = page.getByRole('menu', { name: 'Labels', exact: true });
   await expect(submenu).toBeVisible();
@@ -371,9 +376,7 @@ test('the Labels submenu opens to the left of the menu', async ({ page }) => {
 
 test('hovering another row closes the open submenu, and the other submenu row takes over', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await openChart(page);
-  const menu = await openScalesAndLinesMenu(page);
-  const labelsRow = menu.getByRole('menuitem', { name: 'Labels' });
+  const { menu, labelsRow } = await openChartAtLabelsRow(page);
   const linesRow = menu.getByRole('menuitem', { name: 'Lines' });
   const labelsSubmenu = page.getByRole('menu', { name: 'Labels', exact: true });
   const linesSubmenu = page.getByRole('menu', { name: 'Lines', exact: true });

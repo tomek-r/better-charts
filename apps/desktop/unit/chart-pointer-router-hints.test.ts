@@ -43,6 +43,12 @@ const CHIP_RADIUS = 10;
 const CLOSE_CHIP: CancelChipHit = { id: '1001', x: 120, y: 200, r: CHIP_RADIUS };
 const CANCEL_CHIP: CancelChipHit = { id: '5002', x: 140, y: 260, r: CHIP_RADIUS };
 
+/** The hit geometry of a chart where the position close chip is the one grabbable hint target. */
+const CLOSE_CHIP_HIT: PositionOverlayState['hit'] = { posCloses: [CLOSE_CHIP] };
+
+/** The title the position close chip offers a pointer resting on it. */
+const CLOSE_POSITION_HINT = 'Close position';
+
 /** A stop loss line a position paints: grabbable, and offering no hint. */
 const STOP_LOSS_LINE: PositionLineHit = { id: '1001', y: 300 };
 const ON_STOP_LOSS: PointerPoint = { x: 400, y: STOP_LOSS_LINE.y };
@@ -205,6 +211,17 @@ function createRig(overlayState: PositionOverlayState): RouterRig {
   };
 }
 
+/**
+ * A rig whose pointer rests on the position close chip, with the hint that chip shows already asserted,
+ * so each case only tells what it then does to the hint.
+ */
+function rigHoveringCloseChip(hit: PositionOverlayState['hit'] = CLOSE_CHIP_HIT): RouterRig {
+  const rig = createRig(overlayStateWith(hit));
+  rig.moveTo(CLOSE_CHIP);
+  expect(rig.hint()).toBe(CLOSE_POSITION_HINT);
+  return rig;
+}
+
 /** The chips whose hint a resting pointer shows, each with the hit geometry and the point on it. */
 const CHIP_HINT_CASES: readonly {
   readonly name: string;
@@ -214,9 +231,9 @@ const CHIP_HINT_CASES: readonly {
 }[] = [
   {
     name: 'resting on a position close button shows "Close position"',
-    hit: { posCloses: [CLOSE_CHIP] },
+    hit: CLOSE_CHIP_HIT,
     point: CLOSE_CHIP,
-    hint: 'Close position',
+    hint: CLOSE_POSITION_HINT,
   },
   {
     name: 'resting on an order cancel button shows "Cancel order"',
@@ -237,9 +254,7 @@ for (const { name, hit, point, hint } of CHIP_HINT_CASES) {
 }
 
 test('moving from a button to the empty chart removes the title attribute', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP] }));
-  rig.moveTo(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  const rig = rigHoveringCloseChip();
 
   rig.moveTo(EMPTY_POINT);
 
@@ -247,9 +262,7 @@ test('moving from a button to the empty chart removes the title attribute', () =
 });
 
 test('moving onto a stop loss line shows no hint', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP], slLines: [STOP_LOSS_LINE] }));
-  rig.moveTo(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  const rig = rigHoveringCloseChip({ posCloses: [CLOSE_CHIP], slLines: [STOP_LOSS_LINE] });
 
   rig.moveTo(ON_STOP_LOSS);
 
@@ -257,9 +270,7 @@ test('moving onto a stop loss line shows no hint', () => {
 });
 
 test('a placement tool shows no hint, and removes the one shown before it was picked', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP] }));
-  rig.moveTo(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  const rig = rigHoveringCloseChip();
 
   rig.tool.placementToolActive = true;
   rig.moveTo(CLOSE_CHIP);
@@ -268,9 +279,7 @@ test('a placement tool shows no hint, and removes the one shown before it was pi
 });
 
 test('a tool that takes the move itself removes the hint', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP] }));
-  rig.moveTo(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  const rig = rigHoveringCloseChip();
 
   rig.tool.moveTaken = true;
   rig.moveTo(CLOSE_CHIP);
@@ -279,9 +288,7 @@ test('a tool that takes the move itself removes the hint', () => {
 });
 
 test('pressing a button removes the hint and a move over another button while pressed shows none', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP], orderCancels: [CANCEL_CHIP] }));
-  rig.moveTo(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  const rig = rigHoveringCloseChip({ posCloses: [CLOSE_CHIP], orderCancels: [CANCEL_CHIP] });
 
   rig.pressAt(CLOSE_CHIP);
   expect(rig.hint()).toBeNull();
@@ -291,12 +298,10 @@ test('pressing a button removes the hint and a move over another button while pr
 });
 
 test('a touch press leaves the hint until the next move while the finger is held', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP] }));
-  rig.moveTo(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  const rig = rigHoveringCloseChip();
 
   rig.touchPressAt(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  expect(rig.hint()).toBe(CLOSE_POSITION_HINT);
 
   rig.dragTo(CLOSE_CHIP);
 
@@ -304,9 +309,7 @@ test('a touch press leaves the hint until the next move while the finger is held
 });
 
 test('detaching the router removes the hint shown', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP] }));
-  rig.moveTo(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  const rig = rigHoveringCloseChip();
 
   rig.detach();
 
@@ -314,9 +317,7 @@ test('detaching the router removes the hint shown', () => {
 });
 
 test('the pointer leaving the chart removes the hint', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP] }));
-  rig.moveTo(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  const rig = rigHoveringCloseChip();
 
   rig.leave();
 
@@ -324,9 +325,7 @@ test('the pointer leaving the chart removes the hint', () => {
 });
 
 test('a window blur removes the hint', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP] }));
-  rig.moveTo(CLOSE_CHIP);
-  expect(rig.hint()).toBe('Close position');
+  const rig = rigHoveringCloseChip();
 
   window.dispatchEvent(new Event('blur'));
 
@@ -334,10 +333,10 @@ test('a window blur removes the hint', () => {
 });
 
 test('a router whose chart has gone still shows the hint of the button under the pointer', () => {
-  const rig = createRig(overlayStateWith({ posCloses: [CLOSE_CHIP] }));
+  const rig = createRig(overlayStateWith(CLOSE_CHIP_HIT));
   rig.chart.current = null;
 
   rig.moveTo(CLOSE_CHIP);
 
-  expect(rig.hint()).toBe('Close position');
+  expect(rig.hint()).toBe(CLOSE_POSITION_HINT);
 });

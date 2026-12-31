@@ -8,7 +8,14 @@ import {
   type PointDrawingTool,
 } from '../src/features/tools/geometry/pointDrawingTool';
 import type { TextBlockBox } from '../src/features/tools/notes/textBlock';
-import { blockToolRun, blockToolSpec, placeAnchorAt, pressDrawingAt, TEXT_BLOCK_LOOK } from './helpers/blockTool';
+import {
+  blockToolRun,
+  blockToolSpec,
+  placeAnchorAt,
+  placeLockedDrawing,
+  pressDrawingAt,
+  TEXT_BLOCK_LOOK,
+} from './helpers/blockTool';
 
 /** The id the block test tool is registered under. */
 const TOOL_ID = 'drawing-text-block-test';
@@ -207,10 +214,7 @@ test.describe('a drawing whose tool keeps which of its drawings the pointer rest
 
   test('a locked drawing still answers the pointer resting on it', () => {
     const told: Array<boolean | undefined> = [];
-    const run = blockToolRun(hoverTrackingSpec(told));
-    placeAnchorAt(run.tool, PLACEMENT_POINT);
-    const [drawingId] = run.tool.drawings.drawingIds();
-    expect(run.tool.drawings.setLocked(drawingId, true)).toBe(true);
+    const { run } = placeLockedDrawing(hoverTrackingSpec(told), PLACEMENT_POINT);
 
     run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);
     run.tool.pointerMove(HOVER_POINT.x, HOVER_POINT.y);

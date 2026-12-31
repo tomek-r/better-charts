@@ -2,12 +2,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { PartialCloseVolumePopover } from '../src/features/partial-close/PartialCloseVolumePopover';
-import type { PartialCloseLimits } from '../src/shared/trading/partialCloseVolume';
+import { PARTIAL_CLOSE_TITLE, WHOLE_LOT } from './helpers/partial-close-volume-fixtures';
 
-/** A 1.00 lot position: its quarter, half and three quarters are whole 0.1 lots, so every edit stays valid. */
-const WHOLE_LOT: PartialCloseLimits = { volume: '1.00', min: '0.10000000', step: '0.10000000' };
-
-const TITLE = 'Close part of EURUSD BUY';
 const RETITLED = 'Close part of GBPUSD SELL';
 
 /** The simulated page has no layout: scrolling the form into view is the one DOM call these cases fake. */
@@ -20,7 +16,7 @@ afterEach(() => {
 });
 
 /** Mounts the popover on the whole lot; the caller confirms and dismisses nothing during the case. */
-function mountPopover(title = TITLE) {
+function mountPopover(title = PARTIAL_CLOSE_TITLE) {
   const onConfirm = vi.fn<(volume: string | null) => void>();
   const onDismiss = vi.fn<() => void>();
   return render(

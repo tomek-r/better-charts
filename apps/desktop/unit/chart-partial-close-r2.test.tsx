@@ -6,7 +6,12 @@ import type { PartialCloseMenuRequest } from '../src/features/chart/engine/tradi
 import { setOneClickTrading } from '../src/features/execution/oneClickTrading';
 import type { OpenPosition, PortfolioSnapshot } from '../src/shared/bridge/types';
 import { closePositionCall } from './helpers/executionFixtures';
-import { renderPartialCloseHost, stubScrollIntoView, type PartialCloseRig } from './helpers/partialCloseHost';
+import {
+  expectFormPinnedTo,
+  renderPartialCloseHost,
+  stubScrollIntoView,
+  type PartialCloseRig,
+} from './helpers/partialCloseHost';
 import { reducedMotionMatchMedia, restoreWindowMatchMedia, setWindowMatchMedia } from './helpers/reducedMotionWindow';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
 import { accountOf, portfolioOf, positionOf } from './helpers/tradingData';
@@ -129,6 +134,12 @@ function menuItemTexts(): string[] {
   return screen.getAllByRole('menuitem').map((item) => item.textContent ?? '');
 }
 
+/** No preset panel is open and the chip port holds no position back from a full close. */
+function expectNoPanelAndNothingBlocked(rig: PartialCloseRig): void {
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(rig.port()?.isFullCloseBlocked(POSITION_ID)).toBe(false);
+}
+
 interface ClosedWindowCase {
   /** What the case takes out of the panel's window, as a sentence. */
   readonly name: string;
@@ -190,8 +201,7 @@ test('a stage asked for before the portfolio arrives is dropped, so no panel app
     rig.session.setPortfolio(publishedPortfolio([openPosition()]));
   });
 
-  expect(screen.queryByRole('menu')).toBeNull();
-  expect(rig.port()?.isFullCloseBlocked(POSITION_ID)).toBe(false);
+  expectNoPanelAndNothingBlocked(rig);
 });
 
 test('a position at exactly twice the minimum lot opens the panel with only its valid presets', () => {
@@ -251,8 +261,7 @@ test('the chip port is registered again once the custom-volume form pins its pos
   fireEvent.click(screen.getByRole('menuitem', { name: 'Custom volume…' }));
 
   expect(rig.port()).not.toBe(idlePort);
-  expect(rig.port()?.isFullCloseBlocked(POSITION_ID)).toBe(true);
-  expect(rig.port()?.isFullCloseBlocked(NEIGHBOUR_ID)).toBe(false);
+  expectFormPinnedTo(rig, POSITION_ID, NEIGHBOUR_ID);
 });
 
 test('the chip asking for another position leaves the open custom-volume form where it is', () => {
@@ -270,8 +279,7 @@ test('the chip asking for another position leaves the open custom-volume form wh
   expect(screen.getByRole('form', { name: 'Close part of EURUSD BUY' })).toBeDefined();
   expect(screen.queryByRole('menu')).toBeNull();
   expect(screen.getByRole('textbox', { name: 'Volume to close' })).toHaveProperty('value', '0.5');
-  expect(rig.port()?.isFullCloseBlocked(POSITION_ID)).toBe(true);
-  expect(rig.port()?.isFullCloseBlocked(NEIGHBOUR_ID)).toBe(false);
+  expectFormPinnedTo(rig, POSITION_ID, NEIGHBOUR_ID);
 });
 
 test('a portfolio refresh that still lists the position leaves the form and its volume', () => {
@@ -300,8 +308,7 @@ test('a custom-volume form the window closed does not come back when the window 
   });
 
   expect(screen.queryByRole('form')).toBeNull();
-  expect(screen.queryByRole('menu')).toBeNull();
-  expect(rig.port()?.isFullCloseBlocked(POSITION_ID)).toBe(false);
+  expectNoPanelAndNothingBlocked(rig);
 });
 
 test('a preset menu the chart left behind does not reopen when the symbol returns', () => {
@@ -325,8 +332,7 @@ test('a preset asks before closing while one-click trading is off and sends that
 
   fireEvent.click(screen.getByRole('menuitem', { name: /Close 50%/ }));
 
-  expect(screen.queryByRole('menu')).toBeNull();
-  expect(rig.port()?.isFullCloseBlocked(POSITION_ID)).toBe(false);
+  expectNoPanelAndNothingBlocked(rig);
   expect(host.calls).toEqual([]);
   expect(screen.getByRole('dialog')).toBeDefined();
   expect(screen.getByRole('heading', { name: 'Close part of position' })).toBeDefined();

@@ -11,7 +11,11 @@ import type { UnitsMode } from '../src/features/order-ticket/sizing/unitsMode';
 import type { RiskPreview } from '../src/shared/bridge/types';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
 import { createDeferred } from './helpers/deferred';
-import { expectProjectionDropped, riskPreviewWiringOf } from './helpers/riskPreviewEffects';
+import {
+  expectProjectionDropped,
+  expectRiskPreviewUnavailable,
+  riskPreviewWiringOf,
+} from './helpers/riskPreviewEffects';
 import { accountOf, connectedStatusOf, marketSnapshotOf, riskPreviewOf } from './helpers/tradingData';
 
 /** The hook's debounce delay, as its setTimeout call uses it. */
@@ -136,6 +140,16 @@ function pendingRequest(stores: OrderTicketStores): () => Promise<unknown> {
     throw new Error('expected a pending risk request');
   }
   return current;
+}
+
+/** Invokes a pending risk request the way the app does, and reports the failure it settles with. */
+async function rejectionOfRequest(request: () => Promise<unknown>): Promise<unknown> {
+  let rejection: unknown;
+  await act(async () => {
+    rejection = await request().catch((error: unknown) => error);
+    await settlePromises();
+  });
+  return rejection;
 }
 
 function isTimeoutCallback(handler: unknown): handler is () => void {
@@ -400,8 +414,7 @@ test('a failed debounced risk request stops loading and reports the unavailable 
   await advanceDebounce();
 
   expect(host.calls.map((call) => call.command)).toEqual(['request_risk_preview']);
-  expect(rig.stores.broker.getState().riskLoading).toBe(false);
-  expect(rig.stores.broker.getState().riskError).toBe('Risk preview is unavailable.');
+  expectRiskPreviewUnavailable(rig.stores);
 });
 
 test('a rejected request from a superseded version neither clears loading nor reports an error', async () => {
@@ -413,11 +426,7 @@ test('a rejected request from a superseded version neither clears loading nor re
   expect(rig.stores.broker.getState().riskLoading).toBe(true);
 
   host.replies.request_risk_preview = fails(new Error('bridge offline'));
-  let rejected: unknown;
-  await act(async () => {
-    rejected = await staleRequest().catch((error: unknown) => error);
-    await settlePromises();
-  });
+  const rejected = await rejectionOfRequest(staleRequest);
 
   expect(rejected).toBeInstanceOf(Error);
   expect(rig.stores.broker.getState().riskLoading).toBe(true);
@@ -428,16 +437,11 @@ test('a failed pending request rethrows the failure after reporting it', async (
   host.replies.request_risk_preview = fails(new Error('bridge offline'));
   const rig = renderTicket({ overrides: { unitsMode: 'units' } });
   const request = pendingRequest(rig.stores);
-  let rejected: unknown;
 
-  await act(async () => {
-    rejected = await request().catch((error: unknown) => error);
-    await settlePromises();
-  });
+  const rejected = await rejectionOfRequest(request);
 
   expect(rejected).toBeInstanceOf(Error);
-  expect(rig.stores.broker.getState().riskLoading).toBe(false);
-  expect(rig.stores.broker.getState().riskError).toBe('Risk preview is unavailable.');
+  expectRiskPreviewUnavailable(rig.stores);
 });
 
 test('changing a ticket input re-runs the effect for a new draft version and request', async () => {

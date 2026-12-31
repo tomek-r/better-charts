@@ -97,6 +97,13 @@ function reverseButton(): HTMLButtonElement {
   return rowButton('portfolio-reverse');
 }
 
+/** Close, its partial-close caret and Reverse all refuse to run. */
+function expectActionsLocked(): void {
+  expect(closeButton().disabled).toBe(true);
+  expect(caretButton().disabled).toBe(true);
+  expect(reverseButton().disabled).toBe(true);
+}
+
 function openButton(): HTMLElement {
   return screen.getByRole('button', { name: `Open ${SYMBOL} chart` });
 }
@@ -252,9 +259,7 @@ test('a ready row offers Close, the partial-close caret and Reverse, with no for
 test('a command in flight locks Close, the caret and Reverse', () => {
   renderRow({ commandInFlight: true });
 
-  expect(closeButton().disabled).toBe(true);
-  expect(caretButton().disabled).toBe(true);
-  expect(reverseButton().disabled).toBe(true);
+  expectActionsLocked();
 });
 
 interface AccountCase {
@@ -278,9 +283,7 @@ for (const accountCase of ACCOUNT_CASES) {
   test(`a row with ${accountCase.name} is locked and shows the profit it can`, () => {
     const { container } = renderRow({ account: accountCase.account });
 
-    expect(closeButton().disabled).toBe(true);
-    expect(caretButton().disabled).toBe(true);
-    expect(reverseButton().disabled).toBe(true);
+    expectActionsLocked();
     expect(figures(container).find((figure) => figure.label === 'P/L')?.value).toBe(accountCase.profit);
   });
 }

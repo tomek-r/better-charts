@@ -1,7 +1,8 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { observeFillText } from './helpers/canvasText';
 import { holdPriceScale } from './helpers/libraryPriceScale';
-import { brokerSymbolFixture, gotoWithStub, pushEvent, STUB_NOW } from './helpers/tauriStub';
+import { switchIntervalOnWindow } from './helpers/tickChartPage';
+import { brokerSymbolFixture, expectNoErrors, gotoWithStub, pushEvent, STUB_NOW } from './helpers/tauriStub';
 import type { Candle } from '../src/shared/bridge/types';
 
 /**
@@ -29,11 +30,6 @@ interface ScaleState {
 }
 
 const REVEALED = /price-scale-controls-revealed/;
-
-function expectClean({ pageErrors, consoleErrors }: { pageErrors: string[]; consoleErrors: string[] }) {
-  expect(pageErrors).toEqual([]);
-  expect(consoleErrors).toEqual([]);
-}
 
 async function chartData(page: Page): Promise<unknown[]> {
   return page.evaluate(() => {
@@ -86,6 +82,15 @@ async function placement(page: Page) {
   });
 }
 
+/**
+ * Only the axis column answers the pointer, so the middle of the host — the plot area — leaves the toggle
+ * row hidden.
+ */
+async function expectControlsHiddenOverPlot(page: Page, host: HostRect, controls: Locator): Promise<void> {
+  await page.mouse.move(host.left + host.width / 2, host.top + host.height / 2);
+  await expect(controls).not.toHaveClass(REVEALED);
+}
+
 test('the price-scale toggles appear only over the right price scale and toggle log mode', async ({ page }) => {
   const collected = await gotoWithStub(page);
   await expect.poll(async () => (await chartData(page)).length, { timeout: 10_000 }).toBe(10);
@@ -99,8 +104,7 @@ test('the price-scale toggles appear only over the right price scale and toggle 
   await expect(controls).not.toHaveClass(REVEALED);
 
   // Over the plot area: the axis column is untouched, so nothing is revealed.
-  await page.mouse.move(host.left + host.width / 2, host.top + host.height / 2);
-  await expect(controls).not.toHaveClass(REVEALED);
+  await expectControlsHiddenOverPlot(page, host, controls);
 
   // Over the axis itself (the host's middle is inside the pane).
   await page.mouse.move(host.left + host.width - 20, host.top + host.height / 2);
@@ -135,9 +139,8 @@ test('the price-scale toggles appear only over the right price scale and toggle 
   await expect(autoButton).toHaveAttribute('aria-pressed', 'true');
 
   // Leaving the axis hides the row again.
-  await page.mouse.move(host.left + host.width / 2, host.top + host.height / 2);
-  await expect(controls).not.toHaveClass(REVEALED);
-  expectClean(collected);
+  await expectControlsHiddenOverPlot(page, host, controls);
+  expectNoErrors(collected);
 });
 
 for (const { gesture, symbol, base, digits } of [
@@ -232,7 +235,7 @@ for (const { gesture, symbol, base, digits } of [
     });
     await expect.poll(async () => await page.evaluate(() => window.__chartTest!.data().at(-1)?.high)).toBe(base + 2);
     expect((await scaleState(page)).range).toEqual(after);
-    expectClean(collected);
+    expectNoErrors(collected);
   });
 }
 
@@ -271,7 +274,7 @@ test('A re-fits a manually dragged price scale to the visible data', async ({ pa
     })
     .toBe(true);
   await expect(page.getByRole('button', { name: /^Auto scale/ })).toHaveAttribute('aria-pressed', 'true');
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 /** The stub window at another price level, so a replacement is unmistakable. */
@@ -334,14 +337,13 @@ test('a scale held by hand fits each loaded series once', async ({ page }) => {
   await expect.poll(async () => (await chartData(page)).length).toBe(10);
   await page.waitForTimeout(150);
   expect((await scaleState(page)).range).toEqual(expect.objectContaining({ from: 1.1996, to: 1.2004 }));
-  expectClean(collected);
+  expectNoErrors(collected);
 });
 
 test('loading oil-priced candles in log mode keeps the range in actual prices', async ({ page }) => {
   const oil = shiftedCandles(10, 96);
   const collected = await gotoWithStub(page, { historyByTimeframe: { M1: oil } });
-  await expect.poll(async () => (await chartData(page)).length).toBe(10);
-  await page.getByRole('button', { name: '1m', exact: true }).click();
+  await switchIntervalOnWindow(page, '1m');
   await expect.poll(async () => (await scaleState(page)).range).toEqual({ from: 95.9996, to: 96.0004 });
   const host = await hostRect(page);
   await page.mouse.move(host.left + host.width - 20, host.top + host.height / 2);
@@ -364,5 +366,5 @@ test('loading oil-priced candles in log mode keeps the range in actual prices', 
   const regular = (await scaleState(page)).range!;
   expect(regular.from).toBeCloseTo(95.9996, 6);
   expect(regular.to).toBeCloseTo(96.0004, 6);
-  expectClean(collected);
+  expectNoErrors(collected);
 });

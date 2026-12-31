@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
-import { BridgeSessionScope } from '../src/features/bridge/BridgeSessionProvider';
-import { ChartWorkspaceScope } from '../src/features/chart/ChartWorkspaceProvider';
 import { DEFAULT_CHART_SETTINGS, withIndicators } from '../src/features/chart/chartSettings/chartSettings';
-import { ChartSettingsScope } from '../src/features/chart/chartSettings/ChartSettingsProvider';
 import {
   createChartSettingsRecord,
   type ChartSettingsRecord,
@@ -23,10 +20,10 @@ import { IndicatorActionsMenuProvider } from '../src/features/indicators/indicat
 import { IndicatorSettingsProvider } from '../src/features/indicators/IndicatorSettingsProvider';
 import { ObjectTreePanel } from '../src/features/object-tree/ObjectTreePanel';
 import { DrawingSettingsProvider } from '../src/features/tools/drawingSettings/DrawingSettingsProvider';
-import { createLockStore, LockContext } from '../src/features/tools/lock/lockSettings';
-import { ErrorNotificationsProvider } from '../src/shared/ui/notification/ErrorNotifications';
+import { createLockStore } from '../src/features/tools/lock/lockSettings';
 import { chartDrawingCommandsOf } from './helpers/chartDrawingCommands';
 import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
+import { ObjectTreeScopes } from './helpers/objectTreeScopes';
 
 afterEach(cleanup);
 
@@ -186,23 +183,15 @@ function renderPanel(options: PanelOptions): PanelRig {
 
   const session = createIsolatedBridgeSession({ workspace });
   const view = render(
-    <ErrorNotificationsProvider>
-      <ChartWorkspaceScope workspace={workspace}>
-        <BridgeSessionScope session={session}>
-          <ChartSettingsScope record={settingsRecord}>
-            <LockContext value={lockStore}>
-              <DrawingSettingsProvider>
-                <IndicatorSettingsProvider>
-                  <IndicatorActionsMenuProvider>
-                    <ObjectTreePanel />
-                  </IndicatorActionsMenuProvider>
-                </IndicatorSettingsProvider>
-              </DrawingSettingsProvider>
-            </LockContext>
-          </ChartSettingsScope>
-        </BridgeSessionScope>
-      </ChartWorkspaceScope>
-    </ErrorNotificationsProvider>,
+    <ObjectTreeScopes workspace={workspace} session={session} settingsRecord={settingsRecord} lockStore={lockStore}>
+      <DrawingSettingsProvider>
+        <IndicatorSettingsProvider>
+          <IndicatorActionsMenuProvider>
+            <ObjectTreePanel />
+          </IndicatorActionsMenuProvider>
+        </IndicatorSettingsProvider>
+      </DrawingSettingsProvider>
+    </ObjectTreeScopes>,
   );
   return { view, zOrderCalls, settingsRecord, subscriptions };
 }

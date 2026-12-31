@@ -38,3 +38,9 @@ export function expectProjectionDropped(stores: OrderTicketStores): void {
   expect(stores.broker.getState().riskProjection).toBeUndefined();
   expect(stores.draft.getState().orderVolume).toBe('1');
 }
+
+/** A risk request the ticket could not complete stopped loading and reported the preview as unavailable. */
+export function expectRiskPreviewUnavailable(stores: OrderTicketStores): void {
+  expect(stores.broker.getState().riskLoading).toBe(false);
+  expect(stores.broker.getState().riskError).toBe('Risk preview is unavailable.');
+}

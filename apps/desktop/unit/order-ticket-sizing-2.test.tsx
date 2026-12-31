@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import { expect, test } from 'vitest';
 import type { OrderTicketDraftStore } from '../src/features/order-ticket/draft/orderTicketStores';
 import { OrderTicketSizing } from '../src/features/order-ticket/sizing/OrderTicketSizing';
 import type { UnitsMode } from '../src/features/order-ticket/sizing/unitsMode';
 import type { AccountSnapshot } from '../src/shared/bridge/types';
 import { ErrorNotifications } from '../src/shared/ui/notification/ErrorNotifications';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { registerPerCaseTauriHost, type TauriHost } from './helpers/tauriHost';
 import { createTicketTree } from './helpers/ticketTree';
 import { accountOf } from './helpers/tradingData';
 
@@ -69,13 +69,8 @@ interface SizingRig {
 /** The host each case runs against; sizing the ticket must never talk to it. */
 let host: TauriHost;
 
-beforeEach(() => {
-  host = createTauriHost();
-});
-
-afterEach(() => {
-  cleanup();
-  host.restore();
+registerPerCaseTauriHost((caseHost) => {
+  host = caseHost;
 });
 
 /** Mounts the sizing controls inside the ticket, bridge and notice providers of one chart. */

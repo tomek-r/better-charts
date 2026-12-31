@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// Every module states its own imports, so this block is a deliberately independent copy.
+// jscpd:ignore-start
 import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createBridgeSession, type BridgeSession } from '../src/features/bridge/bridgeSession';
@@ -9,6 +11,7 @@ import type { Mt5DataAdapter } from '../src/features/chart/engine/bars/mt5DataAd
 import { createChartWorkspace } from '../src/features/chart/workspace/chartWorkspace';
 import type { AccountSnapshot, BrokerSymbol, MarketSnapshot, QuoteSnapshot } from '../src/shared/bridge/types';
 import { accountOf, brokerSymbolOf, marketSnapshotOf, quoteOf } from './helpers/tradingData';
+// jscpd:ignore-end
 
 /** The clock the history wait starts at, frozen so its start reads exactly. */
 const TEST_NOW = 1_700_000_000_000;
@@ -163,6 +166,12 @@ function createRig(options: RigOptions = {}): BridgeRig {
   return { session, desk, tickBars };
 }
 
+/** Picks `timeframe` on the session and returns the history asks the bridge received. */
+async function historyAsksOfIntervalPick(rig: BridgeRig, timeframe: string): Promise<HistoryAsk[]> {
+  await rig.session.actions.requestInterval(timeframe);
+  return rig.desk.asks;
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(TEST_NOW);
@@ -193,9 +202,7 @@ test('an MT5 pick while a tick interval is owed clears it and requests its own s
   const rig = createRig({ timeframe: 'M5' });
   rig.session.requestedTickIntervalRef.current = 'T10';
 
-  await rig.session.actions.requestInterval('M5');
-
-  expect(rig.desk.asks).toEqual([{ symbol: 'EURUSD', timeframe: 'M5', bars: 300 }]);
+  expect(await historyAsksOfIntervalPick(rig, 'M5')).toEqual([{ symbol: 'EURUSD', timeframe: 'M5', bars: 300 }]);
   expect(rig.session.requestedTickIntervalRef.current).toBeNull();
   expect(rig.tickBars.stops).toBe(1);
   expect(rig.session.requestGeneration.current).toBe(1);
@@ -211,9 +218,7 @@ test('an MT5 pick while a tick interval is owed clears it and requests its own s
 test('an MT5 pick the snapshot holds no bar of still requests that interval', async () => {
   const rig = createRig({ timeframe: 'M1' });
 
-  await rig.session.actions.requestInterval('M5');
-
-  expect(rig.desk.asks).toEqual([{ symbol: 'EURUSD', timeframe: 'M5', bars: 300 }]);
+  expect(await historyAsksOfIntervalPick(rig, 'M5')).toEqual([{ symbol: 'EURUSD', timeframe: 'M5', bars: 300 }]);
   expect(rig.session.loadingTimeframeRef.current).toBe('M5');
   expect(rig.session.stores.market.getState().loadingTimeframe).toBe('M5');
   expect(rig.session.selection.hasUserPicked(ACCOUNT_KEY, 'EURUSD')).toBe(true);

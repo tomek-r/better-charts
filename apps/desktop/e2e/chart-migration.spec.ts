@@ -14,6 +14,7 @@ import {
   select,
 } from './helpers/fixedRangeProfilePage';
 import { openTradePanel } from './helpers/panel';
+import { switchIntervalOnWindow } from './helpers/tickChartPage';
 import { pickRailTool } from './helpers/toolRailPage';
 import {
   DEFAULT_PROFILE_REQUEST_PARAMS,
@@ -334,8 +335,7 @@ test('late history from another timeframe is discarded after returning to the in
 test('history timeout releases loading after ten seconds without retrying automatically', async ({ page }) => {
   await page.clock.install();
   await gotoWithStub(page, { responses: { request_history: null } });
-  await expect.poll(async () => (await data(page)).length).toBe(10);
-  await page.getByRole('button', { name: '1m', exact: true }).click();
+  await switchIntervalOnWindow(page, '1m');
   await expect
     .poll(
       async () =>
@@ -447,6 +447,19 @@ test('drawer resize preserves a panned logical right edge and candle distance fr
   await expect.poll(async () => (await view()).candleFromRight).toBeCloseTo(before.candleFromRight, 0);
 });
 
+/** The selection the profile tool reports, as the page reads it back. */
+type ProfileSelection = Awaited<ReturnType<typeof profileState>>;
+
+/**
+ * Answers the pending profile request and proves its result painted nothing: a result arriving for a
+ * request that failed or was cancelled is stale, and the range the trader committed stays as it was.
+ */
+async function expectIgnoredProfileResult(page: Page, range: ProfileSelection['range']) {
+  await respond(page);
+  expect((await profileState(page)).range).toEqual(range);
+  expect((await profileState(page)).hasProfile).toBe(false);
+}
+
 for (const event of ['tick-profile-error', 'tick-profile-cancelled']) {
   test(`${event} invalidates the outstanding result while retaining its committed selection`, async ({ page }) => {
     await requestProfile(page);
@@ -458,9 +471,7 @@ for (const event of ['tick-profile-error', 'tick-profile-cancelled']) {
       endMs: request.args.endMs,
       message: 'Stub profile failure',
     });
-    await respond(page);
-    expect((await profileState(page)).range).toEqual(range);
-    expect((await profileState(page)).hasProfile).toBe(false);
+    await expectIgnoredProfileResult(page, range);
   });
 }
 
@@ -535,9 +546,7 @@ test('a rejected request_tick_profile surfaces an error and leaves no profile pe
   const range = (await profileState(page)).range;
   expect(range).not.toBeNull();
   // The failed request was abandoned: a result arriving for it later is stale and is not painted.
-  await respond(page);
-  expect((await profileState(page)).range).toEqual(range);
-  expect((await profileState(page)).hasProfile).toBe(false);
+  await expectIgnoredProfileResult(page, range);
 });
 
 test('a profile request pending for 6 seconds shows an animated profile loader that disappears once the result arrives', async ({

@@ -8,11 +8,14 @@ import { openChartOfKey } from '../src/features/open-charts/openChartsStore';
 import {
   createdChartId,
   createdGroupId,
+  EURUSD_M5,
+  GBPUSD_M15,
   openWindow,
   refusingShows,
   settleSends,
   testChartSession,
   TWO_PANE_LAYOUT_ID,
+  USDJPY_H1,
   type OpenedWindow,
   type Sent,
 } from './helpers/openChartsWindow';
@@ -20,10 +23,6 @@ import {
 const SINGLE_LAYOUT_ID = 'single';
 const ACCOUNT = { accountLogin: '7001', brokerServer: 'Demo-Server' };
 const NO_SYNC: ChartSync = { symbol: false, interval: false, crosshair: false, time: false, dateRange: false };
-const EURUSD_M5: ChartSelection = { symbol: 'EURUSD', timeframe: 'M5' };
-const GBPUSD_M15: ChartSelection = { symbol: 'GBPUSD', timeframe: 'M15' };
-// A symbol no saved selection holds, as a fresh pick shows it.
-const USDJPY_H1: ChartSelection = { symbol: 'USDJPY', timeframe: 'H1' };
 
 function fixtureAccountKey(): string {
   const key = accountIdentityKey(ACCOUNT.accountLogin, ACCOUNT.brokerServer);
@@ -118,8 +117,26 @@ function tabSwitchSends(chartIds: readonly string[], activeChartId: string, grou
   return [{ cmd: 'loadGroups' }, { cmd: 'showCharts', chartIds, activeChartId }, { cmd: 'activateGroup', groupId }];
 }
 
+/**
+ * The sends a refused `addTab` leaves: its new tab created, the selections saved for it before the
+ * refusal, the window back on `group-a` and the new tab closed again.
+ */
+function undoneAddTabSends(...savedSelections: readonly Sent[]): Sent[] {
+  return [
+    { cmd: 'createGroup', groupId: createdGroupId(1) },
+    ...savedSelections,
+    { cmd: 'activateGroup', groupId: 'group-a' },
+    { cmd: 'closeGroup', groupId: createdGroupId(1) },
+  ];
+}
+
 function expectTabIds(window: OpenedWindow, groupIds: readonly string[]): void {
   expect(window.store.getState().groups.map((tab) => tab.groupId)).toEqual(groupIds);
+}
+
+function expectNoSendsOnOpeningTab(window: OpenedWindow): void {
+  expect(window.sends).toEqual([]);
+  expect(window.store.getState().group?.groupId).toBe('group-a');
 }
 
 type WindowAction = (window: OpenedWindow) => void;
@@ -132,6 +149,12 @@ async function settleAction(window: OpenedWindow, run: WindowAction): Promise<vo
 async function expectRunRefusal(window: OpenedWindow, refusal: Error, run: WindowAction): Promise<void> {
   await settleAction(window, run);
   expect(window.failures).toEqual([refusal]);
+}
+
+async function reorderTabsAndSettle(window: OpenedWindow, groupIds: readonly string[]): Promise<void> {
+  window.tabActions.reorderTabs(groupIds);
+  expectTabIds(window, groupIds);
+  await settleSends();
 }
 
 type HeldWindow = { readonly window: OpenedWindow; readonly letThrough: () => void };
@@ -350,27 +373,21 @@ test('addTab does nothing without a symbol, a timeframe and an account key', asy
   window.tabActions.addTab({ symbol: undefined, timeframe: 'M5', accountKey: ACCOUNT_KEY });
   window.tabActions.addTab({ symbol: 'EURUSD', timeframe: undefined, accountKey: ACCOUNT_KEY });
   await settleSends();
-  expect(window.sends).toEqual([]);
-  expect(window.store.getState().group?.groupId).toBe('group-a');
+  expectNoSendsOnOpeningTab(window);
 });
 
 test('a refused createGroup leaves the window as it is and reports the refusal', async () => {
   const refusal = new Error('the tab could not be created');
   const window = openTwoTabWindow({ createGroup: refusing(refusal) });
   await expectRunRefusal(window, refusal, (tabWindow) => tabWindow.tabActions.addTab(ADDED_SELECTION));
-  expect(window.sends).toEqual([]);
-  expect(window.store.getState().group?.groupId).toBe('group-a');
+  expectNoSendsOnOpeningTab(window);
 });
 
 test('a refused save of the new tab selection undoes the tab and reports the refusal', async () => {
   const refusal = new Error('the selection could not be saved');
   const window = openTwoTabWindow({ saveSelection: refusing(refusal) });
   await expectRunRefusal(window, refusal, (tabWindow) => tabWindow.tabActions.addTab(ADDED_SELECTION));
-  expect(window.sends).toEqual([
-    { cmd: 'createGroup', groupId: createdGroupId(1) },
-    { cmd: 'activateGroup', groupId: 'group-a' },
-    { cmd: 'closeGroup', groupId: createdGroupId(1) },
-  ]);
+  expect(window.sends).toEqual(undoneAddTabSends());
   expect(window.store.getState().group?.groupId).toBe('group-a');
   expectTabIds(window, ['group-a', 'group-b']);
 });
@@ -379,12 +396,7 @@ test('a refused show of the added tab undoes the tab and reports the refusal', a
   const refusal = new Error('the charts could not be shown');
   const window = openTwoTabWindow(refusingShows(refusal));
   await expectRunRefusal(window, refusal, (tabWindow) => tabWindow.tabActions.addTab(ADDED_SELECTION));
-  expect(window.sends).toEqual([
-    { cmd: 'createGroup', groupId: createdGroupId(1) },
-    savedSelectionSend(`${createdGroupId(1)}-chart`, EURUSD_M5),
-    { cmd: 'activateGroup', groupId: 'group-a' },
-    { cmd: 'closeGroup', groupId: createdGroupId(1) },
-  ]);
+  expect(window.sends).toEqual(undoneAddTabSends(savedSelectionSend(`${createdGroupId(1)}-chart`, EURUSD_M5)));
   expect(window.store.getState().group?.groupId).toBe('group-a');
 });
 
@@ -502,10 +514,7 @@ test('a refused rename save is reported and leaves the new name on the tab', asy
 
 test('reorderTabs puts the tabs in the given order at once and sends it', async () => {
   const window = openTwoTabWindow();
-  window.tabActions.reorderTabs(['group-b', 'group-a']);
-  expectTabIds(window, ['group-b', 'group-a']);
-
-  await settleSends();
+  await reorderTabsAndSettle(window, ['group-b', 'group-a']);
   expect(window.failures).toEqual([]);
   expect(window.sends).toEqual([{ cmd: 'reorderGroups', groupIds: ['group-b', 'group-a'] }]);
   expectTabIds(window, ['group-b', 'group-a']);
@@ -524,10 +533,7 @@ test('reorderTabs does nothing unless the ids are exactly the tabs the window ho
 test('a refused reorder is reported and the order comes from the loaded tabs again', async () => {
   const refusal = new Error('the tabs could not be reordered');
   const window = openTwoTabWindow({ reorderGroups: refusing(refusal) });
-  window.tabActions.reorderTabs(['group-b', 'group-a']);
-  expectTabIds(window, ['group-b', 'group-a']);
-
-  await settleSends();
+  await reorderTabsAndSettle(window, ['group-b', 'group-a']);
   expect(window.failures).toEqual([refusal]);
   expect(window.sends).toEqual([{ cmd: 'loadGroups' }]);
   expectTabIds(window, ['group-a', 'group-b']);

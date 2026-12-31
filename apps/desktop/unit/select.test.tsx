@@ -27,6 +27,14 @@ globalThis.ResizeObserver = PageResizeObserver;
 
 afterEach(cleanup);
 
+/** Renders the select with the shared props and opens its list with a click on the button that toggles it. */
+function renderOpenSelect(): { readonly button: HTMLElement; readonly list: HTMLElement } {
+  render(<Select options={OPTIONS} value="limit" onChange={noop} />);
+  const button = screen.getByRole('button');
+  fireEvent.click(button);
+  return { button, list: screen.getByRole('listbox') };
+}
+
 /** The label the button shows, which is empty when no option holds the chosen value. */
 function shownLabel(container: HTMLElement): string {
   return container.querySelector('.select-value')?.textContent ?? '';
@@ -71,12 +79,8 @@ test('the button takes the id given, which names its list', () => {
 });
 
 test('without an id the button generates one and the list id extends it', () => {
-  render(<Select options={OPTIONS} value="limit" onChange={noop} />);
-  const button = screen.getByRole('button');
+  const { button, list } = renderOpenSelect();
 
-  fireEvent.click(button);
-
-  const list = screen.getByRole('listbox');
   expect(button.id).not.toBe('');
   expect(list.id).toBe(`${button.id}-list`);
   expect(button.getAttribute('aria-controls')).toBe(list.id);
@@ -133,9 +137,7 @@ test('choosing an option reports its value, closes the list and hands the focus 
 });
 
 test('a press outside the open list closes it and leaves the focus off the button', () => {
-  render(<Select options={OPTIONS} value="limit" onChange={noop} />);
-  const button = screen.getByRole('button');
-  fireEvent.click(button);
+  const { button } = renderOpenSelect();
 
   fireEvent.pointerDown(document.body);
 

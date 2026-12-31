@@ -7,7 +7,7 @@ import { modifiedSchiffPitchforkPlugin } from '../src/features/tools/pitchforks/
 import type { PitchforkVariant } from '../src/features/tools/pitchforks/pitchforkGeometry';
 import { pitchforkPlugin } from '../src/features/tools/pitchforks/pitchforkPlugin';
 import { schiffPitchforkPlugin } from '../src/features/tools/pitchforks/schiffPitchforkPlugin';
-import { expectEachPluginBuildsItsTool, createPreviewToolHost } from './helpers/fakeToolHost';
+import { createHalfPlacedTool, createPreviewToolHost, expectEachPluginBuildsItsTool } from './helpers/fakeToolHost';
 
 /**
  * The pitchfork tools' shared factory: the rail, cursor, toolbar and anchor rule every one of the four
@@ -193,11 +193,7 @@ test('every pitchfork builds its tool from the chart host', () => {
 
 test('after the first click on any pitchfork variant, moving the pointer previews the A–B segment', () => {
   for (const plugin of PITCHFORKS) {
-    const tool = new plugin.toolClass(createPreviewToolHost());
-
-    tool.pointerDown?.(20, 100, 'startNewDrawing');
-    tool.pointerUp?.('released');
-    tool.pointerHover?.(60, 200);
+    const tool = createHalfPlacedTool(plugin);
 
     const spy = paintOnPane((target) => tool.draw?.(target));
 

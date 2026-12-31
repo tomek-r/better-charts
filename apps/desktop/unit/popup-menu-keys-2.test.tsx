@@ -105,6 +105,15 @@ function pressOn(menu: HTMLElement | null): KeyPresses {
   return { log, press };
 }
 
+/** Draws a three-command menu with the focus on its middle row, beside the recorder its keys answer to. */
+function drawCommandMenuOnMiddleRow(): { opened: HTMLButtonElement; presses: KeyPresses } {
+  const { menu, rows } = drawMenu(commandRows(3));
+  const opened = rowAt(rows, 1);
+  opened.focus();
+  const presses = pressOn(menu);
+  return { opened, presses };
+}
+
 /** The walks the arrow keys take in a three-row menu, one case for each side of the wrap they make. */
 const WALK_CASES: readonly WalkCase[] = [
   { name: 'ArrowDown steps from the middle row to the row after it', key: 'ArrowDown', openedOn: 1, landedOn: 2 },
@@ -148,10 +157,7 @@ for (const walk of WALK_CASES) {
 }
 
 test('Escape stops the page default, closes the menu and leaves the focus on the row it was on', () => {
-  const { menu, rows } = drawMenu(commandRows(3));
-  const opened = rowAt(rows, 1);
-  opened.focus();
-  const presses = pressOn(menu);
+  const { opened, presses } = drawCommandMenuOnMiddleRow();
   presses.press('Escape');
 
   expect(presses.log).toEqual(['preventDefault', 'close']);
@@ -159,10 +165,7 @@ test('Escape stops the page default, closes the menu and leaves the focus on the
 });
 
 test('a key the menu does not answer to leaves the page default and the focus alone', () => {
-  const { menu, rows } = drawMenu(commandRows(3));
-  const opened = rowAt(rows, 1);
-  opened.focus();
-  const presses = pressOn(menu);
+  const { opened, presses } = drawCommandMenuOnMiddleRow();
   presses.press('Enter');
 
   expect(presses.log).toEqual([]);

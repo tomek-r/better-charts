@@ -3,7 +3,7 @@ import { handleBarIndices } from '../src/features/chart/engine/indicators/indica
 import { handleRing } from '../src/features/chart/engine/indicators/indicatorHandles';
 import { palette } from '../src/shared/theme/palette';
 import { waitTwoAnimationFrames } from './helpers/animationFrames';
-import { drawnIndicators } from './helpers/indicatorFrames';
+import { drawnIndicators, expectSelectionHandlesDrawn } from './helpers/indicatorFrames';
 import { selectedIndicatorId } from './helpers/indicatorObjectTree';
 import { plotLinePoint, type PagePoint } from './helpers/indicatorPlotPage';
 import { openChart } from './helpers/openChart';
@@ -159,7 +159,7 @@ test('a selected plot rings its handles in the selection blue, filled with the p
 
   await page.mouse.click(handlePoint.x, handlePoint.y);
   await expect.poll(() => selectedIndicatorId(page)).toBe(SMA_INSTANCE_ID);
-  await expect.poll(async () => (await drawnIndicators(page))[0]?.selectionHandles).toBe(true);
+  await expectSelectionHandlesDrawn(page);
   // Off the pane, so no crosshair line is painted across the handle the screenshot reads.
   await page.mouse.move(0, 0);
 

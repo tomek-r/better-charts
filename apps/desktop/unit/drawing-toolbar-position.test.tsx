@@ -47,6 +47,8 @@ const PANEL_SIZED_FRAME: FrameGeometry = { ...FRAME, width: PANEL_SIZE.width, he
 const ROOM_CENTRE_POINT: Point = { x: 600, y: 350 };
 const FAR_BOTTOM_RIGHT: Point = { x: 5000, y: 5000 };
 const FAR_TOP_LEFT: Point = { x: -5000, y: -5000 };
+// Any point well outside a frame that has no free room: the panel can only stand at 0 / 0.
+const ZERO_ROOM_DRAG_TARGET: Point = { x: 500, y: 300 };
 
 function rectOf(left: number, top: number, width: number, height: number): DOMRect {
   return { left, top, width, height, right: left + width, bottom: top + height, x: left, y: top } as DOMRect;
@@ -154,6 +156,14 @@ function dragPanelCentre(toolbar: MountedToolbar, target: Point): void {
   firePointer(toolbar.grip, 'pointerup', target, OWNER_POINTER);
 }
 
+/** Drags the panel of a frame that leaves no free room, where only the 0 / 0 place exists. */
+function dragPanelInFrameWithNoRoom(frameGeometry: FrameGeometry): DrawingToolbarPosition {
+  const panelBox = rectOf(frameGeometry.pageLeft, frameGeometry.pageTop, PANEL_SIZE.width, PANEL_SIZE.height);
+  const toolbar = mountToolbar(frameGeometry, panelBox);
+  dragPanelCentre(toolbar, ZERO_ROOM_DRAG_TARGET);
+  return shownPlace();
+}
+
 interface RecordingPlacement {
   readonly placement: Placement;
   readonly stored: DrawingToolbarPosition[];
@@ -244,18 +254,11 @@ describe('useDrawingToolbarPosition', () => {
   });
 
   it('stands at 0 / 0, never NaN or Infinity, when the frame leaves no room', () => {
-    const panelBox = rectOf(SQUEEZED_FRAME.pageLeft, SQUEEZED_FRAME.pageTop, PANEL_SIZE.width, PANEL_SIZE.height);
-    const toolbar = mountToolbar(SQUEEZED_FRAME, panelBox);
-    dragPanelCentre(toolbar, { x: 500, y: 300 });
-    expect(shownPlace()).toEqual({ anchor: 'dragged', across: 0, down: 0 });
+    expect(dragPanelInFrameWithNoRoom(SQUEEZED_FRAME)).toEqual({ anchor: 'dragged', across: 0, down: 0 });
   });
 
   it('stands at 0 / 0, never NaN, when the frame is exactly as large as the panel', () => {
-    const { pageLeft, pageTop } = PANEL_SIZED_FRAME;
-    const panelBox = rectOf(pageLeft, pageTop, PANEL_SIZE.width, PANEL_SIZE.height);
-    const toolbar = mountToolbar(PANEL_SIZED_FRAME, panelBox);
-    dragPanelCentre(toolbar, { x: 500, y: 300 });
-    expect(shownPlace()).toEqual({ anchor: 'dragged', across: 0, down: 0 });
+    expect(dragPanelInFrameWithNoRoom(PANEL_SIZED_FRAME)).toEqual({ anchor: 'dragged', across: 0, down: 0 });
   });
 
   it('ignores a move from another pointer and a move after the pointer is lifted', () => {

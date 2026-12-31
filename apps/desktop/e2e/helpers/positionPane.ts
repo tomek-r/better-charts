@@ -55,6 +55,11 @@ export const PANE_PRICE_AXIS: PanePriceAxis = {
   yToPrice: (y: number) => PANE_HEIGHT_PX - y,
 };
 
+/** Where a price sits on the pane both tool specs work on. */
+export function paneY(price: number): number {
+  return PANE_PRICE_AXIS.priceToY(price);
+}
+
 /** The half of a chart host both tool specs build alike: the bar series it draws and the pane it maps it on. */
 export interface PaneHostAxes {
   readonly barSeries: {
