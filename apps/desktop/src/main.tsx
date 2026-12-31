@@ -5,6 +5,7 @@ import { SideDrawerProvider } from './features/side-drawers/SideDrawerProvider';
 import { initAppTheme } from './shared/theme/appTheme';
 import { offersTextEditing } from './shared/ui/textEditing/textEditingTarget';
 import { ErrorNotificationsProvider } from './shared/ui/notification/ErrorNotifications';
+import '@fontsource-variable/inter/index.css';
 import 'virtual:palette.css';
 import './styles.css';
 
@@ -31,6 +32,10 @@ if (import.meta.env.DEV) {
 }
 
 initAppTheme();
+
+// Text drawn in a substitute font would shift the layout once the bundled one arrives, so the app waits for it.
+// A font that cannot be loaded must not keep the app closed: it then draws with the next font of the list.
+await document.fonts.load('1em "Inter Variable"').catch(() => undefined);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
