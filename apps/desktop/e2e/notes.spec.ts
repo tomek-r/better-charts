@@ -215,8 +215,8 @@ interface BubbleBox {
   readonly bottom: number;
 }
 
-/** The block one Text note covers from its press spot, in pane CSS px. */
-interface TextNoteBlock {
+/** The right edge of a drawn box and the height of its middle, in pane CSS px. */
+interface BoxRightEdge {
   readonly right: number;
   readonly middleY: number;
 }
@@ -351,7 +351,7 @@ function styleIdsOf(plugin: ChartToolPlugin): readonly string[] {
 }
 
 /** The block a Text note covers from its press spot: its lines at one line height each, padded on every side. */
-function textNoteBlockOf(lines: number, lineWidth: number): TextNoteBlock {
+function textNoteBlockOf(lines: number, lineWidth: number): BoxRightEdge {
   const width = lineWidth + 2 * TEXT_BLOCK_PADDING_PX;
   const height = lines * TEXT_NOTE_FONT_SIZE_PX * TEXT_LINE_HEIGHT + 2 * TEXT_BLOCK_PADDING_PX;
   return { right: TEXT_PRESS[0] + width, middleY: TEXT_PRESS[1] + height / 2 };
@@ -382,7 +382,7 @@ function commentBubbleOf(anchor: PanePoint, lineWidth: number): CommentBubble {
 }
 
 /** Checks that a press a pixel inside the block's right edge selects the note, and one past it misses. */
-function expectBlockRightEdge(tool: ChartTool, drawingId: string, box: TextNoteBlock): void {
+function expectBlockRightEdge(tool: ChartTool, drawingId: string, box: BoxRightEdge): void {
   expect(drawingsOf(tool).hits(drawingId, box.right - INSIDE_EDGE_PX, box.middleY)).toBe(true);
   expect(drawingsOf(tool).hits(drawingId, box.right + OUTSIDE_EDGE_PX, box.middleY)).toBe(false);
 }
@@ -437,6 +437,23 @@ function textEditHost(requests: ChartDrawingTextEditRequest[]): NoteHost {
       requests.push(request);
     },
   };
+}
+
+/**
+ * Presses a spot that holds a pin card's editor and checks, once released, that the one text edit the card
+ * asks for stands at `corner` of the card.
+ */
+function expectCardEditorAt(
+  tool: ChartTool,
+  requests: readonly ChartDrawingTextEditRequest[],
+  press: PaneSpot,
+  corner: PanePoint,
+): void {
+  expect(tool.pointerDown?.(press[0], press[1], 'editExistingDrawing')).toBe(true);
+  tool.pointerUp?.('released');
+  expect(requests).toHaveLength(1);
+  expect(requests[0].x).toBeCloseTo(corner.x, 5);
+  expect(requests[0].y).toBeCloseTo(corner.y, 5);
 }
 
 /** Selects a wrapped Text note and grabs its wrap handle, answering the pane point the handle stood on. */
@@ -757,12 +774,8 @@ test('a Pin with no room above its marker shows its card below its tip', () => {
 
     drawingsOf(tool).select(drawingId);
     const cardPress: PaneSpot = [card.x + PIN_CARD_PADDING_PX, card.y + PIN_CARD_PADDING_PX];
-    expect(tool.pointerDown?.(cardPress[0], cardPress[1], 'editExistingDrawing')).toBe(true);
-    tool.pointerUp?.('released');
     // A card standing below its tip is edited from its own top left corner.
-    expect(requests).toHaveLength(1);
-    expect(requests[0].x).toBeCloseTo(card.x, 5);
-    expect(requests[0].y).toBeCloseTo(card.y, 5);
+    expectCardEditorAt(tool, requests, cardPress, { x: card.x, y: card.y });
     expect(requests[0].origin).toEqual({ x: 0, y: 0 });
   });
 });
@@ -860,12 +873,8 @@ test('a selected empty Pin takes no press where its card stands and edits at the
     expect(requests).toHaveLength(0);
 
     const markerPress: PaneSpot = [PIN_PRESS[0], PIN_PRESS[1] - PIN_MARKER_HEIGHT_PX / 2];
-    expect(tool.pointerDown?.(markerPress[0], markerPress[1], 'editExistingDrawing')).toBe(true);
-    tool.pointerUp?.('released');
-    expect(requests).toHaveLength(1);
     // The editor of a card standing above its tip is held by the card's bottom left corner.
-    expect(requests[0].x).toBeCloseTo(card.x, 5);
-    expect(requests[0].y).toBeCloseTo(card.y + card.height, 5);
+    expectCardEditorAt(tool, requests, markerPress, { x: card.x, y: card.y + card.height });
     expect(requests[0].origin).toEqual({ x: 0, y: 1 });
   });
 });
@@ -910,8 +919,7 @@ test('a Comment bubble stands its bottom left corner on the press and rounds eve
     expect(radii[3]).toBe(COMMENT_TAIL_CORNER_RADIUS_PX);
     expect(opsOf(tool, drawingId, 'fill', palette.selection)).toHaveLength(1);
     expect(opsOf(tool, drawingId, 'stroke', palette.selection)).toHaveLength(1);
-    expect(drawingsOf(tool).hits(drawingId, box.right - INSIDE_EDGE_PX, box.middleY)).toBe(true);
-    expect(drawingsOf(tool).hits(drawingId, box.right + OUTSIDE_EDGE_PX, box.middleY)).toBe(false);
+    expectBlockRightEdge(tool, drawingId, box);
   });
 });
 

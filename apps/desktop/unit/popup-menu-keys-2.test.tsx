@@ -2,6 +2,7 @@
 import type { KeyboardEvent } from 'react';
 import { afterEach, expect, test } from 'vitest';
 import { focusCheckedRow, focusFirstRow, handleMenuKey } from '../src/shared/ui/popup/popupMenuKeys';
+import { rowAt } from './helpers/popupMenuRows';
 
 /** One row a menu draws: the role it plays, the name it shows, and what keeps the keys off it. */
 interface RowSpec {
@@ -70,15 +71,6 @@ function drawMenu(specs: readonly RowSpec[]): DrawnMenu {
   document.body.append(menu);
   drawnMenus.push(menu);
   return { menu, rows };
-}
-
-/** The row a case expects the keys to land on, named so a failure shows the position it missed. */
-function rowAt(rows: readonly HTMLButtonElement[], index: number): HTMLButtonElement {
-  const row = rows.at(index);
-  if (row === undefined) {
-    throw new Error(`the menu drew no row at ${index}`);
-  }
-  return row;
 }
 
 /** A menu of command rows, numbered in the order the keys walk them. */

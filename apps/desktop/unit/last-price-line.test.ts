@@ -6,8 +6,8 @@ import type {
   PriceAxisTagsState,
 } from '../src/features/chart/engine/quotes/priceAxisTagsPrimitive';
 import { PriceLineController } from '../src/features/chart/engine/quotes/priceLineController';
-import type { ChartOverlayState } from '../src/features/chart/engine/surface/buildChartPlugins';
 import type { LastPriceMode } from '../src/features/chart/engine/surface/chartScalesAppearance';
+import { emptyOverlayState } from './helpers/chartPage';
 
 /** Three quote prices whose distances are exact in binary, so a shift lands them exactly where expected. */
 const ASK = 11.25;
@@ -18,15 +18,6 @@ const DRAWN_CLOSE = 10.5;
 const LAST_COLOR = '#3388ff';
 /** The appearance the tests give the Bid and Ask labels while they hide them. */
 const HIDDEN_PAIR_APPEARANCE = { mode: 'hidden', bid: '#dd4444', ask: '#22aa66' } as const;
-
-/** The overlay state of a chart with no draft, no position and no quote yet. */
-function emptyOverlayState(): ChartOverlayState {
-  return {
-    positions: { positions: [], orders: [], digits: 2, drag: null, hit: {} },
-    staged: { order: null, digits: 2, hit: {} },
-    priceLines: { digits: 2, hit: {} },
-  } as unknown as ChartOverlayState;
-}
 
 /** A price-line controller on a fake chart, and what the fake recorded of the quotes it drew. */
 interface QuoteRig {

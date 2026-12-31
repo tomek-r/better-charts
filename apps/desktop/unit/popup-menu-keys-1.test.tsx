@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import { focusFirstRow, handleMenuKey } from '../src/shared/ui/popup/popupMenuKeys';
+import { rowAt } from './helpers/popupMenuRows';
 
 type RowAttrs = Readonly<Record<string, string>>;
 
@@ -30,14 +31,6 @@ function attachMenu(fixtures: readonly RowAttrs[]): MenuFixture {
   const rows = fillMenu(menu, fixtures);
   document.body.append(menu);
   return { menu, rows };
-}
-
-function rowAt(rows: readonly HTMLButtonElement[], index: number): HTMLButtonElement {
-  const row = rows.at(index);
-  if (row === undefined) {
-    throw new Error(`missing row ${index}`);
-  }
-  return row;
 }
 
 function KeyMenu() {

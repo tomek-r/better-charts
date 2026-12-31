@@ -134,11 +134,17 @@ for (const action of ['close', 'cancel'] as const) {
       });
     }
 
-    test('pointerup on a still press sends exactly one command', async ({ page }) => {
+    /** Readies the desk, then brings the mouse down on the chip and leaves the button held. */
+    async function holdChipPress(page: Page) {
       await readyWithTradingLines(page);
       const chip = await chipOf(page);
       await page.mouse.move(chip.x, chip.y);
       await page.mouse.down();
+      return chip;
+    }
+
+    test('pointerup on a still press sends exactly one command', async ({ page }) => {
+      await holdChipPress(page);
       expect(await sentOrderCommands(page)).toEqual([]);
       await page.mouse.up();
       await expect.poll(async () => await sentOrderCommands(page)).toEqual([command]);
@@ -146,10 +152,7 @@ for (const action of ['close', 'cancel'] as const) {
 
     for (const abort of ['pointercancel', 'lostpointercapture'] as const) {
       test(`${abort} before release sends no command`, async ({ page }) => {
-        await readyWithTradingLines(page);
-        const chip = await chipOf(page);
-        await page.mouse.move(chip.x, chip.y);
-        await page.mouse.down();
+        await holdChipPress(page);
         await dispatchOnHost(page, abort);
         await page.mouse.up();
         await expectNoOrderCommand(page);
@@ -157,20 +160,14 @@ for (const action of ['close', 'cancel'] as const) {
     }
 
     test('Escape before release sends no command', async ({ page }) => {
-      await readyWithTradingLines(page);
-      const chip = await chipOf(page);
-      await page.mouse.move(chip.x, chip.y);
-      await page.mouse.down();
+      await holdChipPress(page);
       await page.keyboard.press('Escape');
       await page.mouse.up();
       await expectNoOrderCommand(page);
     });
 
     test('a press dragged off the chip is abandoned', async ({ page }) => {
-      await readyWithTradingLines(page);
-      const chip = await chipOf(page);
-      await page.mouse.move(chip.x, chip.y);
-      await page.mouse.down();
+      const chip = await holdChipPress(page);
       await page.mouse.move(chip.x - 40, chip.y - 40, { steps: 6 });
       await page.mouse.up();
       await expectNoOrderCommand(page);

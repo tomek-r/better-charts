@@ -75,6 +75,12 @@ interface RigSeed {
 
 type RestoreRig = SavedWindowRig & { readonly chartCalls: readonly string[] };
 
+/** A restore of the saved window still in flight, with the host already asked to look its symbol up. */
+interface SavedRestoreInFlight {
+  readonly rig: RestoreRig;
+  readonly restoring: Promise<void>;
+}
+
 /** The hosts each case talked to, so every one is taken down after it. */
 let hosts: TauriHost[] = [];
 
@@ -215,6 +221,26 @@ function createRig(seed: RigSeed = {}): RestoreRig {
   return { ...rig, chartCalls: chart.calls };
 }
 
+/** A rig whose saved window the terminal offers, as the cases reopening the saved window seed it. */
+function createSavedWindowRig(): RestoreRig {
+  return createRig({ saved: { [SAVED_ACCOUNT_KEY]: SAVED_WINDOW }, supportedTimeframes: ['M15'] });
+}
+
+/** Starts the restore of the saved window and waits until the host is asked to look its symbol up. */
+async function startSavedRestoreForLookup(): Promise<SavedRestoreInFlight> {
+  const rig = createSavedWindowRig();
+  const restoring = rig.restore.restoreForAccount();
+  await untilSent(rig, 'search_symbols');
+  return { rig, restoring };
+}
+
+/** A rig whose restore listed the saved symbol and now watches the window it asked the host to show. */
+async function restoreWatchedSavedWindow(): Promise<RestoreRig> {
+  const rig = createSavedWindowRig();
+  await restoreListingSavedSymbol(rig);
+  return rig;
+}
+
 /** Runs a live session that showed the saved window and the reset that hands it to the host. */
 function resetFromLiveSavedWindow(rig: RestoreRig): void {
   rig.session.currentSymbol.current = SAVED_WINDOW.symbol;
@@ -328,9 +354,7 @@ test('releasing a chart that was never held keeps the selection the pick reads',
 });
 
 test('a user pick abandons the restore already in flight for the saved window', async () => {
-  const rig = createRig({ saved: { [SAVED_ACCOUNT_KEY]: SAVED_WINDOW }, supportedTimeframes: ['M15'] });
-  const restoring = rig.restore.restoreForAccount();
-  await untilSent(rig, 'search_symbols');
+  const { rig, restoring } = await startSavedRestoreForLookup();
 
   rig.session.selection.recordUserPick(SAVED_ACCOUNT_KEY, 'EURUSD');
   await listSymbol(rig, restoring, 'EURUSD');
@@ -343,9 +367,7 @@ test('a user pick abandons the restore already in flight for the saved window', 
 });
 
 test('a disposed run abandons the restore it started', async () => {
-  const rig = createRig({ saved: { [SAVED_ACCOUNT_KEY]: SAVED_WINDOW }, supportedTimeframes: ['M15'] });
-  const restoring = rig.restore.restoreForAccount();
-  await untilSent(rig, 'search_symbols');
+  const { rig, restoring } = await startSavedRestoreForLookup();
 
   rig.run.disposed = true;
   await listSymbol(rig, restoring, 'EURUSD');
@@ -467,8 +489,7 @@ test('a lookup that lists no symbol schedules its next ask on the pace of the la
 });
 
 test('a second failure of the watched window keeps the retry already scheduled', async () => {
-  const rig = createRig({ saved: { [SAVED_ACCOUNT_KEY]: SAVED_WINDOW }, supportedTimeframes: ['M15'] });
-  await restoreListingSavedSymbol(rig);
+  const rig = await restoreWatchedSavedWindow();
 
   expect(rig.restore.onWindowFailed('EURUSD', 'M15')).toBe(true);
   expect(rig.restore.onWindowFailed('EURUSD', 'M15')).toBe(true);
@@ -478,8 +499,7 @@ test('a second failure of the watched window keeps the retry already scheduled',
 });
 
 test('an accepted watched window drops the retry its failure scheduled', async () => {
-  const rig = createRig({ saved: { [SAVED_ACCOUNT_KEY]: SAVED_WINDOW }, supportedTimeframes: ['M15'] });
-  await restoreListingSavedSymbol(rig);
+  const rig = await restoreWatchedSavedWindow();
   expect(rig.restore.onWindowFailed('EURUSD', 'M15')).toBe(true);
 
   rig.restore.onWindowAccepted('EURUSD', 'M15');

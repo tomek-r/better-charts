@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { candleX } from './helpers/chartTest';
 import { gotoWithStub, STUB_NOW } from './helpers/tauriStub';
 import type { PointerReadout } from '../src/features/chart/engine/legend/pointerReadoutPrimitive';
 import { FORECAST_MEASURE_RAIL_GROUP } from '../src/features/tools/forecastMeasureRailGroup';
@@ -43,17 +44,6 @@ async function chartBars(page: Page): Promise<number> {
   return page.evaluate(() => window.__chartTest?.data().length ?? 0);
 }
 
-async function candleX(page: Page, timeMs: number): Promise<number> {
-  return page.evaluate((time) => {
-    // timeToX signals "no coordinate" with NaN, never with null.
-    const x = window.__chartTest?.timeToX(time);
-    if (x === undefined || Number.isNaN(x)) {
-      throw new Error('Real candle has no rendered coordinate');
-    }
-    return x;
-  }, timeMs);
-}
-
 async function chartGeometry(page: Page): Promise<{ paneWidth: number; paneHeight: number }> {
   const host = (await page.locator('.chart-host').boundingBox())!;
   const axis = await page.evaluate(() => {
@@ -63,6 +53,24 @@ async function chartGeometry(page: Page): Promise<{ paneWidth: number; paneHeigh
     return w.__chartTest?.priceScale() ?? { axisWidth: 0, paneHeight: 0 };
   });
   return { paneWidth: host.width - axis.axisWidth, paneHeight: axis.paneHeight };
+}
+
+/** Points at a page coordinate where a bar sits and waits for the readout it reports there. */
+async function pointAtBar(page: Page, x: number, y: number): Promise<void> {
+  await page.mouse.move(x, y);
+  await expect.poll(async () => (await pointerReadout(page)) !== null).toBe(true);
+}
+
+/** Points at a page coordinate where the crosshair has nothing to report: over the axis, off the chart. */
+async function pointAtNothing(page: Page, x: number, y: number): Promise<void> {
+  await page.mouse.move(x, y);
+  await expect.poll(async () => await pointerReadout(page)).toBeNull();
+}
+
+/** Points at a page coordinate and waits for the readout to carry its formatted price label. */
+async function pointAtPriceLabel(page: Page, x: number, y: number): Promise<void> {
+  await page.mouse.move(x, y);
+  await expect.poll(async () => (await pointerReadout(page))?.priceLabel).not.toBeNull();
 }
 
 /** Selects the crosshair tool the way the owner does: rail arrow → Crosshair row. */
@@ -254,31 +262,24 @@ test.describe('crosshair', () => {
     // A real bar supplies the time label; empty chart space has no bar time.
     const point = { x: await candleX(page, STUB_NOW - 5 * BAR_MS), y: Math.round(pane.paneHeight / 2) };
     // Arrow is the default pointer: it shows labels without crosshair lines.
-    await page.mouse.move(host.x + point.x, host.y + point.y);
-    await expect.poll(async () => (await pointerReadout(page))?.priceLabel).not.toBeNull();
+    await pointAtPriceLabel(page, host.x + point.x, host.y + point.y);
     expect(await linesVisible(page)).toBe(false);
     await selectCrosshair(page);
-    await page.mouse.move(host.x + point.x, host.y + point.y);
-    await expect.poll(async () => (await pointerReadout(page)) !== null).toBe(true);
+    await pointAtBar(page, host.x + point.x, host.y + point.y);
     // Over the price axis the crosshair has no time/price to report: it hides.
-    await page.mouse.move(host.x + pane.paneWidth + 20, host.y + point.y);
-    await expect.poll(async () => await pointerReadout(page)).toBeNull();
+    await pointAtNothing(page, host.x + pane.paneWidth + 20, host.y + point.y);
     // Leaving the chart hides it too.
-    await page.mouse.move(host.x + point.x, host.y + point.y);
-    await expect.poll(async () => (await pointerReadout(page)) !== null).toBe(true);
-    await page.mouse.move(host.x + point.x, host.y - 40);
-    await expect.poll(async () => await pointerReadout(page)).toBeNull();
+    await pointAtBar(page, host.x + point.x, host.y + point.y);
+    await pointAtNothing(page, host.x + point.x, host.y - 40);
     // Escape changes Crosshair to Arrow while the pointer stays in the pane.
-    await page.mouse.move(host.x + point.x, host.y + point.y);
-    await expect.poll(async () => (await pointerReadout(page)) !== null).toBe(true);
+    await pointAtBar(page, host.x + point.x, host.y + point.y);
     await page.locator('.chart-host').focus();
     await page.keyboard.press('Escape');
     await expect.poll(async () => linesVisible(page)).toBe(false);
     expect((await pointerReadout(page))?.priceLabel).not.toBeNull();
     expect((await pointerReadout(page))?.timeLabel).not.toBeNull();
     await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
-    await page.mouse.move(host.x + point.x, host.y + point.y);
-    await expect.poll(async () => (await pointerReadout(page))?.priceLabel).not.toBeNull();
+    await pointAtPriceLabel(page, host.x + point.x, host.y + point.y);
     expect(await linesVisible(page)).toBe(false);
     expect(pageErrors).toEqual([]);
   });

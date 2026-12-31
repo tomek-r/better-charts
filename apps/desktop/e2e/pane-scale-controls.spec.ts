@@ -225,6 +225,31 @@ async function expectOnlyIndicatorPaneFlips(
   await expect(button).toHaveAttribute('aria-pressed', String(!indicatorBefore));
 }
 
+/** The `A` and `L` buttons of a revealed indicator pane row. */
+interface IndicatorScaleButtons {
+  autoButton: Locator;
+  logButton: Locator;
+}
+
+/**
+ * Opens an RSI pane of its own and reveals its scale row by hovering the pane's axis, answering the row's
+ * `A` and `L` buttons.
+ */
+async function openRsiPaneScaleButtons(page: Page): Promise<IndicatorScaleButtons> {
+  await openWithIndicatorPane(page, 'rsi');
+  await hoverAxis(page, await chartLayout(page), 'indicator');
+  return {
+    autoButton: paneRow(page, INDICATOR_ROW).getByRole('button', { name: INDICATOR_AUTO }),
+    logButton: paneRow(page, INDICATOR_ROW).getByRole('button', { name: INDICATOR_LOG }),
+  };
+}
+
+/** Presses the row's `A` and `L` buttons in turn and proves each flips the indicator pane's scale alone. */
+async function flipIndicatorScaleButtons(page: Page, scaleButtons: IndicatorScaleButtons): Promise<void> {
+  await expectOnlyIndicatorPaneFlips(page, scaleButtons.autoButton, (scale) => scale.autoScale);
+  await expectOnlyIndicatorPaneFlips(page, scaleButtons.logButton, (scale) => scale.logarithmic);
+}
+
 /** The value on bar `barIndex`, rising from `first` at the oldest bar to `last` at the newest. */
 function valueBetween(barIndex: number, barCount: number, first: number, last: number): number {
   const span = last - first;
@@ -468,12 +493,8 @@ test('hovering one pane axis reveals only that pane row', async ({ page }) => {
 });
 
 test('the RSI row A and L change only the RSI pane', async ({ page }) => {
-  await openWithIndicatorPane(page, 'rsi');
-  await hoverAxis(page, await chartLayout(page), 'indicator');
-  const autoButton = paneRow(page, INDICATOR_ROW).getByRole('button', { name: INDICATOR_AUTO });
-  const logButton = paneRow(page, INDICATOR_ROW).getByRole('button', { name: INDICATOR_LOG });
-  await expectOnlyIndicatorPaneFlips(page, autoButton, (scale) => scale.autoScale);
-  await expectOnlyIndicatorPaneFlips(page, logButton, (scale) => scale.logarithmic);
+  const scaleButtons = await openRsiPaneScaleButtons(page);
+  await flipIndicatorScaleButtons(page, scaleButtons);
 });
 
 test('a new RSI pane opens on auto scale with its A pressed', async ({ page }) => {
@@ -485,13 +506,9 @@ test('a new volume pane opens on auto scale with its A pressed', async ({ page }
 });
 
 test('Reset chart view fits the indicator panes as well as the price pane', async ({ page }) => {
-  await openWithIndicatorPane(page, 'rsi');
-  await hoverAxis(page, await chartLayout(page), 'indicator');
-  const autoButton = paneRow(page, INDICATOR_ROW).getByRole('button', { name: INDICATOR_AUTO });
-  const logButton = paneRow(page, INDICATOR_ROW).getByRole('button', { name: INDICATOR_LOG });
+  const scaleButtons = await openRsiPaneScaleButtons(page);
   // The pane opens with auto scale on and a regular scale, so these presses leave it on neither.
-  await expectOnlyIndicatorPaneFlips(page, autoButton, (scale) => scale.autoScale);
-  await expectOnlyIndicatorPaneFlips(page, logButton, (scale) => scale.logarithmic);
+  await flipIndicatorScaleButtons(page, scaleButtons);
   const menu = await openChartMenu(page);
   await menu.getByRole('menuitem', { name: 'Reset chart view' }).click();
   await expect
@@ -500,8 +517,8 @@ test('Reset chart view fits the indicator panes as well as the price pane', asyn
       return { autoScale, logarithmic };
     })
     .toEqual({ autoScale: true, logarithmic: false });
-  await expect(autoButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(logButton).toHaveAttribute('aria-pressed', 'false');
+  await expect(scaleButtons.autoButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(scaleButtons.logButton).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('an A choice on an indicator pane survives a reload of its history', async ({ page }) => {

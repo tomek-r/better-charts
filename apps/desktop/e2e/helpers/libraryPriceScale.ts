@@ -11,6 +11,12 @@ export function libraryPriceScale(page: Page) {
   return page.evaluate(() => window.__chartTest!.priceScale());
 }
 
+/** Moves the pointer onto the right price axis, which reveals the price scale's A and L toggles. */
+export async function hoverPriceAxis(page: Page): Promise<void> {
+  const host = (await page.locator('.chart-host').boundingBox())!;
+  await page.mouse.move(host.x + host.width - PRICE_AXIS_INSET_PX, host.y + host.height / 2);
+}
+
 /**
  * Holds the price scale by hand, as a drag on the axis does: rests the pointer on the right price axis at
  * half the price pane's height to reveal the toggles, presses `A` while it is on, and waits for the library

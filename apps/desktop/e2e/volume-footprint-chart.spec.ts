@@ -754,17 +754,26 @@ function tickChartFormingEvent(timeframe: string): ChartFootprintFormingEvent {
   };
 }
 
-test('a 10-tick chart draws the footprints the host publishes for its own interval', async ({ page }) => {
+/**
+ * Opens a 10-tick chart the host publishes a closed and a forming footprint for, both named `timeframe`, and draws
+ * the bars as volume footprints.
+ */
+async function openTickChartWithFootprints(page: Page, timeframe: string) {
   const collected = await gotoWithStub(page, {
     recordedTicks: [{ symbol: 'EURUSD', ticks: tickChartTicks() }],
-    chartFootprintEvent: tickChartFootprintEvent(TICK_INTERVAL_CODE),
-    chartFootprintFormingEvent: tickChartFormingEvent(TICK_INTERVAL_CODE),
+    chartFootprintEvent: tickChartFootprintEvent(timeframe),
+    chartFootprintFormingEvent: tickChartFormingEvent(timeframe),
   });
   await openChart(page);
   await chooseInterval(page, '10 ticks');
   await expect.poll(async () => await chartBars(page)).toHaveLength(TICK_BARS_DRAWN);
 
   await chooseBarStyle(page, 'Volume footprint');
+  return collected;
+}
+
+test('a 10-tick chart draws the footprints the host publishes for its own interval', async ({ page }) => {
+  const collected = await openTickChartWithFootprints(page, TICK_INTERVAL_CODE);
 
   await expect.poll(() => footprintPointCount(page)).toBe(TICK_BARS_DRAWN);
   expect(await footprintOfPoint(page, NEWEST_POINT)).not.toBeNull();
@@ -773,16 +782,7 @@ test('a 10-tick chart draws the footprints the host publishes for its own interv
 });
 
 test('a 10-tick chart leaves out a footprint named for an MT5 timeframe', async ({ page }) => {
-  const collected = await gotoWithStub(page, {
-    recordedTicks: [{ symbol: 'EURUSD', ticks: tickChartTicks() }],
-    chartFootprintEvent: tickChartFootprintEvent('M5'),
-    chartFootprintFormingEvent: tickChartFormingEvent('M5'),
-  });
-  await openChart(page);
-  await chooseInterval(page, '10 ticks');
-  await expect.poll(async () => await chartBars(page)).toHaveLength(TICK_BARS_DRAWN);
-
-  await chooseBarStyle(page, 'Volume footprint');
+  const collected = await openTickChartWithFootprints(page, 'M5');
 
   await expect.poll(async () => await footprintSettings(page)).toHaveLength(1);
   await waitTwoAnimationFrames(page);
@@ -987,13 +987,21 @@ test('an imbalanced cell is marked in the candle gap at its inner edge, in its o
   expectNoErrors(collected);
 });
 
-test('the legend says the data is incomplete, and clears when the style leaves', async ({ page }) => {
+/**
+ * Opens the chart on the fixture the host read only part way in, draws its bars as volume footprints, and returns
+ * the legend's incomplete-data notice once it says the read was incomplete.
+ */
+async function openIncompleteFootprintNotice(page: Page) {
   const collected = await gotoWithStub(page, { chartFootprintEvent: incompleteFootprintEvent() });
   await openChart(page);
   await chooseBarStyle(page, 'Volume footprint');
-
   const notice = page.locator('.chart-footprint-notice');
   await expect(notice).toHaveText(EXPECTED_NOTICE);
+  return { collected, notice };
+}
+
+test('the legend says the data is incomplete, and clears when the style leaves', async ({ page }) => {
+  const { collected, notice } = await openIncompleteFootprintNotice(page);
 
   await chooseBarStyle(page, 'Candles');
   // A quiet legend holds only its own spans, so the notice leaves the DOM rather than staying empty.
@@ -1160,11 +1168,7 @@ test('republishing the identical window rewrites no point', async ({ page }) => 
 });
 
 test('republishing a window the notice already shows leaves the legend alone', async ({ page }) => {
-  const collected = await gotoWithStub(page, { chartFootprintEvent: incompleteFootprintEvent() });
-  await openChart(page);
-  await chooseBarStyle(page, 'Volume footprint');
-  const notice = page.locator('.chart-footprint-notice');
-  await expect(notice).toHaveText(EXPECTED_NOTICE);
+  const { collected, notice } = await openIncompleteFootprintNotice(page);
   // The footprint zoom settles after the style's first paint, so the watch starts on a chart that is at rest.
   await waitTwoAnimationFrames(page);
 

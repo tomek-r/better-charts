@@ -43,6 +43,12 @@ interface StagingRig {
   rerender(next: StagingSetup): void;
 }
 
+/** A five-digit chart whose draft already carried a stop loss, and the stop loss the ticket kept. */
+interface CarriedStopLossStaging {
+  readonly rig: StagingRig;
+  readonly keptStopLoss: string | undefined;
+}
+
 /** A broker symbol of a five-digit pair's sizes; a case names only the sizes it varies, and carries no tick values. */
 function brokerSymbol(overrides: Partial<BrokerSymbol> = {}): BrokerSymbol {
   return brokerSymbolOf({
@@ -155,6 +161,17 @@ function stageBuy(rig: StagingRig, draft: Partial<OrderTicketDraftStore>): void 
   staged(() => rig.staging().stageOrderDraft('buy'));
 }
 
+/**
+ * Mounts a five-digit chart whose draft already carries a stop loss of 1.08000, then switches the
+ * ticket's stop loss on at 1.085 the way the ticket's SL button does, and answers the rig and the
+ * stop loss the draft kept.
+ */
+function enableStopLossOnCarriedDraft(): CarriedStopLossStaging {
+  const rig = renderOnInstrument(FIVE_DIGIT_SYMBOL, { stopLoss: '1.08000', slOn: false });
+  const keptStopLoss = staged(() => rig.staging().enableRiskStopLoss('buy', 1.085));
+  return { rig, keptStopLoss };
+}
+
 /** Expects the staging run to have left the draft off the chart and its entry as the case wrote it. */
 function expectNotStaged(rig: StagingRig, entry: string): void {
   expect(rig.stores.draft.getState().stagedOnChart).toBe(false);
@@ -173,11 +190,9 @@ test('the staging hook hands back every callback the ticket calls', () => {
 });
 
 test('the draft keeps the stop loss it already carries and switches the SL on', () => {
-  const rig = renderOnInstrument(FIVE_DIGIT_SYMBOL, { stopLoss: '1.08000', slOn: false });
+  const { rig, keptStopLoss } = enableStopLossOnCarriedDraft();
 
-  const kept = staged(() => rig.staging().enableRiskStopLoss('buy', 1.085));
-
-  expect(kept).toBe('1.08000');
+  expect(keptStopLoss).toBe('1.08000');
   expect(rig.stores.draft.getState().stopLoss).toBe('1.08000');
   expect(rig.stores.draft.getState().slOn).toBe(true);
 });
@@ -216,10 +231,9 @@ test('no stop fits the visible range: the ticket warns and leaves the exits alon
 });
 
 test('the ticket callback sizes the stop loss from the draft the store holds', () => {
-  const rig = renderOnInstrument(FIVE_DIGIT_SYMBOL, { stopLoss: '1.08000', slOn: false });
+  const { rig, keptStopLoss } = enableStopLossOnCarriedDraft();
 
-  const kept = staged(() => rig.staging().enableRiskStopLoss('buy', 1.085));
-  expect(kept).toBe('1.08000');
+  expect(keptStopLoss).toBe('1.08000');
   expect(rig.stores.draft.getState().slOn).toBe(true);
 
   rig.stores.draft.setState({ stopLoss: '1.07000' });

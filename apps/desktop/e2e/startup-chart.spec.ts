@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseSearchResult, openSymbolSearch } from './helpers/panel';
 import { STUB_ACCOUNT_KEY as ACCOUNT_KEY } from './helpers/savedSelection';
 import {
   advancePaceAndWaitForRequests,
@@ -18,6 +17,7 @@ import {
   NAS100_ON_15M,
   openSavedWindowAndWaitForFirstAsk,
   openWithSavedWindow,
+  pickSymbolAndWaitForFirstAsk,
   pickWhileSavedLookupWaits,
   pushMarketSnapshot,
   reconnectAndWaitForAsk,
@@ -243,11 +243,7 @@ test('a pick during the retries wins, is saved and stops them', async ({ page })
   });
   await failSavedWindow(page, 'NAS100', 'M15');
 
-  const { dialog, input } = await openSymbolSearch(page);
-  await input.fill('GBPUSD');
-  await expect(dialog.locator('.search-result-row')).toHaveCount(1);
-  await chooseSearchResult(dialog, 'GBPUSD');
-  await waitForSymbolRequests(page, 'GBPUSD', 1);
+  await pickSymbolAndWaitForFirstAsk(page, 'GBPUSD');
   const pickedTimeframe = (await lastRequestedTimeframe(page, 'GBPUSD')) ?? 'M5';
   await pushMarketSnapshot(page, 'GBPUSD', pickedTimeframe);
   await expect(heading(page)).toHaveText('GBPUSD');
@@ -317,11 +313,7 @@ test('the symbol search stays reachable while the saved chart is retried and not
   await expect(page.getByRole('button', { name: 'Toggle trade panel' })).toBeHidden();
 
   // No window is drawn, so the screen the retries leave up must still hand the window to the symbol search.
-  const { dialog, input } = await openSymbolSearch(page);
-  await input.fill('GBPUSD');
-  await expect(dialog.locator('.search-result-row')).toHaveCount(1);
-  await chooseSearchResult(dialog, 'GBPUSD');
-  await waitForSymbolRequests(page, 'GBPUSD', 1);
+  await pickSymbolAndWaitForFirstAsk(page, 'GBPUSD');
   await expect(waitNotice(page)).not.toContainText('NAS100');
   expectNoErrors(collected);
 });

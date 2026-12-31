@@ -365,6 +365,15 @@ function paintValues(stored: SettingValues, bins: TickProfileBin[] = BINS) {
   };
 }
 
+/** One paint of the values column, as the column tests read it. */
+type PaintedValues = ReturnType<typeof paintValues>;
+
+/** Asserts the labels, headers and reported column of a paint all sit on the anchor line, centre-aligned. */
+function expectValuesCentredOnAnchorLine({ texts, headers, hit }: PaintedValues) {
+  expect([...texts, ...headers].every((text) => text.x === START_X)).toBe(true);
+  expect(hit).toMatchObject({ valueLabelX: START_X, valueLabelAlign: 'center' });
+}
+
 test('Values is off by default: no row labels', () => {
   expect(readFixedRangeProfileSettings(undefined).appearance.valuesVisible).toBe(false);
   expect(readFixedRangeProfileSettings(undefined).appearance.valuesColor).toBe(palette.text);
@@ -425,9 +434,7 @@ test('Values Position Right keeps the labels right of the anchor line in every v
 });
 
 test('with Values on and no Values Position stored, the labels and headers centre on the anchor line', () => {
-  const { texts, headers, hit } = paintValues({ 'values.visible': true });
-  expect([...texts, ...headers].every((text) => text.x === START_X)).toBe(true);
-  expect(hit).toMatchObject({ valueLabelX: START_X, valueLabelAlign: 'center' });
+  expectValuesCentredOnAnchorLine(paintValues({ 'values.visible': true }));
 });
 
 test('Left ends the label column 4 px left of the anchor line, texts centred in it', () => {
@@ -465,9 +472,7 @@ test('the column is as wide as the widest text of the mode: Total centres on 73 
 });
 
 test('Center puts the labels and the headers on the anchor line, centre-aligned', () => {
-  const { texts, headers, hit } = paintValues({ ...VALUES_ON, valuesPosition: 'Center' });
-  expect([...texts, ...headers].every((text) => text.x === START_X)).toBe(true);
-  expect(hit).toMatchObject({ valueLabelX: START_X, valueLabelAlign: 'center' });
+  expectValuesCentredOnAnchorLine(paintValues({ ...VALUES_ON, valuesPosition: 'Center' }));
 });
 
 test('in Up/Down two Bid×Ask headers frame the labels: one above the highest row, one under the lowest row', () => {

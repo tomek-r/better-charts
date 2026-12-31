@@ -62,6 +62,13 @@ async function sendOrderCheck(page: Page, ticket: Locator) {
   return (await wasInvoked(page, 'request_order_check'))?.args;
 }
 
+/** Stages a pending Buy Limit draft at `price`, the shared start of the Buy Limit scenarios. */
+async function stageBuyLimit(page: Page, ticket: Locator, price: string) {
+  await ticket.locator('.ticket-quote-side.buy').click();
+  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
+  await page.getByLabel('Order price').fill(price);
+}
+
 /** NAS100 quote with a 0.50 spread, shared by the default-SL scenarios. */
 const nasdaqQuote: QuoteSnapshot = {
   symbol: 'NAS100',
@@ -145,9 +152,7 @@ test('Buy Limit accepts a TP between its entry and the live ask and sends the dr
   page,
 }) => {
   const { collected, ticket } = await openTicket(page);
-  await ticket.locator('.ticket-quote-side.buy').click();
-  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
-  await page.getByLabel('Order price').fill('1.08000');
+  await stageBuyLimit(page, ticket, '1.08000');
   await fillExitPrice(page, 'Take profit', '1.08200');
 
   expect(await sendOrderCheck(page, ticket)).toMatchObject({
@@ -269,9 +274,7 @@ test('rendered risk freshness rejects an old preview and accepts the current ver
 
 test('no-SL draft edits advance the rendered freshness token without requesting a preview', async ({ page }) => {
   const { collected, ticket } = await openTicket(page);
-  await ticket.locator('.ticket-quote-side.buy').click();
-  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
-  await page.getByLabel('Order price').fill('1.08000');
+  await stageBuyLimit(page, ticket, '1.08000');
   await ticket.locator('.ticket-cta').click();
   await expect(ticket.getByRole('button', { name: 'Send order', exact: true })).toBeEnabled();
   const first = (await latestInvoke(page, 'request_order_check'))!;

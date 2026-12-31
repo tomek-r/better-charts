@@ -227,6 +227,16 @@ function rowsOf(list: HTMLElement): HTMLLIElement[] {
   return [...list.querySelectorAll<HTMLLIElement>('li.object-tree-row')];
 }
 
+/**
+ * The rows of the pane's list, once it is checked to hold drawings beside indicators and to stay out of the tab order.
+ */
+function drawingsAndIndicatorsRowsOf(paneLabel: string): HTMLLIElement[] {
+  const list = listOf(groupOf(paneLabel));
+  expect(list.getAttribute('aria-label')).toBe('Drawings and indicators');
+  expect(list.getAttribute('tabindex')).toBe('-1');
+  return rowsOf(list);
+}
+
 function rowName(row: HTMLElement): string {
   const label = row.querySelector('span.object-tree-row-label');
   if (label === null) {
@@ -253,11 +263,7 @@ test('the price pane lists its rows topmost first with the heading and the list 
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Object tree');
   expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Price pane']);
 
-  const list = listOf(groupOf('Price pane'));
-  expect(list.getAttribute('aria-label')).toBe('Drawings and indicators');
-  expect(list.getAttribute('tabindex')).toBe('-1');
-
-  const rows = rowsOf(list);
+  const rows = drawingsAndIndicatorsRowsOf('Price pane');
   expect(rows.map(rowName)).toEqual(['Trendline', SMA_NAME, 'Price bars']);
   expect(rows.map((row) => row.getAttribute('class'))).toEqual([
     'object-tree-row',
@@ -304,10 +310,7 @@ test('an own pane holding only its indicator labels the list Indicators and give
 test('an own pane holding a drawing beside its indicator lists drawings and indicators', () => {
   renderPanel({ scene: sceneOf([OWN_DRAWING]), indicators: [RSI_INDICATOR] });
 
-  const list = listOf(groupOf('Pane 2'));
-  expect(list.getAttribute('aria-label')).toBe('Drawings and indicators');
-  expect(list.getAttribute('tabindex')).toBe('-1');
-  const rows = rowsOf(list);
+  const rows = drawingsAndIndicatorsRowsOf('Pane 2');
   expect(rows.map(rowName)).toEqual(['Trendline', RSI_NAME]);
   expect(rows.map((row) => row.getAttribute('data-row-index'))).toEqual(['0', '1']);
   expect(rows.map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true']);

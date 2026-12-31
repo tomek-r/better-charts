@@ -139,12 +139,18 @@ async function openCloseFixture(page: Page): Promise<void> {
   await expectCloseSettled(page);
 }
 
-test('one-click trading starts off, asks before turning on, and both settings share it', async ({ page }) => {
-  await gotoWithStub(page);
-  // Off by default in App settings -> Trading.
+/** Opens App settings on its Trading tab, where the app-wide one-click trading switch lives. */
+async function openAppSettingsTradingTab(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: 'App settings', exact: true }).click();
   const appSettings = page.getByRole('dialog', { name: 'App settings' });
   await appSettings.getByRole('button', { name: 'Trading', exact: true }).click();
+  return appSettings;
+}
+
+test('one-click trading starts off, asks before turning on, and both settings share it', async ({ page }) => {
+  await gotoWithStub(page);
+  // Off by default in App settings -> Trading.
+  const appSettings = await openAppSettingsTradingTab(page);
   const appToggle = appSettings.getByRole('checkbox', { name: 'One-click trading' });
   await expect(appToggle).not.toBeChecked();
   await appSettings.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -173,8 +179,7 @@ test('one-click trading starts off, asks before turning on, and both settings sh
   // App settings shows the same switch, already on.
   await chartSettings.getByRole('button', { name: 'Close chart settings' }).click();
   await expect(chartSettings).toBeHidden();
-  await page.getByRole('button', { name: 'App settings', exact: true }).click();
-  await appSettings.getByRole('button', { name: 'Trading', exact: true }).click();
+  await openAppSettingsTradingTab(page);
   await expect(appToggle).toBeChecked();
 
   // Turning it off applies at once, with no confirmation step…
@@ -199,9 +204,7 @@ test('the enable dialog opened from App settings frames its own panel, not its o
   // Reduced motion keeps the panel untransformed, so the boxes read are the layout's own.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await gotoWithStub(page);
-  await page.getByRole('button', { name: 'App settings', exact: true }).click();
-  const appSettings = page.getByRole('dialog', { name: 'App settings' });
-  await appSettings.getByRole('button', { name: 'Trading', exact: true }).click();
+  const appSettings = await openAppSettingsTradingTab(page);
   await appSettings.getByRole('checkbox', { name: 'One-click trading' }).click();
 
   const enableDialog = page.getByRole('dialog', { name: 'Enable one-click trading', exact: true });

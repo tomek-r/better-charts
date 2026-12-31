@@ -19,6 +19,7 @@ import { NO_FRAME_BAR } from '../src/features/indicators/indicatorFrameBars';
 import type { IndicatorTick, Candle } from '../src/shared/bridge/types';
 import { averageOf } from './helpers/averageValues';
 import { drawnTimes, drawnValues } from './helpers/indicatorFrames';
+import { FIRST_BAR_SECONDS, MILLISECONDS_PER_M5, SECONDS_PER_M5, m5Bar } from './helpers/m5Bars';
 import { EURUSD_CHART } from './helpers/savedIndicators';
 import {
   STUB_NOW,
@@ -29,7 +30,7 @@ import {
   type RecordedInvoke,
   type RecordedTicks,
 } from './helpers/tauriStub';
-import { MS_PER_MINUTE, MS_PER_SECOND, SECONDS_PER_MINUTE } from '../src/shared/time/units';
+import { MS_PER_MINUTE, MS_PER_SECOND } from '../src/shared/time/units';
 
 /**
  * The Calculation section's tick timeframes: the N-tick bars built from the ticks the bridge reads, how a read
@@ -37,10 +38,7 @@ import { MS_PER_MINUTE, MS_PER_SECOND, SECONDS_PER_MINUTE } from '../src/shared/
  * chart draws.
  */
 
-const SECONDS_PER_M5 = 5 * SECONDS_PER_MINUTE;
-const MILLISECONDS_PER_M5 = SECONDS_PER_M5 * MS_PER_SECOND;
-/** Nine o'clock UTC, on a five-minute boundary, so every bar of these cases starts there. */
-const FIRST_BAR_SECONDS = Date.UTC(2023, 10, 14, 9, 0) / MS_PER_SECOND;
+/** The first bar of these cases as epoch milliseconds, which is where the feed's ticks start. */
 const FIRST_BAR_MS = FIRST_BAR_SECONDS * MS_PER_SECOND;
 
 const CHART_TIMEFRAME = 'M5';
@@ -64,12 +62,6 @@ function tickAt(timeMs: number, price: number): IndicatorTick {
 /** `count` ticks `spacingMs` apart from one spacing after `startMs`, each a point higher than the one before. */
 function risingTicks(count: number, startingPrice: number, startMs: number, spacingMs: number): IndicatorTick[] {
   return Array.from({ length: count }, (_, index) => tickAt(startMs + (index + 1) * spacingMs, startingPrice + index));
-}
-
-/** An M5 chart bar `offsetBars` after the first one, flat around `close`. */
-function m5Bar(offsetBars: number, close: number): RenderBar {
-  const time = FIRST_BAR_SECONDS + offsetBars * SECONDS_PER_M5;
-  return { time, open: close, high: close, low: close, close, volume: 1 };
 }
 
 /** The chart's bar time of an epoch-millisecond instant, which a drawn point is keyed by. */

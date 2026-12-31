@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { AccountSnapshot } from '../src/shared/bridge/types';
 import { gotoHarness, type HarnessWindow } from './helpers/harnessPage';
-import { listenerCount, pushEvent, stubInvocations, windowCandles } from './helpers/tauriStub';
+import { listenerCount, pushEvent, STUB_ACCOUNT_SNAPSHOT, stubInvocations, windowCandles } from './helpers/tauriStub';
 import { tradingPortfolio } from './helpers/tradingPortfolio';
 import type {
   ChartKey,
@@ -28,29 +27,10 @@ const NAS100_BASE = 30432;
 /** What a ticket with nothing staged holds: the draft a chart of another symbol leaves behind. */
 const EMPTIED_DRAFT: TicketDraftSnapshot = { entry: '', stopLoss: '', takeProfit: '', stagedOnChart: false };
 
-const ACCOUNT_SNAPSHOT: AccountSnapshot = {
-  accountLogin: '50123456',
-  brokerServer: 'Broker-Demo',
-  accountTradeMode: 0,
-  accountTradeModeName: 'demo',
-  currency: 'USD',
-  currencyDigits: 2,
-  balance: '10000.00',
-  equity: '10000.00',
-  margin: '500.00',
-  freeMargin: '9500.00',
-  marginLevel: '2000.00',
-  leverage: 100,
-  marginMode: 2,
-  tradeAllowed: true,
-  expertAllowed: true,
-  marginCallLevel: '100.00',
-  stopOutLevel: '50.00',
-  marginLevelsMode: 0,
-  marginLevelsUnit: 'percent',
-};
-
 type ProbeWindow = { __twoChartOrderProbe: TwoChartOrderProbe };
+
+/** The prices a staged draft was given, which it keeps once its staged order moves to another chart. */
+type StagedGeometry = Pick<TicketDraftSnapshot, 'entry' | 'stopLoss' | 'takeProfit'>;
 
 /** One call into the probe the harness mounted, answering once the app's own surface has answered it. */
 async function callProbe<Method extends keyof TwoChartOrderProbe>(
@@ -93,6 +73,17 @@ async function openWithStagedDraft(page: Page): Promise<TicketDraftSnapshot> {
   await callProbe(page, 'stage', 'buy');
   await expect.poll(() => readStagedOrder(page, LEFT)).not.toBeNull();
   return readDraft(page);
+}
+
+/**
+ * Activates the right chart and asserts what the window then shows: the staged order painted
+ * there, the left chart cleared, and the draft keeping the prices it was staged with.
+ */
+async function activateRightChart(page: Page, paintedOrder: unknown, geometry: StagedGeometry): Promise<void> {
+  await callProbe(page, 'activate', RIGHT);
+  await expect.poll(() => readStagedOrder(page, RIGHT)).toEqual(paintedOrder);
+  expect(await readStagedOrder(page, LEFT)).toBeNull();
+  expect(await readDraft(page)).toMatchObject(geometry);
 }
 
 /** Answers one chart's pick with the only window that chart then accepts, and waits for it to show. */
@@ -144,22 +135,16 @@ test('a draft staged on the left chart is painted there and not on the right one
 test('activating the right chart paints the staged order there and clears the left', async ({ page }) => {
   const staged = await openWithStagedDraft(page);
   const paintedOnLeft = await readStagedOrder(page, LEFT);
-  const geometry = { entry: staged.entry, stopLoss: staged.stopLoss, takeProfit: staged.takeProfit };
+  const geometry: StagedGeometry = { entry: staged.entry, stopLoss: staged.stopLoss, takeProfit: staged.takeProfit };
 
-  await callProbe(page, 'activate', RIGHT);
-  await expect.poll(() => readStagedOrder(page, RIGHT)).toEqual(paintedOnLeft);
-  expect(await readStagedOrder(page, LEFT)).toBeNull();
-  expect(await readDraft(page)).toMatchObject(geometry);
+  await activateRightChart(page, paintedOnLeft, geometry);
 
   await callProbe(page, 'activate', LEFT);
   await expect.poll(() => readStagedOrder(page, LEFT)).toEqual(paintedOnLeft);
   await expect.poll(() => readStagedOrder(page, RIGHT)).toBeNull();
 
   await switchInterval(page, RIGHT, M15_TIMEFRAME);
-  await callProbe(page, 'activate', RIGHT);
-  await expect.poll(() => readStagedOrder(page, RIGHT)).toEqual(paintedOnLeft);
-  expect(await readStagedOrder(page, LEFT)).toBeNull();
-  expect(await readDraft(page)).toMatchObject(geometry);
+  await activateRightChart(page, paintedOnLeft, geometry);
 });
 
 test('activating a chart of another symbol empties the draft and paints it nowhere', async ({ page }) => {
@@ -243,9 +228,9 @@ test('an account switch clears the pending modification of both charts', async (
   expect(await callProbe(page, 'pendingModificationOf', LEFT)).not.toBeNull();
   expect(await callProbe(page, 'pendingModificationOf', RIGHT)).not.toBeNull();
 
-  await pushEvent(page, 'account-snapshot', ACCOUNT_SNAPSHOT);
+  await pushEvent(page, 'account-snapshot', STUB_ACCOUNT_SNAPSHOT);
   await settle(page);
-  await pushEvent(page, 'account-snapshot', { ...ACCOUNT_SNAPSHOT, accountLogin: '50999999' });
+  await pushEvent(page, 'account-snapshot', { ...STUB_ACCOUNT_SNAPSHOT, accountLogin: '50999999' });
 
   await expect.poll(() => callProbe(page, 'pendingModificationOf', LEFT)).toBeNull();
   await expect.poll(() => callProbe(page, 'pendingModificationOf', RIGHT)).toBeNull();

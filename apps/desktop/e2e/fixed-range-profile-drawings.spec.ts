@@ -40,6 +40,21 @@ function createSession() {
 
 type Session = ReturnType<typeof createSession>;
 
+/** A session with the first range placed, and the single drawing that placement made. */
+function sessionWithOneDrawing() {
+  const session = createSession();
+  session.place(FIRST_CLICKS);
+  const [drawing] = session.tool.testApi().drawings();
+  return { session, drawing };
+}
+
+/** The one-drawing session with that drawing selected, so its handles show and answer drags. */
+function sessionWithSelectedDrawing() {
+  const { session, drawing } = sessionWithOneDrawing();
+  session.tool.drawings.select(drawing.id);
+  return { session, drawing };
+}
+
 /** Answers the request in flight, which lets the next waiting drawing's request leave. */
 function answerInFlight({ market }: Session): void {
   market.publisher.publishTickProfile(profileResultFor(market.requests[market.requests.length - 1], FAKE_SYMBOL));
@@ -127,9 +142,7 @@ test('hits answers over a drawing band and nothing outside it', () => {
 });
 
 test('an unselected drawing paints no handles, a selected one paints both, and deselecting hides them again', () => {
-  const session = createSession();
-  session.place(FIRST_CLICKS);
-  const [drawing] = session.tool.testApi().drawings();
+  const { session, drawing } = sessionWithOneDrawing();
   expect(paintedHandles(session)).toBe(0);
   expect(session.tool.testApi().drawings()[0].handlesShown).toBe(false);
 
@@ -143,10 +156,7 @@ test('an unselected drawing paints no handles, a selected one paints both, and d
 });
 
 test('a hidden drawing is not painted, and paints its handles again once shown and selected', () => {
-  const session = createSession();
-  session.place(FIRST_CLICKS);
-  const [drawing] = session.tool.testApi().drawings();
-  session.tool.drawings.select(drawing.id);
+  const { session, drawing } = sessionWithSelectedDrawing();
   expect(paintedHandles(session)).toBe(2);
 
   session.tool.drawings.setVisible(drawing.id, false);
@@ -159,9 +169,7 @@ test('a hidden drawing is not painted, and paints its handles again once shown a
 });
 
 test('a press on the hidden handle of an unselected drawing starts no drag', () => {
-  const session = createSession();
-  session.place(FIRST_CLICKS);
-  const [drawing] = session.tool.testApi().drawings();
+  const { session, drawing } = sessionWithOneDrawing();
 
   expect(session.tool.pointerDown(FIRST_FROM_X, PANE_Y, 'editExistingDrawing')).toBe(false);
   expect(session.tool.hasGesture()).toBe(false);
@@ -186,10 +194,7 @@ test('a half-placed range paints its handles before the second click', () => {
 });
 
 test('a boundary drag keeps painting the handles of the drawing it edits', () => {
-  const session = createSession();
-  session.place(FIRST_CLICKS);
-  const [drawing] = session.tool.testApi().drawings();
-  session.tool.drawings.select(drawing.id);
+  const { session } = sessionWithSelectedDrawing();
   session.tool.pointerDown(FIRST_FROM_X, PANE_Y, 'editExistingDrawing');
   session.tool.pointerMove(FIRST_FROM_X + SLOT_WIDTH_PX);
   expect(paintedHandles(session)).toBe(2);
@@ -197,10 +202,7 @@ test('a boundary drag keeps painting the handles of the drawing it edits', () =>
 });
 
 test('a hidden drawing is not hit and its handle starts no drag', () => {
-  const session = createSession();
-  session.place(FIRST_CLICKS);
-  const [drawing] = session.tool.testApi().drawings();
-  session.tool.drawings.select(drawing.id);
+  const { session, drawing } = sessionWithSelectedDrawing();
   session.tool.drawings.setVisible(drawing.id, false);
 
   expect(session.tool.drawings.hits(drawing.id, FIRST_FROM_X, PANE_Y)).toBe(false);

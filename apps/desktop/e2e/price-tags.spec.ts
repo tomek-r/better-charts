@@ -1,5 +1,6 @@
-import { chromium, devices, test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { assembleGlyphRows, observeFillText, type AxisPaint } from './helpers/canvasText';
+import { withDeviceScaleBrowser } from './helpers/deviceScaleBrowser';
 import {
   brokerSymbolFixture,
   eurusdFormingBar,
@@ -203,14 +204,7 @@ for (const deviceScaleFactor of [1, 2]) {
   test(`stacked Ask, Bid and countdown tags stay flush at device pixel ratio ${deviceScaleFactor}`, async ({
     baseURL,
   }) => {
-    // The browser itself is launched at the ratio so canvas bitmaps scale too (see
-    // crosshair-line-sharpness.spec.ts).
-    const browser = await chromium.launch({
-      args: deviceScaleFactor === 1 ? [] : [`--force-device-scale-factor=${deviceScaleFactor}`],
-    });
-    try {
-      const context = await browser.newContext({ ...devices['Desktop Chrome'], baseURL, deviceScaleFactor });
-      const page = await context.newPage();
+    await withDeviceScaleBrowser({ baseURL, deviceScaleFactor }, async (page) => {
       await openChart(page);
       await pushEvent(page, 'bar-update', { symbol: 'EURUSD', timeframe: 'M5', candle });
       // Spreads from touching to a few points, at prices that land on fractional
@@ -226,9 +220,7 @@ for (const deviceScaleFactor of [1, 2]) {
         expect(bidBox.y, `bid ${bid} ask ${ask}`).toBe(askBox.y + askBox.height);
         expect(countdownBox.y, `bid ${bid} ask ${ask}`).toBe(bidBox.y + bidBox.height);
       }
-    } finally {
-      await browser.close();
-    }
+    });
   });
 }
 

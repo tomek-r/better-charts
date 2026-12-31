@@ -99,13 +99,19 @@ async function settleStartupAndDrain(rig: ChartEffectRig): Promise<void> {
   await drainHost();
 }
 
+/** Asserts the chart still holds its unread snapshot and reports no error for an event it held back. */
+function expectChartStateHeld(rig: ChartEffectRig): void {
+  const marketState = rig.session.stores.market.getState();
+  expect(marketState.snapshot).toStrictEqual(UNREAD_SNAPSHOT);
+  expect(marketState.chartError).toBeUndefined();
+}
+
 test('holds an event back until the chart state is on screen, even on a connected shared bridge', async () => {
   const rig = await mountDrained(SHARED_CONNECTED);
 
   await sendEvent('selection-fallback', FALLBACK);
 
-  expect(rig.session.stores.market.getState().snapshot).toStrictEqual(UNREAD_SNAPSHOT);
-  expect(rig.session.stores.market.getState().chartError).toBeUndefined();
+  expectChartStateHeld(rig);
 
   await settleStartupAndDrain(rig);
 
@@ -122,8 +128,7 @@ test('handles no event after unmounting before the chart state arrived', async (
   await settleStartupAndDrain(rig);
   await sendEvent('selection-fallback', FALLBACK);
 
-  expect(rig.session.stores.market.getState().snapshot).toStrictEqual(UNREAD_SNAPSHOT);
-  expect(rig.session.stores.market.getState().chartError).toBeUndefined();
+  expectChartStateHeld(rig);
 });
 
 interface SharedStatusCase {

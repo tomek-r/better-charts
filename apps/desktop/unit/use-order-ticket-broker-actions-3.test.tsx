@@ -157,6 +157,12 @@ function expectBlockedClickUntouched(rig: TicketActionsRig): void {
   expect(currentHost().calls).toEqual([]);
 }
 
+/** An accepted click cleared the old submit status and sent exactly one request for the order check. */
+function expectOrderCheckRequestedWithStatusCleared(rig: TicketActionsRig): void {
+  expect(rig.world.stores.broker.getState().submitStatus).toBeUndefined();
+  expect(currentHost().calls.map((call) => call.command)).toEqual(['request_order_check']);
+}
+
 const CHECK_BLOCKED_CASES: readonly { name: string; prepare: (world: BrokerActionsWorld) => void }[] = [
   {
     name: 'the ticket cannot be checked',
@@ -256,8 +262,7 @@ test('startOrderReview clears the old status, opens review and requests the chec
   await settleAction(() => rig.actions.startOrderReview());
 
   expect(rig.world.stores.draft.getState().ticketStage).toBe('review');
-  expect(rig.world.stores.broker.getState().submitStatus).toBeUndefined();
-  expect(currentHost().calls.map((call) => call.command)).toEqual(['request_order_check']);
+  expectOrderCheckRequestedWithStatusCleared(rig);
 });
 
 for (const blocked of ONE_CLICK_BLOCKED_CASES) {
@@ -285,8 +290,7 @@ test('startOneClickOrder arms the next check, clears the status and requests it'
     generation: 3,
     side: 'buy',
   });
-  expect(rig.world.stores.broker.getState().submitStatus).toBeUndefined();
-  expect(currentHost().calls.map((call) => call.command)).toEqual(['request_order_check']);
+  expectOrderCheckRequestedWithStatusCleared(rig);
 });
 
 for (const rejection of ONE_CLICK_REJECTION_CASES) {

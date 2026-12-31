@@ -46,13 +46,14 @@ import {
   countdownTexts,
   intervalButton,
   invocationsOf,
+  lightM5Countdown,
   openIntervalMenu,
   quote,
   rangeCountdownTexts,
   tickAt,
   tickReads,
 } from './helpers/tickChartPage';
-import { STUB_NOW, eurusdFormingBar, gotoWithStub, pushEvent, type RecordedTicks } from './helpers/tauriStub';
+import { STUB_NOW, gotoWithStub, pushEvent, type RecordedTicks } from './helpers/tauriStub';
 
 /**
  * The chart's range intervals: bars of N ticks of price, which the host groups from the chart symbol's raw ticks.
@@ -144,10 +145,7 @@ test('an R10 chart counts the range ticks its forming bar still needs and draws 
   await openChart(page);
   await scrollToOldestBar(page);
   // Light the countdown on the M5 window first, so its absence afterwards is the range interval's doing.
-  await pushEvent(page, 'bar-update', { symbol: 'EURUSD', timeframe: 'M5', candle: eurusdFormingBar });
-  await pushEvent(page, 'quote-update', quote(STUB_NOW + 14_500));
-  await pushEvent(page, 'quote-update', quote(STUB_NOW + 15_500));
-  await expect.poll(async () => (await countdownTexts(page)).length).toBeGreaterThan(0);
+  await lightM5Countdown(page);
 
   await chooseTypedInterval(page, RANGE_LABEL);
   await expect.poll(async () => (await chartBars(page)).length).toBe(3);

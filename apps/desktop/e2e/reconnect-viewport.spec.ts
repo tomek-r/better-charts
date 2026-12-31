@@ -54,6 +54,27 @@ async function reconnectWithSnapshot(page: Page, candles: unknown[]): Promise<vo
   await pushEvent(page, 'market-snapshot', { symbol: 'EURUSD', timeframe: 'M5', complete: true, candles });
 }
 
+/** Bars of the last window a reconnect refreshes, and how many intervals it moves them forward. */
+const REFRESHED_TAIL_BARS = 10;
+const REFRESHED_TAIL_SHIFT_INTERVALS = 8;
+
+/**
+ * Reconnects on the last `REFRESHED_TAIL_BARS` of `candles` moved `REFRESHED_TAIL_SHIFT_INTERVALS`
+ * intervals forward — the fresher snapshot a relaunched bridge sends for that window — and waits
+ * until the chart holds exactly that refreshed tail.
+ */
+async function reconnectWithShiftedTail<Bar extends { timeMs: number }>(
+  page: Page,
+  candles: readonly Bar[],
+): Promise<Bar[]> {
+  const refreshed = candles
+    .slice(-REFRESHED_TAIL_BARS)
+    .map((candle) => ({ ...candle, timeMs: candle.timeMs + REFRESHED_TAIL_SHIFT_INTERVALS * interval }));
+  await reconnectWithSnapshot(page, refreshed);
+  await expect.poll(() => page.evaluate(() => window.__chartTest!.data().length)).toBe(REFRESHED_TAIL_BARS);
+  return refreshed;
+}
+
 async function pushHistoryPage(page: Page, beforeMs: number, candles: unknown[]): Promise<void> {
   await pushEvent(page, 'history-page', { symbol: 'EURUSD', timeframe: 'M5', complete: true, beforeMs, candles });
 }
@@ -67,10 +88,8 @@ test('reconnecting with a shorter same-selection history matches initial-load fr
   await page.evaluate(() => window.__chartTest!.scrollToRange({ from: 125, to: 155 }));
   await expect.poll(() => page.evaluate(() => window.__chartTest!.visibleRange()?.to)).toBe(155);
 
-  const refreshed = history.slice(-10).map((candle) => ({ ...candle, timeMs: candle.timeMs + 8 * interval }));
-  await reconnectWithSnapshot(page, refreshed);
+  const refreshed = await reconnectWithShiftedTail(page, history);
 
-  await expect.poll(() => page.evaluate(() => window.__chartTest!.data().length)).toBe(10);
   await expect
     .poll(() => page.evaluate(() => window.__chartTest!.data().at(-1)?.time))
     .toBe(refreshed.at(-1)!.timeMs / 1000);
@@ -120,9 +139,7 @@ test('disconnect clears an older-page request and rejects its stale response', a
   const oldRequest = (await pageRequests(page))[0];
   const oldBeforeMs = Number(oldRequest.args.beforeMs);
 
-  const refreshed = history.slice(-10).map((candle) => ({ ...candle, timeMs: candle.timeMs + 8 * interval }));
-  await reconnectWithSnapshot(page, refreshed);
-  await expect.poll(() => page.evaluate(() => window.__chartTest!.data().length)).toBe(10);
+  await reconnectWithShiftedTail(page, history);
   await waitForPaint(page);
 
   await pushHistoryPage(page, oldBeforeMs, history.slice(0, 290));

@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { accountSnapshotFixture } from './bridgeConnect';
-import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './panel';
+import { answerSymbolSearch, chooseSearchResult, openSymbolSearch, searchAndPickSymbol } from './panel';
 import { STUB_ACCOUNT_KEY as ACCOUNT_KEY, seedSavedSelection, storedSelection } from './savedSelection';
 import {
   gotoWithStub,
@@ -81,12 +81,15 @@ export async function expectDefaultWithoutLookup(page: Page): Promise<void> {
   expect(await symbolLookups(page)).toEqual([]);
 }
 
+/** The user picks `symbol` from the symbol search and the app asks the bridge for its window once. */
+export async function pickSymbolAndWaitForFirstAsk(page: Page, symbol: string): Promise<void> {
+  await searchAndPickSymbol(page, symbol);
+  await waitForSymbolRequests(page, symbol, 1);
+}
+
 /** The user picks `symbol` from the symbol search and switches the chart to `timeframeLabel`. */
 export async function pickChartWindow(page: Page, symbol: string, timeframeLabel: string): Promise<void> {
-  const { dialog, input } = await openSymbolSearch(page);
-  await input.fill(symbol);
-  await expect(dialog.locator('.search-result-row')).toHaveCount(1);
-  await chooseSearchResult(dialog, symbol);
+  await searchAndPickSymbol(page, symbol);
   await expect(heading(page)).toHaveText(symbol);
   await timeframeButton(page, timeframeLabel).click();
   await expect(timeframeButton(page, timeframeLabel)).toHaveAttribute('aria-pressed', 'true');

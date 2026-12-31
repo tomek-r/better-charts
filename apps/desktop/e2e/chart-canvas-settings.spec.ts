@@ -4,6 +4,7 @@ import type { ChartAppearanceState } from '../src/features/chart/engine/surface/
 import { palette } from '../src/shared/theme/palette';
 import { FAST_PLOT, frameOf, paneCount, showFrame } from './helpers/indicatorFrames';
 import { decodePng, parseHexColor, pixelAt } from './helpers/pngPixels';
+import { openChart } from './helpers/openChart';
 import { chartScopeKey, expectNoErrors, gotoWithStub } from './helpers/tauriStub';
 
 /**
@@ -16,8 +17,6 @@ import { chartScopeKey, expectNoErrors, gotoWithStub } from './helpers/tauriStub
 const ACCOUNT_KEY = '50123456@Broker-Demo';
 /** One chart is one account and one symbol, so the backend keys its settings that way. */
 const EURUSD_CHART = chartScopeKey(ACCOUNT_KEY, 'EURUSD');
-/** The bars the stub's snapshot holds. */
-const STUB_BAR_COUNT = 10;
 /** A gradient no default could be mistaken for. */
 const SEEDED_TOP_COLOR = '#101010';
 const SEEDED_BOTTOM_COLOR = '#303030';
@@ -47,11 +46,6 @@ const TWO_PANES = 2;
 /** What the chart is drawn with right now, read back through the DEV test hook. */
 async function appearance(page: Page): Promise<ChartAppearanceState> {
   return page.evaluate(() => window.__chartTest!.appearance());
-}
-
-/** Waits for the stub's ten bars, so a seeded setting lands on a chart that has something to draw. */
-async function openChart(page: Page): Promise<void> {
-  await expect.poll(() => page.evaluate(() => window.__chartTest?.data().length ?? 0)).toBe(STUB_BAR_COUNT);
 }
 
 /** Empty slots between the last bar and the pane's right edge: the right margin as the user sees it. */

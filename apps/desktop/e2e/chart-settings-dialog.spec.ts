@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openChartMenu } from './helpers/chartMenu';
 import { chartSettingsDialog, openChartSettingsDialog, openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { expectUtcZoneSaved, lastSavedOverridesArgs, timeZoneButton, UTC_CLOCK } from './helpers/chartTimeZonePage';
+import { openChart, STUB_BAR_COUNT } from './helpers/openChart';
 import { expectOptionLabels } from './helpers/select';
 import {
   chartScopeKey,
@@ -23,8 +24,6 @@ import { palette } from '../src/shared/theme/palette';
 const ACCOUNT_KEY = '50123456@Broker-Demo';
 /** One chart is one account and one symbol, which is how the backend keys its settings. */
 const EURUSD_CHART = chartScopeKey(ACCOUNT_KEY, 'EURUSD');
-/** The bars the stub's snapshot holds. */
-const STUB_BAR_COUNT = 10;
 /** The palette colour a candle's body defaults to, and the one a hidden body is drawn in. */
 const UP_COLOR = '#26a69a';
 const HIDDEN_BODY_UP_COLOR = 'transparent';
@@ -32,11 +31,6 @@ const NARROW_VIEWPORT = { width: 480, height: 720 };
 
 async function saveCount(page: Page): Promise<number> {
   return (await stubInvocations(page)).filter((entry) => entry.cmd === 'save_chart_setting_overrides').length;
-}
-
-/** Waits for the stub's ten bars, so the chart has candles whose colours can be read. */
-async function openChart(page: Page): Promise<void> {
-  await expect.poll(() => page.evaluate(() => window.__chartTest?.data().length ?? 0)).toBe(STUB_BAR_COUNT);
 }
 
 /** The colour the candle series draws its rising bars with, read back from the series itself. */
@@ -79,6 +73,19 @@ async function openCanvasTab(page: Page): Promise<Locator> {
 async function openScalesTab(page: Page): Promise<Locator> {
   await openChart(page);
   return openChartSettingsTab(page, 'Scales and lines');
+}
+
+/** Opens the dialog on the Scales and lines tab with the countdown to bar close row already unticked. */
+async function openScalesTabWithCountdownOff(page: Page): Promise<Locator> {
+  const dialog = await openScalesTab(page);
+  await dialog.getByRole('checkbox', { name: 'Countdown to bar close', exact: true }).uncheck();
+  return dialog;
+}
+
+/** Clicks Cancel and waits for the dialog to go, which leaves the chart on the settings it kept. */
+async function cancelSettingsDialog(dialog: Locator): Promise<void> {
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
 }
 
 /** Unchecks the candle body and waits for the chart to draw the bodies hidden. */
@@ -308,8 +315,7 @@ test('the chart Settings dialog is framed like App settings, its title and its o
     'font-size',
   );
   const chartTabBorder = await computedStyle(chartDialog.getByRole('tab', { name: 'Symbol' }), 'border-top-color');
-  await chartDialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(chartDialog).toHaveCount(0);
+  await cancelSettingsDialog(chartDialog);
 
   await page.getByRole('button', { name: 'App settings', exact: true }).click();
   const appDialog = page.getByRole('dialog', { name: 'App settings' });
@@ -485,8 +491,7 @@ test('Cancel on the Canvas tab saves nothing', async ({ page }) => {
   const dialog = await openCanvasTab(page);
 
   await dialog.getByRole('checkbox', { name: 'Vertical grid lines', exact: true }).uncheck();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog).toHaveCount(0);
+  await cancelSettingsDialog(dialog);
 
   expect(await saveCount(page)).toBe(0);
   expectNoErrors(collected);
@@ -527,9 +532,8 @@ test('the Scales and lines tab lists the price scale, its labels and lines, and 
 
 test('unchecking the countdown then OK stores exactly that scales override', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  const dialog = await openScalesTab(page);
+  const dialog = await openScalesTabWithCountdownOff(page);
 
-  await dialog.getByRole('checkbox', { name: 'Countdown to bar close', exact: true }).uncheck();
   await expectKeptOverrides(page, dialog, { scales: { countdown: false } });
   expectNoErrors(collected);
 });
@@ -560,11 +564,9 @@ test('the Last price list offers the five modes, and Label then OK stores the la
 
 test('Cancel on the Scales and lines tab puts the chart back without storing anything', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  const dialog = await openScalesTab(page);
+  const dialog = await openScalesTabWithCountdownOff(page);
 
-  await dialog.getByRole('checkbox', { name: 'Countdown to bar close', exact: true }).uncheck();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog).toHaveCount(0);
+  await cancelSettingsDialog(dialog);
 
   // The dialog opens again on the countdown the chart kept, which the cancelled edit never reached.
   const reopened = await openScalesTab(page);

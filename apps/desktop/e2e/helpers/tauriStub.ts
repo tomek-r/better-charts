@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type {
+  AccountSnapshot,
   BridgeStatus,
   BrokerSymbol,
   Candle,
@@ -382,6 +383,33 @@ export function openPositionFixture(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/**
+ * The account the stub answers `get_account_snapshot` with, which a spec also seeds an
+ * `account-snapshot` event with. Passed into the page rather than closed over, because the stub
+ * function is serialized and cannot see module constants.
+ */
+export const STUB_ACCOUNT_SNAPSHOT: AccountSnapshot = {
+  accountLogin: '50123456',
+  brokerServer: 'Broker-Demo',
+  accountTradeMode: 0,
+  accountTradeModeName: 'demo',
+  currency: 'USD',
+  currencyDigits: 2,
+  balance: '10000.00',
+  equity: '10000.00',
+  margin: '500.00',
+  freeMargin: '9500.00',
+  marginLevel: '2000.00',
+  leverage: 100,
+  marginMode: 2,
+  tradeAllowed: true,
+  expertAllowed: true,
+  marginCallLevel: '100.00',
+  stopOutLevel: '50.00',
+  marginLevelsMode: 0,
+  marginLevelsUnit: 'percent',
+};
+
 /** camelCase payload of `execution-command-update` (shared/bridge/types.ts with the ids/timestamps optional). */
 export type CommandUpdateInput = Omit<CommandUpdate, 'commandId' | 'updatedAtMs' | 'atUpdate'> &
   Partial<Pick<CommandUpdate, 'commandId' | 'updatedAtMs' | 'atUpdate'>>;
@@ -406,8 +434,9 @@ export async function installTauriStub(
       settingOverrides: STUB_CHART_SETTING_OVERRIDES_KEY,
       groups: STUB_CHART_GROUPS_KEY,
     },
+    accountSnapshot: STUB_ACCOUNT_SNAPSHOT,
   };
-  await page.addInitScript(({ opts, now: NOW, stubChartId, chartStorage }: typeof stubArgument) => {
+  await page.addInitScript(({ opts, now: NOW, stubChartId, chartStorage, accountSnapshot }: typeof stubArgument) => {
     const w = window as unknown as Record<string, unknown>;
 
     /** The most charts one saved group holds: one per pane of the widest layout, as the app's own bound. */
@@ -634,28 +663,7 @@ export async function installTauriStub(
         volumeReal: '0',
         flags: 0,
       },
-      get_account_snapshot: {
-        accountLogin: '50123456',
-        brokerServer: 'Broker-Demo',
-        accountTradeMode: 0,
-        accountTradeModeName: 'demo',
-        currency: 'USD',
-        currencyDigits: 2,
-        balance: '10000.00',
-        equity: '10000.00',
-        margin: '500.00',
-        freeMargin: '9500.00',
-        marginLevel: '2000.00',
-        leverage: 100,
-        marginMode: 2,
-        tradeAllowed: true,
-        expertAllowed: true,
-        marginCallLevel: '100.00',
-        stopOutLevel: '50.00',
-        marginLevelsMode: 0,
-        marginLevelsUnit: 'percent',
-        ...opts.accountOverrides,
-      },
+      get_account_snapshot: { ...accountSnapshot, ...opts.accountOverrides },
       get_portfolio_snapshot: { accountLogin: '50123456', capturedAtMs: NOW, positions: [], orders: [] },
       get_execution_safety_status: safety,
       get_reconciliation_status: {

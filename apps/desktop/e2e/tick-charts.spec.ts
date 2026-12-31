@@ -34,7 +34,7 @@ import {
   type CanvasPaint,
 } from './helpers/canvasText';
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
-import { openSmaSettingsFromRow } from './helpers/indicatorObjectTree';
+import { confirmSettingsDialog, openSmaSettingsFromRow } from './helpers/indicatorObjectTree';
 import { openChart } from './helpers/openChart';
 import { EURUSD_CHART } from './helpers/savedIndicators';
 import { storedSelection } from './helpers/savedSelection';
@@ -45,6 +45,7 @@ import {
   countdownTexts,
   intervalButton,
   invocationsOf,
+  lightM5Countdown,
   openingPaneBars,
   quote,
   tickAt,
@@ -53,7 +54,6 @@ import {
 import {
   STUB_NOW,
   brokerSymbolFixture,
-  eurusdFormingBar,
   gotoWithStub,
   pushEvent,
   type RecordedInvoke,
@@ -360,10 +360,7 @@ test('a tick interval counts the ticks its bar still needs, and 5 minutes reques
   await openChart(page);
   await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 14 }));
   // Light the countdown on the M5 window first, so its absence afterwards is the tick interval's doing.
-  await pushEvent(page, 'bar-update', { symbol: 'EURUSD', timeframe: 'M5', candle: eurusdFormingBar });
-  await pushEvent(page, 'quote-update', quote(STUB_NOW + 14_500));
-  await pushEvent(page, 'quote-update', quote(STUB_NOW + 15_500));
-  await expect.poll(async () => (await countdownTexts(page)).length).toBeGreaterThan(0);
+  await lightM5Countdown(page);
 
   await chooseInterval(page, '10 ticks');
   await expect.poll(async () => (await chartBars(page)).length).toBe(2);
@@ -657,8 +654,7 @@ test('the Calculation drop-down disables the tick choices the chart already grou
   );
 
   await page.getByRole('option', { name: '1 hour', exact: true }).click();
-  await dialog.getByRole('button', { name: 'OK', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await confirmSettingsDialog(dialog);
 
   await expect.poll(async () => (await seriesRequests(page, 'H1')).length).toBeGreaterThan(0);
   expect((await seriesRequests(page, 'H1'))[0].args).toMatchObject({

@@ -561,6 +561,21 @@ const SWITCH_ANSWERS_MS = 2 * ANSWER_DELAY_MS + ANSWER_MARGIN_MS;
 const PICKED_WINDOW_WAIT_MS = SLOW_INTERVAL_MS + SEARCH_DEBOUNCE_WAIT_MS;
 
 /**
+ * The wait from the loading screen's last read to the chart it hands over to: the waited-for symbol's own reads
+ * answer, the screen fades its blur off the drawn chart, and the chart then names `symbol` and closes at the last
+ * tick of the ticks starting at `firstTickPrice`.
+ */
+async function expectChartRevealedAfterLoading(page: Page, symbol: string, firstTickPrice: number): Promise<void> {
+  await page.clock.runFor(SWITCH_ANSWERS_MS);
+  await expect(waitNotice(page)).toBeEmpty();
+  // The screen fades its blur off the drawn chart before it leaves the window.
+  await page.clock.runFor(SCREEN_FADE_MS);
+  await expect(loadingMessage(page)).not.toBeVisible();
+  await expect(heading(page)).toHaveText(symbol);
+  await expect.poll(() => newestClose(page)).toBe(lastTickPriceOf(firstTickPrice));
+}
+
+/**
  * A switch made while a tick interval is still loading leaves a read of the old symbol on its way, and the
  * switch must drop it: drawn, its opening draw puts that symbol's bars — and its heading — back on the chart,
  * so the switch looks reverted even though the new symbol's own read was asked for.
@@ -592,13 +607,7 @@ test('switching symbol while a tick interval loads lands on the new symbol', asy
   await expectStartupWait(page);
 
   // The new symbol's own reads only start at the pick, which that same wait moved later, so this one is unchanged.
-  await page.clock.runFor(SWITCH_ANSWERS_MS);
-  await expect(waitNotice(page)).toBeEmpty();
-  // The screen fades its blur off the drawn chart before it leaves the window.
-  await page.clock.runFor(SCREEN_FADE_MS);
-  await expect(loadingMessage(page)).not.toBeVisible();
-  await expect(heading(page)).toHaveText(SWITCHED_SYMBOL);
-  await expect.poll(() => newestClose(page)).toBe(lastTickPriceOf(SWITCHED_SYMBOL_FIRST_TICK_PRICE));
+  await expectChartRevealedAfterLoading(page, SWITCHED_SYMBOL, SWITCHED_SYMBOL_FIRST_TICK_PRICE);
   expectNoErrors(errors);
 });
 
@@ -633,13 +642,7 @@ async function expectRestoredTickChart(
   await page.clock.runFor(RESTORED_WINDOW_WAIT_MS);
   await expectStartupWait(page);
 
-  await page.clock.runFor(SWITCH_ANSWERS_MS);
-  await expect(waitNotice(page)).toBeEmpty();
-  // The screen fades its blur off the drawn chart before it leaves the window.
-  await page.clock.runFor(SCREEN_FADE_MS);
-  await expect(loadingMessage(page)).not.toBeVisible();
-  await expect(heading(page)).toHaveText(symbol);
-  await expect.poll(() => newestClose(page)).toBe(lastTickPriceOf(firstTickPrice));
+  await expectChartRevealedAfterLoading(page, symbol, firstTickPrice);
   expectNoErrors(errors);
 }
 

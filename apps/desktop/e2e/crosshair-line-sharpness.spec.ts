@@ -1,4 +1,5 @@
-import { test, expect, chromium, devices, type Page } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { withDeviceScaleBrowser } from './helpers/deviceScaleBrowser';
 import { changedPixelPositions, parseHexColor } from './helpers/pngPixels';
 import { screenshotClip, type Clip } from './helpers/screenshotClip';
 import { gotoWithStub } from './helpers/tauriStub';
@@ -48,18 +49,9 @@ function expectOneSolidLine(changedPerScanLine: ReturnType<typeof changedPixelPo
 for (const deviceScaleFactor of [1, 2]) {
   test.describe(`crosshair line sharpness at device pixel ratio ${deviceScaleFactor}`, () => {
     test('both lines are whole opaque device pixels on the pane and beside the price readout', async ({ baseURL }) => {
-      // Playwright's emulated deviceScaleFactor alone leaves the canvas bitmaps at 1x (the
-      // device-pixel-content-box observer reports unscaled sizes), so the browser itself
-      // is launched at the ratio as well. That flag cannot be set per describe group.
-      const browser = await chromium.launch({
-        args: deviceScaleFactor === 1 ? [] : [`--force-device-scale-factor=${deviceScaleFactor}`],
-      });
-      try {
-        const context = await browser.newContext({ ...devices['Desktop Chrome'], baseURL, deviceScaleFactor });
-        await expectSharpCrosshairLines(await context.newPage(), deviceScaleFactor);
-      } finally {
-        await browser.close();
-      }
+      await withDeviceScaleBrowser({ baseURL, deviceScaleFactor }, (page) =>
+        expectSharpCrosshairLines(page, deviceScaleFactor),
+      );
     });
   });
 }

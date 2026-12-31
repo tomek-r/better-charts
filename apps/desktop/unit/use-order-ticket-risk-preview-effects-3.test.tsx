@@ -10,6 +10,7 @@ import {
 import type { UnitsMode } from '../src/features/order-ticket/sizing/unitsMode';
 import type { RiskPreview } from '../src/shared/bridge/types';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { createDeferred } from './helpers/deferred';
 import { expectProjectionDropped, riskPreviewWiringOf } from './helpers/riskPreviewEffects';
 import { accountOf, connectedStatusOf, marketSnapshotOf, riskPreviewOf } from './helpers/tradingData';
 
@@ -123,19 +124,6 @@ async function advanceDebounce(): Promise<void> {
   });
 }
 
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve(value: T): void;
-}
-
-function createDeferred<T>(): Deferred<T> {
-  let settle: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((resolve) => {
-    settle = resolve;
-  });
-  return { promise, resolve: settle };
-}
-
 function fails(reason: unknown): () => Promise<never> {
   return async () => {
     throw reason;
@@ -225,6 +213,13 @@ async function renderRejectedProjection(rejection: unknown, options: RenderTicke
   return renderAndFlush(options);
 }
 
+/** Asserts the ticket sent exactly one risk preview request, and that it carried `expectedRequest`. */
+function expectSingleRiskRequest(expectedRequest: Record<string, unknown>): void {
+  expect(host.calls).toHaveLength(1);
+  expect(host.calls[0]?.command).toBe('request_risk_preview');
+  expect(host.calls[0]?.payload).toEqual(expectedRequest);
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   restoreFrameGlobals = installFrames();
@@ -252,10 +247,7 @@ test('the edit effect publishes version one and debounces one request with the t
   expect(host.calls).toEqual([]);
 
   await advanceDebounce();
-
-  expect(host.calls).toHaveLength(1);
-  expect(host.calls[0]?.command).toBe('request_risk_preview');
-  expect(host.calls[0]?.payload).toEqual(REQUEST_DATA);
+  expectSingleRiskRequest(REQUEST_DATA);
   expect(rig.stores.coordination.pendingRiskRequestRef.current).toBeUndefined();
 });
 
@@ -457,9 +449,7 @@ test('changing a ticket input re-runs the effect for a new draft version and req
 
   expect(rig.stores.draft.getState().draftVersion).toBe(2);
   await advanceDebounce();
-  expect(host.calls).toHaveLength(1);
-  expect(host.calls[0]?.command).toBe('request_risk_preview');
-  expect(host.calls[0]?.payload).toEqual({ ...REQUEST_DATA, entry: '1.08600', draftVersion: 2 });
+  expectSingleRiskRequest({ ...REQUEST_DATA, entry: '1.08600', draftVersion: 2 });
 });
 
 test('an account that is not loaded still renders and resets the preview state', async () => {

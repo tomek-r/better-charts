@@ -110,6 +110,17 @@ async function settleNewest(calls: readonly PendingSave[]): Promise<void> {
   await nextTurn();
 }
 
+/** Asserts what the queue made visible: the lists it sent the backend and the errors the user heard. */
+function expectQueueOutcome(
+  calls: readonly PendingSave[],
+  errors: ErrorLog,
+  expectedSentLists: readonly string[],
+  expectedMessages: readonly string[],
+): void {
+  expect(sentLists(calls)).toEqual(expectedSentLists);
+  expect(errors.messages).toEqual(expectedMessages);
+}
+
 test('saves reach the backend one at a time, in the order the edits were made', async () => {
   const { calls, queue, errors } = queueUnderTest();
 
@@ -121,8 +132,7 @@ test('saves reach the backend one at a time, in the order the edits were made', 
   expect(sentLists(calls)).toEqual(['first', 'second']);
   await settleNewest(calls);
 
-  expect(sentLists(calls)).toEqual(['first', 'second']);
-  expect(errors.messages).toEqual([]);
+  expectQueueOutcome(calls, errors, ['first', 'second'], []);
 });
 
 test('edits that arrive during a save collapse into the newest list', async () => {
@@ -147,10 +157,8 @@ test('a refused save is reported and the waiting list still runs', async () => {
   newest(calls).fail('Drawings could not be saved');
   await nextTurn();
 
-  expect(errors.messages).toEqual(['Drawings could not be saved']);
-  expect(sentLists(calls)).toEqual(['first', 'second']);
+  expectQueueOutcome(calls, errors, ['first', 'second'], ['Drawings could not be saved']);
 
   await settleNewest(calls);
-  expect(sentLists(calls)).toEqual(['first', 'second']);
-  expect(errors.messages).toEqual(['Drawings could not be saved']);
+  expectQueueOutcome(calls, errors, ['first', 'second'], ['Drawings could not be saved']);
 });

@@ -46,6 +46,15 @@ export interface PanePriceAxis {
   readonly yToPrice: (y: number) => number;
 }
 
+/**
+ * The price mapping of the pane both tool specs work on: prices span 0 to its height, so a price sits that many
+ * pixels above the pane's bottom edge.
+ */
+export const PANE_PRICE_AXIS: PanePriceAxis = {
+  priceToY: (price: number) => PANE_HEIGHT_PX - price,
+  yToPrice: (y: number) => PANE_HEIGHT_PX - y,
+};
+
 /** The half of a chart host both tool specs build alike: the bar series it draws and the pane it maps it on. */
 export interface PaneHostAxes {
   readonly barSeries: {

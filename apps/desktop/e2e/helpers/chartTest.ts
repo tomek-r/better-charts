@@ -32,6 +32,21 @@ declare global {
   }
 }
 
+/**
+ * The rendered x of the real candle at `timeMs`. The hook signals "no coordinate" with NaN, so an
+ * unrendered bar throws instead of pointing the spec at a column the chart never painted.
+ */
+export async function candleX(page: Page, timeMs: number): Promise<number> {
+  return page.evaluate((time) => {
+    // timeToX signals "no coordinate" with NaN, never with null.
+    const x = window.__chartTest?.timeToX(time);
+    if (x === undefined || Number.isNaN(x)) {
+      throw new Error('Real candle has no rendered coordinate');
+    }
+    return x;
+  }, timeMs);
+}
+
 /** The Fixed Range Volume Profile tool's dev test surface, or null before the chart mounted. */
 export async function profileBoundaries(page: Page) {
   return page.evaluate(() => window.__chartTest?.tool('fixedRangeProfile')?.boundaries() ?? null);

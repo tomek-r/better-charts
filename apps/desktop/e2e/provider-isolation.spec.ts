@@ -29,6 +29,16 @@ async function resetProbeCounts(page: Page): Promise<void> {
   );
 }
 
+/**
+ * Loads a bridge candle, waits for the chart candle consumer to show its close price, then clears the
+ * probe counters so the next assertions only see the renders caused by the step under test.
+ */
+async function loadCandleAndResetCounts(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Load candle' }).click();
+  await expect(page.getByTestId('probe-candle-close')).toHaveText('1.0850');
+  await resetProbeCounts(page);
+}
+
 /** Resets the action gate, then checks that `button` moves the action consumer to `text` and rerenders it. */
 async function expectActionRerender(page: Page, action: Locator, button: string, text: string): Promise<void> {
   await page.getByRole('button', { name: 'Prepare action gate' }).click();
@@ -166,9 +176,7 @@ test('ticket edits and panel toggles update only their owning consumers', async 
 
 test('candle updates keep quote and unchanged chart-identity consumers idle', async ({ page }) => {
   await mountHarness(page);
-  await page.getByRole('button', { name: 'Load candle' }).click();
-  await expect(page.getByTestId('probe-candle-close')).toHaveText('1.0850');
-  await resetProbeCounts(page);
+  await loadCandleAndResetCounts(page);
   await page.getByRole('button', { name: 'Update candle' }).click();
   await expect(page.getByTestId('probe-candle-close')).toHaveText('1.0852');
 
@@ -191,9 +199,7 @@ test('a bridge heartbeat or a candle tick leaves the blurred screens idle', asyn
   expect((await probeCounts(page))['bridge-screen'] ?? 0).toBe(0);
 
   // With candles on the bridge both blurred screens have settled, so their own waits are quiet too.
-  await page.getByRole('button', { name: 'Load candle' }).click();
-  await expect(page.getByTestId('probe-candle-close')).toHaveText('1.0850');
-  await resetProbeCounts(page);
+  await loadCandleAndResetCounts(page);
   await page.getByRole('button', { name: 'Refresh bridge heartbeat' }).click();
   await expect(page.getByTestId('probe-heartbeat')).toHaveText('2');
   const settledCounts = await probeCounts(page);
@@ -285,9 +291,7 @@ test('risk basis keeps equity sizing derived from valid positive account equity'
 test('typing in search keeps bridge, ticket, settings and header consumers idle', async ({ page }) => {
   await mountHarness(page);
   // Search is offered only once a chart is drawn, so load one before counting renders.
-  await page.getByRole('button', { name: 'Load candle' }).click();
-  await expect(page.getByTestId('probe-candle-close')).toHaveText('1.0850');
-  await resetProbeCounts(page);
+  await loadCandleAndResetCounts(page);
   await page.getByRole('button', { name: 'Search symbols', exact: true }).click();
   const input = page.getByRole('dialog', { name: 'Search symbols' }).getByPlaceholder('Search symbol — e.g. NAS100');
   await input.fill('EUR');

@@ -1,6 +1,7 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { fillExitPrice, openTradePanel } from './helpers/panel';
-import { brokerSymbolFixture, expectNoErrors, gotoWithStub, STUB_NOW, stubInvocations } from './helpers/tauriStub';
+import { openPositionSnapshot } from './helpers/portfolioPage';
+import { brokerSymbolFixture, expectNoErrors, gotoWithStub, stubInvocations } from './helpers/tauriStub';
 
 // Pins the exact wire payloads (values and key order) of the order-check and
 // submit commands, and the dispatch-locked copy of both execution paths.
@@ -41,6 +42,14 @@ const SUBMIT_KEYS = [
 
 type Args = Record<string, unknown>;
 
+/** Runs the ticket CTA to start the check, then confirms the review by sending the order. */
+async function startReviewAndSend(ticket: Locator) {
+  await ticket.locator('.ticket-cta').click();
+  const send = ticket.getByRole('button', { name: 'Send order', exact: true });
+  await expect(send).toBeEnabled();
+  await send.click();
+}
+
 /** Opens the ticket, lets `draftOrder` fill it, then runs the check and sends; returns both payloads. */
 async function checkAndSubmit(page: Page, draftOrder: (page: Page) => Promise<void>) {
   const collected = await gotoWithStub(page, { symbolInfo: eurusd });
@@ -48,10 +57,7 @@ async function checkAndSubmit(page: Page, draftOrder: (page: Page) => Promise<vo
   const ticket = page.locator('section.order-ticket');
   await expect(ticket.locator('.ticket-tick-value')).toBeVisible();
   await draftOrder(page);
-  await ticket.locator('.ticket-cta').click();
-  const send = ticket.getByRole('button', { name: 'Send order', exact: true });
-  await expect(send).toBeEnabled();
-  await send.click();
+  await startReviewAndSend(ticket);
   await expect
     .poll(async () => (await stubInvocations(page)).filter((entry) => entry.cmd === 'submit_order').length)
     .toBe(1);
@@ -159,30 +165,7 @@ test('ticket submit and portfolio close show the same dispatch-locked text', asy
       submit_order: 'Dispatch is disabled by owner policy.',
       close_position: 'Dispatch is disabled by owner policy.',
     },
-    responses: {
-      get_portfolio_snapshot: {
-        accountLogin: '50123456',
-        capturedAtMs: STUB_NOW,
-        positions: [
-          {
-            ticket: '1001',
-            positionId: '885001',
-            symbol: 'EURUSD',
-            timeMs: STUB_NOW,
-            magic: 0,
-            side: 'buy',
-            volume: '0.10',
-            priceOpen: '1.0840',
-            priceCurrent: '1.0852',
-            profit: '1.20',
-            swap: '0.00',
-            stopLoss: '1.0800',
-            takeProfit: '1.0900',
-          },
-        ],
-        orders: [],
-      },
-    },
+    responses: { get_portfolio_snapshot: openPositionSnapshot() },
   });
   await openTradePanel(page);
   const alerts = page.locator('.notification-region [role=alert]').filter({ hasText: 'Dispatch locked' });
@@ -195,10 +178,7 @@ test('ticket submit and portfolio close show the same dispatch-locked text', asy
   const ticket = page.locator('section.order-ticket');
   await expect(ticket.locator('.ticket-tick-value')).toBeVisible();
   await ticket.locator('.ticket-quote-side.buy').click();
-  await ticket.locator('.ticket-cta').click();
-  const send = ticket.getByRole('button', { name: 'Send order', exact: true });
-  await expect(send).toBeEnabled();
-  await send.click();
+  await startReviewAndSend(ticket);
   await expect(alerts.last()).toHaveText(DISPATCH_LOCKED_TEXT);
   expectNoErrors(collected);
 });

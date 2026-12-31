@@ -26,6 +26,7 @@ import type { QuoteLinesValue, SizedLineValue } from '../src/features/chart/char
 import { EXCHANGE_TIME_ZONE } from '../src/features/chart/timeZone/chartTimeZones';
 import { formatPnlByUnit } from '../src/features/chart/engine/trading/moneyLabels';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from '../src/features/chart/engine/trading/tradingDisplayOptions';
+import { DEFAULT_CHART_APPEARANCE } from '../src/features/chart/engine/surface/chartAppearance';
 import { tradingDisplayOptionsOf } from '../src/features/chart/chartSettings/tradingAppearanceSetting';
 import { TRADING_SETTINGS, tradingFields } from '../src/features/chart/chartSettings/tradingSettings';
 import { volumeFootprintAppearance } from '../src/features/chart/chartSettings/volumeFootprintAppearanceSetting';
@@ -245,17 +246,17 @@ test('the footprint summary table row fields show only while the table is on', (
   }
 });
 
-/** How the chart looks today, which is what every canvas field defaults to. */
+/** The chart's default appearance, keyed by the canvas field that sets each part of it. */
 const CANVAS_DEFAULTS: Readonly<Record<string, unknown>> = {
-  background: { mode: 'solid', color: palette.overlay, bottomColor: palette.overlay },
-  verticalGrid: { visible: true, color: palette.borderSubtle, style: 'solid' },
-  horizontalGrid: { visible: true, color: palette.borderSubtle, style: 'solid' },
-  crosshair: { color: palette.textLabel, style: 'solid', width: 1 },
-  scaleText: { color: palette.mutedStrong, fontSize: 11 },
-  scaleLines: palette.border,
-  topMargin: 12,
-  bottomMargin: 18,
-  rightMargin: 5,
+  background: DEFAULT_CHART_APPEARANCE.background,
+  verticalGrid: DEFAULT_CHART_APPEARANCE.verticalGrid,
+  horizontalGrid: DEFAULT_CHART_APPEARANCE.horizontalGrid,
+  crosshair: DEFAULT_CHART_APPEARANCE.crosshair,
+  scaleText: DEFAULT_CHART_APPEARANCE.scaleText,
+  scaleLines: DEFAULT_CHART_APPEARANCE.scaleLines,
+  topMargin: DEFAULT_CHART_APPEARANCE.topMarginPercent,
+  bottomMargin: DEFAULT_CHART_APPEARANCE.bottomMarginPercent,
+  rightMargin: DEFAULT_CHART_APPEARANCE.rightMarginBars,
 };
 
 test('every canvas field defaults to the way the chart looks today', () => {

@@ -13,6 +13,8 @@ const WINDOW_BARS = 400;
 const PAGE_BARS = 5;
 /** Frames a queued view needs to be drawn: the library applies it at its next paint. */
 const REANCHOR_PAINT_FRAMES = 2;
+/** The price every 1m bar here is generated at, which tells its series from the 5m window it replaces. */
+const M1_PRICE = 1.2;
 
 // These specs drive the scroll-triggered path with exact page counts. The idle
 // prefetch (covered in initial-history.spec.ts) would add a page of its own, so
@@ -113,6 +115,12 @@ async function revealSpaceAndTakePage(page: Page, pageBars: number): Promise<voi
   await waitForAnimationFrames(page, REANCHOR_PAINT_FRAMES);
 }
 
+/** Switches the pane to 1m and waits for its bars to be drawn, so a read never sees the window they replace. */
+async function switchToOneMinuteTimeframe(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '1m', exact: true }).click();
+  await expect.poll(async () => (await data(page)).some((bar) => bar.open === M1_PRICE)).toBe(true);
+}
+
 test('revealing space before the oldest bar prepends a page and keeps the view anchored', async ({ page }) => {
   await gotoPaged(page, { pages: 2, pageBars: PAGE_BARS });
   await ready(page);
@@ -168,7 +176,7 @@ test('paging stops when the broker reports the end of history', async ({ page })
 });
 
 test('switching timeframe after paging keeps candles on screen', async ({ page }) => {
-  await gotoPaged(page, { pages: 1, pageBars: 400, m1: windowCandles(60, 1.2, 12) });
+  await gotoPaged(page, { pages: 1, pageBars: 400, m1: windowCandles(60, M1_PRICE, 12) });
   await ready(page);
 
   // Page once, then park the view 40% deep into the longer series, which the 1m
@@ -178,8 +186,7 @@ test('switching timeframe after paging keeps candles on screen', async ({ page }
 
   // The pane must show candles rather than inherit a logical index that means a
   // different time on this interval...
-  await page.getByRole('button', { name: '1m', exact: true }).click();
-  await expect.poll(async () => (await data(page)).some((bar) => bar.open === 1.2)).toBe(true);
+  await switchToOneMinuteTimeframe(page);
 
   // ...and it must be filled. This offset is deeper than the 1m window reaches, so
   // the view lands on the oldest bars it can show (here its end anchor, the series
@@ -189,7 +196,7 @@ test('switching timeframe after paging keeps candles on screen', async ({ page }
 
 test('switching timeframe keeps the view where it was left, not at the right edge', async ({ page }) => {
   // 1m is long enough to hold the parked offset: 400 bars ending an hour ago.
-  await gotoPaged(page, { pages: 1, pageBars: 400, m1: windowCandles(400, 1.2, 12) });
+  await gotoPaged(page, { pages: 1, pageBars: 400, m1: windowCandles(400, M1_PRICE, 12) });
   await ready(page);
 
   await revealSpaceAndTakePage(page, 400);
@@ -202,8 +209,7 @@ test('switching timeframe keeps the view where it was left, not at the right edg
   const parked = await barsFromLast(page);
   expect(parked).toBe(120);
 
-  await page.getByRole('button', { name: '1m', exact: true }).click();
-  await expect.poll(async () => (await data(page)).some((bar) => bar.open === 1.2)).toBe(true);
+  await switchToOneMinuteTimeframe(page);
 
   // The view keeps its horizontal offset: the same number of bars sit between the
   // right edge and the newest candle, so the chart does not drift back to the
@@ -215,7 +221,7 @@ test('switching timeframe keeps the view where it was left, not at the right edg
 
 test('switching timeframe from a deep position keeps the view instead of sliding right', async ({ page }) => {
   // Hold the page open, so the position the view lands in is observable.
-  await gotoPaged(page, { pages: 1, pageBars: 400, m1: windowCandles(400, 1.2), delayMs: 800 });
+  await gotoPaged(page, { pages: 1, pageBars: 400, m1: windowCandles(400, M1_PRICE), delayMs: 800 });
   await ready(page);
 
   // Page once, then sit at the oldest bars: the second request is answered with
@@ -228,8 +234,7 @@ test('switching timeframe from a deep position keeps the view instead of sliding
   // window's oldest bars — with the space those left behind. The pane must not
   // slide right to fill itself: that is a jump of a full pane (~120 bars) away
   // from where the view was left.
-  await page.getByRole('button', { name: '1m', exact: true }).click();
-  await expect.poll(async () => (await data(page)).some((bar) => bar.open === 1.2)).toBe(true);
+  await switchToOneMinuteTimeframe(page);
   await waitForAnimationFrames(page, REANCHOR_PAINT_FRAMES);
   const landed = await visibleRange(page);
   expect(landed?.to).toBeLessThan(5);
@@ -244,7 +249,7 @@ test('switching timeframe from a deep position keeps the view instead of sliding
 });
 
 test('switching timeframe keeps a view scrolled into the right margin', async ({ page }) => {
-  await gotoPaged(page, { pages: 0, m1: windowCandles(WINDOW_BARS, 1.2) });
+  await gotoPaged(page, { pages: 0, m1: windowCandles(WINDOW_BARS, M1_PRICE) });
   await ready(page);
 
   // Drag the chart left, so empty space opens up to the right of the newest
@@ -253,8 +258,7 @@ test('switching timeframe keeps a view scrolled into the right margin', async ({
   await page.evaluate((to) => window.__chartTest?.scrollToRange({ from: to - 120, to }), end + 40);
   await expect.poll(async () => (await visibleRange(page))?.to).toBeCloseTo(end + 40, 0);
 
-  await page.getByRole('button', { name: '1m', exact: true }).click();
-  await expect.poll(async () => (await data(page)).some((bar) => bar.open === 1.2)).toBe(true);
+  await switchToOneMinuteTimeframe(page);
 
   // The margin is part of the position: the new series carries the same one, so
   // the pane keeps the space on the right instead of being pulled to the newest
@@ -265,7 +269,7 @@ test('switching timeframe keeps a view scrolled into the right margin', async ({
 
 test('a page in flight for the previous timeframe is not prepended after a switch', async ({ page }) => {
   // The page lands well after the timeframe switch it raced.
-  await gotoPaged(page, { pages: 1, pageBars: PAGE_BARS, m1: windowCandles(WINDOW_BARS, 1.2), delayMs: 400 });
+  await gotoPaged(page, { pages: 1, pageBars: PAGE_BARS, m1: windowCandles(WINDOW_BARS, M1_PRICE), delayMs: 400 });
   await ready(page);
 
   // Reveal the gap, then park the view back on real bars before switching: the
@@ -275,7 +279,7 @@ test('a page in flight for the previous timeframe is not prepended after a switc
   await expect.poll(async () => (await pages(page)).length).toBe(1);
   await page.evaluate(() => window.__chartTest?.scrollToRange({ from: 80, to: 200 }));
   await page.getByRole('button', { name: '1m', exact: true }).click();
-  await expect.poll(async () => (await data(page))[0]?.open).toBe(1.2);
+  await expect.poll(async () => (await data(page))[0]?.open).toBe(M1_PRICE);
   expect((await data(page)).length).toBe(WINDOW_BARS);
 
   // The late M5 page arrives after the switch. Prepending it would add the
@@ -283,6 +287,6 @@ test('a page in flight for the previous timeframe is not prepended after a switc
   await page.waitForTimeout(500);
   const bars = await data(page);
   expect(bars).toHaveLength(WINDOW_BARS);
-  expect(bars[0].open).toBe(1.2);
+  expect(bars[0].open).toBe(M1_PRICE);
   expect(await pages(page)).toHaveLength(1);
 });

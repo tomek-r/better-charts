@@ -51,6 +51,18 @@ async function startWithoutHistoryReader(page: Page) {
   await pushBridgeStatus(page, readerStatus(false));
 }
 
+/** A readerless wait held past the reveal, so the notice names the missing reader for the rest of the wait. */
+async function startWithNamedMissingReader(page: Page) {
+  await startWithoutHistoryReader(page);
+  await page.clock.runFor(READER_MISSING_REVEAL_MS);
+  await expect(notice(page)).toHaveText(readerMissingText);
+}
+
+/** Presses the 1m interval button on the chart header, the pick a paused clock cannot make through search. */
+async function pickOneMinuteInterval(page: Page) {
+  await page.getByRole('button', { name: '1m', exact: true }).click();
+}
+
 /**
  * A restored saved tick interval whose tick read never lands: the host answers the saved window, then stays
  * silent on the raw ticks the chart's bars are built from.
@@ -84,12 +96,10 @@ test('stays silent through a slow wait while the history reader is bound', async
 });
 
 test('an interval picked while the reader is missing keeps the notice', async ({ page }) => {
-  await startWithoutHistoryReader(page);
-  await page.clock.runFor(READER_MISSING_REVEAL_MS);
-  await expect(notice(page)).toHaveText(readerMissingText);
+  await startWithNamedMissingReader(page);
 
   // The paused clock never fires the search debounce, so the pick is an interval on the chart header.
-  await page.getByRole('button', { name: '1m', exact: true }).click();
+  await pickOneMinuteInterval(page);
   await page.clock.runFor(100);
   // The reader is still missing across the picked interval's own wait, so the notice stays with it.
   await expect(notice(page)).toHaveText(readerMissingText);
@@ -116,9 +126,7 @@ test('a reader that reconnects within ten seconds is never reported missing', as
 });
 
 test('the reader-missing message clears once the history reader connects', async ({ page }) => {
-  await startWithoutHistoryReader(page);
-  await page.clock.runFor(READER_MISSING_REVEAL_MS);
-  await expect(notice(page)).toHaveText(readerMissingText);
+  await startWithNamedMissingReader(page);
   await pushBridgeStatus(page, readerStatus(true));
   await expect(notice(page)).toHaveText('');
 });
@@ -218,18 +226,14 @@ for (const panelOpen of [false, true]) {
 }
 
 test('the top bar, symbol search and timeframe buttons stay clickable while the notice is shown', async ({ page }) => {
-  await startWithoutHistoryReader(page);
-  await page.clock.runFor(READER_MISSING_REVEAL_MS);
-  await expect(notice(page)).toHaveText(readerMissingText);
-  await page.getByRole('button', { name: '1m', exact: true }).click();
+  await startWithNamedMissingReader(page);
+  await pickOneMinuteInterval(page);
   await openSymbolSearch(page);
   await expect(page.getByRole('dialog', { name: 'Search symbols' })).toBeVisible();
 });
 
 test('a snapshot clears the reader-missing notice', async ({ page }) => {
-  await startWithoutHistoryReader(page);
-  await page.clock.runFor(READER_MISSING_REVEAL_MS);
-  await expect(notice(page)).toHaveText(readerMissingText);
+  await startWithNamedMissingReader(page);
   await pushEvent(page, 'market-snapshot', {
     symbol: 'EURUSD',
     timeframe: 'M5',
@@ -252,17 +256,13 @@ test('history-unavailable shows the no-data message after a silent wait', async 
 });
 
 test('history-unavailable wins over the missing-reader message', async ({ page }) => {
-  await startWithoutHistoryReader(page);
-  await page.clock.runFor(READER_MISSING_REVEAL_MS);
-  await expect(notice(page)).toHaveText(readerMissingText);
+  await startWithNamedMissingReader(page);
   await pushEvent(page, 'history-unavailable', { symbol: 'EURUSD', timeframe: 'M5' });
   await expect(notice(page)).toHaveText(unavailableText('EURUSD', '5m'));
 });
 
 test('history-unavailable for another selection is ignored', async ({ page }) => {
-  await startWithoutHistoryReader(page);
-  await page.clock.runFor(READER_MISSING_REVEAL_MS);
-  await expect(notice(page)).toHaveText(readerMissingText);
+  await startWithNamedMissingReader(page);
   await pushEvent(page, 'history-unavailable', { symbol: 'GBPUSD', timeframe: 'M5' });
   await expect(notice(page)).toHaveText(readerMissingText);
 });
@@ -272,7 +272,7 @@ test('a timeframe change clears the no-data message', async ({ page }) => {
   await page.clock.runFor(1_000);
   await pushEvent(page, 'history-unavailable', { symbol: 'EURUSD', timeframe: 'M5' });
   await expect(notice(page)).toHaveText(unavailableText('EURUSD', '5m'));
-  await page.getByRole('button', { name: '1m', exact: true }).click();
+  await pickOneMinuteInterval(page);
   await page.clock.runFor(100);
   await expect(notice(page)).toHaveText('');
 });

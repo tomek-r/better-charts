@@ -2,12 +2,22 @@ import { expect, test } from '@playwright/test';
 import { PriceScaleMode, type ISeriesApi, type SeriesType } from 'lightweight-charts';
 import {
   ChartZoom,
+  type ChartZoomFrame,
   MIN_FRAME_SLOTS,
   type ZoomedView,
   type ZoomViewport,
 } from '../src/features/chart/engine/viewport/chartZoom';
 
 const NEWEST_BAR_TIME = 1_700_000_000;
+
+/** The frame most of these tests zoom to first. */
+const STANDARD_ZOOM_FRAME: ChartZoomFrame = {
+  paneId: null,
+  fromSlot: 4,
+  toSlot: 14,
+  fromPrice: 100,
+  toPrice: 120,
+};
 
 /** A pane's time scale as a zoom step sees it: hands out a fresh view per zoom and records what it is told. */
 class FakeViewport implements ZoomViewport {
@@ -90,6 +100,11 @@ interface ZoomHarness {
   readonly scaleWrites: () => number;
 }
 
+/** A zoom harness that also hands out the auto-scaled pane's series it was zoomed over. */
+interface ZoomedPaneHarness extends ZoomHarness {
+  readonly series: FakeSeries;
+}
+
 /** A zoom over a fake pane, remembering the count of price scale writes it reports. */
 function zoomOver(seriesOnPane: (paneId: string | null) => FakeSeries | undefined): ZoomHarness {
   const viewport = new FakeViewport();
@@ -99,6 +114,14 @@ function zoomOver(seriesOnPane: (paneId: string | null) => FakeSeries | undefine
   };
   const zoom = new ChartZoom(viewport, (paneId) => seriesOnPane(paneId)?.asSeries(), reportScaleWrite);
   return { viewport, zoom, scaleWrites: () => writes };
+}
+
+/** A zoom over a fresh auto-scaled pane, already zoomed once to the given frame. */
+function zoomOverAutoScaledPane(frame: ChartZoomFrame): ZoomedPaneHarness {
+  const series = new FakeSeries(true);
+  const harness = zoomOver(() => series);
+  harness.zoom.zoomTo(frame);
+  return { ...harness, series };
 }
 
 /** Proves the pane's price scale stayed as it was, with no write reported to it. */
@@ -138,10 +161,8 @@ test('a frame exactly two slots wide keeps its edges', () => {
 });
 
 test('two zooms step back through both views, most recent first', () => {
-  const series = new FakeSeries(true);
-  const { viewport, zoom } = zoomOver(() => series);
+  const { viewport, zoom } = zoomOverAutoScaledPane(STANDARD_ZOOM_FRAME);
 
-  zoom.zoomTo({ paneId: null, fromSlot: 4, toSlot: 14, fromPrice: 100, toPrice: 120 });
   zoom.zoomTo({ paneId: null, fromSlot: 6, toSlot: 10, fromPrice: 105, toPrice: 115 });
   expect(zoom.canZoomOut()).toBe(true);
 
@@ -213,10 +234,8 @@ test('a pane that is gone gets only its time back', () => {
 });
 
 test('clear forgets the steps so nothing is put back', () => {
-  const series = new FakeSeries(true);
-  const { viewport, zoom } = zoomOver(() => series);
+  const { series, viewport, zoom } = zoomOverAutoScaledPane(STANDARD_ZOOM_FRAME);
 
-  zoom.zoomTo({ paneId: null, fromSlot: 4, toSlot: 14, fromPrice: 100, toPrice: 120 });
   zoom.clear();
   expect(zoom.canZoomOut()).toBe(false);
 

@@ -4,7 +4,13 @@ import {
   DEFAULT_TIMEFRAME_VISIBILITY,
   type DrawingTimeframeVisibility,
 } from '../src/features/chart/engine/drawings/timeframeVisibility';
-import { SMA_9_CLOSE, indicatorRows, openObjectTree, openSmaSettingsDialog } from './helpers/indicatorObjectTree';
+import {
+  SMA_9_CLOSE,
+  confirmSettingsDialog,
+  indicatorRows,
+  openObjectTree,
+  openSmaSettingsDialog,
+} from './helpers/indicatorObjectTree';
 import { attachedIndicators } from './helpers/indicatorsDialog';
 import { failOnPageNoise } from './helpers/pageNoise';
 import { latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
@@ -65,9 +71,8 @@ test('unchecking Minutes in the Visibility tab detaches the indicator on M5 and 
   await dialog.getByRole('tab', { name: VISIBILITY_TAB, exact: true }).click();
   const minutesGroup = dialog.getByRole('group', { name: MINUTES_SWITCH });
   await minutesGroup.getByRole('checkbox', { name: MINUTES_SWITCH }).uncheck();
-  await dialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await confirmSettingsDialog(dialog);
 
-  await expect(dialog).toBeHidden();
   await expect.poll(async () => (await attachedIndicators(page)).length).toBe(0);
   await expect.poll(async () => savedMinutesShown(page)).toBe(false);
 });

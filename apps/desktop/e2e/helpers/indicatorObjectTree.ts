@@ -110,3 +110,9 @@ export async function openSmaSettingsDialog(page: Page): Promise<Locator> {
   await expect(dialog).toBeVisible();
   return dialog;
 }
+
+/** Saves a settings dialog with its OK button and waits for it to close. */
+export async function confirmSettingsDialog(dialog: Locator): Promise<void> {
+  await dialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}

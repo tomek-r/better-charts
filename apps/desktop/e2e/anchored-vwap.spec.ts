@@ -17,15 +17,21 @@ import type { GeometricDrawingContext } from '../src/features/tools/geometry/poi
 import { SOURCE_INPUT } from '../src/features/indicators/indicatorInputs';
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
 import { MS_PER_SECOND } from '../src/shared/time/units';
-import { createBarToolSession, paneSeriesOf, placeDrawingOnSlots } from './helpers/barToolSession';
+import {
+  SERIES_BAR_SECONDS,
+  SERIES_FIRST_BAR_SECONDS,
+  createBarToolSession,
+  paneSeriesOf,
+  placeDrawingOnSlots,
+} from './helpers/barToolSession';
 import { createPreviewToolHost, expectEachPluginBuildsItsTool } from './helpers/fakeToolHost';
 import {
   PANE_HEIGHT_PX,
+  PANE_PRICE_AXIS,
   SLOT_WIDTH_PX,
   recordingCanvas,
   type PaintedPath,
   type PaneBar,
-  type PanePriceAxis,
   type PaneSeries,
   type RecordedPaint,
 } from './helpers/positionPane';
@@ -36,15 +42,7 @@ import {
  * check drives the tool, its paint or its pure geometry.
  */
 
-/** The pane's price mapping: prices span 0 to 400, so a price sits that many pixels above its bottom edge. */
-const PANE_PRICE_AXIS: PanePriceAxis = {
-  priceToY: (price: number) => PANE_HEIGHT_PX - price,
-  yToPrice: (y: number) => PANE_HEIGHT_PX - y,
-};
-
-/** The first bar's instant, the bar length of the test's series, and how far a bar reaches past its price. */
-const FIRST_BAR_SECONDS = 1_700_000_000;
-const BAR_SECONDS = 60;
+/** How far a bar of the test's series reaches past its price. */
 const SOURCE_SPREAD = 2;
 
 /** How many closed bars a long history holds: enough that re-summing all of them at a paint would show. */
@@ -73,7 +71,7 @@ interface PlacedVwap {
 
 /** The instant the bar at a slot of the test's series prints at, in whole milliseconds. */
 function barTimeMs(slot: number): number {
-  return (FIRST_BAR_SECONDS + slot * BAR_SECONDS) * MS_PER_SECOND;
+  return (SERIES_FIRST_BAR_SECONDS + slot * SERIES_BAR_SECONDS) * MS_PER_SECOND;
 }
 
 /** The one anchor of an anchored VWAP placed on the bar at a slot. */
@@ -89,7 +87,7 @@ function paneY(price: number): number {
 /** One bar of the test's series at a bar slot: its (H+L+C)/3 is the price it is given. */
 function barAt(slot: number, price: number, volume: number): PaneBar {
   return {
-    time: FIRST_BAR_SECONDS + slot * BAR_SECONDS,
+    time: SERIES_FIRST_BAR_SECONDS + slot * SERIES_BAR_SECONDS,
     open: price,
     high: price + SOURCE_SPREAD,
     low: price - SOURCE_SPREAD,
@@ -111,7 +109,7 @@ function countedBarAt(slot: number, price: number, volumeReadSlots: number[]): P
 
 /** A chart series of the test's bars, a bar length apart from its first bar's instant. */
 function seriesOf(bars: readonly PaneBar[]): PaneSeries {
-  return paneSeriesOf(bars, BAR_SECONDS);
+  return paneSeriesOf(bars, SERIES_BAR_SECONDS);
 }
 
 /** A chart host over a series: the pane's bar and price mapping, and callbacks none of these checks read. */

@@ -257,6 +257,16 @@ function expectStillWaiting(rig: RuntimeRig, symbol: string): void {
   expect(market.historyUnavailable, 'no-data notice').toBeUndefined();
 }
 
+/** The bridge reports that the EURUSD M1 pick could only be served by the chart's GER40. */
+function reportFallbackToChartSymbol(rig: RuntimeRig): void {
+  rig.runtime.onSelectionFallback({ payload: { symbol: 'EURUSD', timeframe: 'M1', shownSymbol: 'GER40' } });
+}
+
+/** A fallback tells the user why the symbol on screen is not the one they picked. */
+function expectFallbackNotice(rig: RuntimeRig): void {
+  expect(rig.stores.market.getState().chartError, 'chart error').toBe(FALLBACK_NOTICE);
+}
+
 const HISTORY_FAILURE_CASES: readonly {
   name: string;
   kind: Mt5HistoryError['kind'];
@@ -413,9 +423,9 @@ test('a fallback to the chart symbol explains the substitution and drops the tic
   const rig = createRig();
   owedTickPick(rig);
 
-  rig.runtime.onSelectionFallback({ payload: { symbol: 'EURUSD', timeframe: 'M1', shownSymbol: 'GER40' } });
+  reportFallbackToChartSymbol(rig);
+  expectFallbackNotice(rig);
 
-  expect(rig.stores.market.getState().chartError, 'chart error').toBe(FALLBACK_NOTICE);
   expect(rig.session.requestedTickIntervalRef.current, 'owed tick interval').toBeNull();
   expectPickDropped(rig);
 });
@@ -425,9 +435,9 @@ test('a fallback while no tick interval is owed leaves the pending pick waiting'
   showSelection(rig, 'EURUSD', 'M1');
   beginPick(rig, 'EURUSD');
 
-  rig.runtime.onSelectionFallback({ payload: { symbol: 'EURUSD', timeframe: 'M1', shownSymbol: 'GER40' } });
+  reportFallbackToChartSymbol(rig);
+  expectFallbackNotice(rig);
 
-  expect(rig.stores.market.getState().chartError, 'chart error').toBe(FALLBACK_NOTICE);
   expect(rig.session.targetSymbol.current, 'pending pick').toBe('EURUSD');
   expect(rig.stores.market.getState().symbolLoading, 'symbol loading').toBe(true);
 });
@@ -438,7 +448,7 @@ test('a fallback of another symbol leaves the tick interval owed for the picked 
   beginPick(rig, 'GBPUSD');
   rig.session.requestedTickIntervalRef.current = 'T10';
 
-  rig.runtime.onSelectionFallback({ payload: { symbol: 'EURUSD', timeframe: 'M1', shownSymbol: 'GER40' } });
+  reportFallbackToChartSymbol(rig);
 
   expect(rig.session.requestedTickIntervalRef.current, 'owed tick interval').toBe('T10');
   expect(rig.session.targetSymbol.current, 'pending pick').toBe('GBPUSD');
@@ -450,7 +460,7 @@ for (const scenario of SILENT_RUN_CASES) {
     const rig = createRig({ disposed: scenario.disposed, bridgeState: scenario.bridgeState });
     owedTickPick(rig);
 
-    rig.runtime.onSelectionFallback({ payload: { symbol: 'EURUSD', timeframe: 'M1', shownSymbol: 'GER40' } });
+    reportFallbackToChartSymbol(rig);
 
     expect(rig.stores.market.getState().chartError, 'chart error').toBeUndefined();
     expect(rig.session.requestedTickIntervalRef.current, 'owed tick interval').toBe('T10');

@@ -52,6 +52,19 @@ export async function chooseSearchResult(dialog: Locator, symbol: string): Promi
   await dialog.locator('.search-result-row').filter({ hasText: symbol }).getByRole('button').first().click();
 }
 
+/**
+ * Types `symbol` into the header search, waits until the stub's live results leave exactly one
+ * row for it and picks that row. Returns the dialog, so each caller keeps its own expectation
+ * about what the pick left on screen.
+ */
+export async function searchAndPickSymbol(page: Page, symbol: string): Promise<Locator> {
+  const { dialog, input } = await openSymbolSearch(page);
+  await input.fill(symbol);
+  await expect(dialog.locator('.search-result-row')).toHaveCount(1);
+  await chooseSearchResult(dialog, symbol);
+  return dialog;
+}
+
 /** Enables a ticket exit, switches its input to price mode and enters `price`. */
 export async function fillExitPrice(page: Page, label: 'Take profit' | 'Stop loss', price: string): Promise<void> {
   await page.getByLabel(`${label} enabled`).check();

@@ -53,6 +53,17 @@ async function openCustomIntervalMenu(
   return collected;
 }
 
+/** Types `text`, submits it, and expects the menu to refuse it inline without reading any history. */
+async function submitRefusedInterval(page: Page, text: string, readsBefore: number) {
+  const input = intervalInput(page);
+  const alert = intervalMenu(page).getByRole('alert');
+  await input.fill(text);
+  await input.press('Enter');
+  await expect(alert).toHaveText(INTERVAL_NOT_SERVED_MESSAGE);
+  await expect(intervalMenu(page)).toBeVisible();
+  expect((await historyReads(page)).length).toBe(readsBefore);
+}
+
 /** Storage as `loadCustomIntervals` reads it, holding `raw`. */
 const storageOf = (raw: string | null): Pick<Storage, 'getItem'> => ({ getItem: () => raw });
 
@@ -153,27 +164,14 @@ test('an interval the bridge cannot draw is refused inline, not requested', asyn
     responses: { get_bridge_status: { state: 'connected', supportedTimeframes: ['M5', 'H1'] } },
   });
   const input = intervalInput(page);
-  const alert = intervalMenu(page).getByRole('alert');
   const readsBefore = (await historyReads(page)).length;
 
-  await input.fill('7');
-
-  await input.press('Enter');
-
   // Seven minutes is aggregated from minute candles, and this handshake advertises none.
-  await expect(alert).toHaveText(INTERVAL_NOT_SERVED_MESSAGE);
-  await expect(intervalMenu(page)).toBeVisible();
-  expect((await historyReads(page)).length).toBe(readsBefore);
-
-  await input.fill('H8');
-
-  await input.press('Enter');
+  await submitRefusedInterval(page, '7', readsBefore);
 
   // Eight hours is a native code the handshake does not advertise, so neither it nor the M1 that
   // seven minutes would need was ever asked for: a refused interval adds no history read.
-  await expect(alert).toHaveText(INTERVAL_NOT_SERVED_MESSAGE);
-  await expect(intervalMenu(page)).toBeVisible();
-  expect((await historyReads(page)).length).toBe(readsBefore);
+  await submitRefusedInterval(page, 'H8', readsBefore);
 
   await input.fill('1h');
 

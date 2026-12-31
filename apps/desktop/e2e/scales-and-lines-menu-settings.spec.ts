@@ -3,7 +3,7 @@ import { assembleGlyphRows, observeFillText, type AxisPaint } from './helpers/ca
 import { openChartMenu } from './helpers/chartMenu';
 import { chartScalesState } from './helpers/chartScalesState';
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
-import { libraryPriceScale } from './helpers/libraryPriceScale';
+import { hoverPriceAxis, libraryPriceScale } from './helpers/libraryPriceScale';
 import { openChart } from './helpers/openChart';
 import { savedOverrides } from './helpers/savedOverrides';
 import {
@@ -42,12 +42,6 @@ async function scaleShape(page: Page) {
     priceScaleMode: state.priceScaleMode,
     symbolNameLabel: state.symbolNameLabelVisible,
   };
-}
-
-/** Moves the pointer onto the right price axis, which reveals the A and L row. */
-async function hoverPriceAxis(page: Page): Promise<void> {
-  const host = (await page.locator('.chart-host').boundingBox())!;
-  await page.mouse.move(host.x + host.width - 20, host.y + host.height / 2);
 }
 
 /** Opens the chart menu and clicks the view command it offers. */

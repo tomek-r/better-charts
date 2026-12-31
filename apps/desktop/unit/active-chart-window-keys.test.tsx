@@ -278,6 +278,19 @@ async function renderWindowKeys(setup: WindowSetup = {}): Promise<WindowRig> {
   return { resets, connection: session.stores.connection, chart: workspace.chart };
 }
 
+/**
+ * Mounts the window on an open chart and presses its reset shortcut, which the window must answer by
+ * consuming the press and resetting the chart view once.
+ */
+async function pressResetShortcutOnOpenChart(): Promise<WindowRig> {
+  const rig = await renderWindowKeys({ platform: 'linux', chartOpen: true });
+  const press = pressKey(window, { code: 'KeyR', ctrlKey: true });
+
+  expect(press.defaultPrevented).toBe(true);
+  expect(rig.resets.count).toBe(1);
+  return rig;
+}
+
 test('a protocol error nothing else explains is raised as the one toast of the window', async () => {
   await renderWindowKeys({ platform: 'linux', status: PROTOCOL_ERROR });
 
@@ -343,9 +356,7 @@ test('the reset shortcut of a window with no chart controller is consumed and ra
 });
 
 test('a window that unmounts stops answering the keyboard', async () => {
-  const rig = await renderWindowKeys({ platform: 'linux', chartOpen: true });
-  expect(pressKey(window, { code: 'KeyR', ctrlKey: true }).defaultPrevented).toBe(true);
-  expect(rig.resets.count).toBe(1);
+  const rig = await pressResetShortcutOnOpenChart();
 
   cleanup();
 
@@ -355,9 +366,7 @@ test('a window that unmounts stops answering the keyboard', async () => {
 });
 
 test('a platform the settings save while the window is mounted moves its reset shortcut with it', async () => {
-  const rig = await renderWindowKeys({ platform: 'linux', chartOpen: true });
-  expect(pressKey(window, { code: 'KeyR', ctrlKey: true }).defaultPrevented).toBe(true);
-  expect(rig.resets.count).toBe(1);
+  const rig = await pressResetShortcutOnOpenChart();
 
   fireEvent.click(screen.getByRole('button', { name: SWITCH_PLATFORM_LABEL }));
 

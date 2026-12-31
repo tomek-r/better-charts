@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { openChart } from './helpers/openChart';
 import { eurusd, openRangeChart, RANGE_LABEL, SMALL_FEED } from './helpers/rangeChart';
+import { RecordingSeriesSource } from './helpers/recordingSeriesSource';
 import { chartBars, chooseTypedInterval, invocationsOf } from './helpers/tickChartPage';
 import {
   STUB_NOW,
@@ -15,7 +16,6 @@ import type { Candle } from '../src/shared/bridge/types';
 import type {
   IndicatorSeriesAnswer,
   IndicatorSeriesQuery,
-  IndicatorSeriesSource,
 } from '../src/features/chart/engine/indicators/indicatorSeriesSource';
 import { brokerDayStartSeconds, formatPriceChange } from '../src/features/chart/engine/legend/legendValues';
 import { PreviousDailyClose } from '../src/features/chart/engine/legend/previousDailyClose';
@@ -73,19 +73,12 @@ function dailyCandle(timeMs: number, close: string, overrides: Partial<Candle> =
 }
 
 /**
- * A source that records every query and hands an answer to the listener of the key it was asked under.
- * The listener outlives its unsubscribe, so a test can deliver an answer the host had already queued.
+ * A source that hands an answer to the listener of the key it was asked under. The listener outlives its
+ * unsubscribe, so a test can deliver an answer the host had already queued.
  */
-class FakeSeriesSource implements IndicatorSeriesSource {
-  readonly queries: IndicatorSeriesQuery[] = [];
-  private readonly listeners = new Map<string, (answer: IndicatorSeriesAnswer) => void>();
-
-  request(query: IndicatorSeriesQuery): void {
-    this.queries.push(query);
-  }
-
-  subscribe(key: string, listener: (answer: IndicatorSeriesAnswer) => void): () => void {
-    this.listeners.set(key, listener);
+class FakeSeriesSource extends RecordingSeriesSource {
+  override subscribe(key: string, listener: (answer: IndicatorSeriesAnswer) => void): () => void {
+    super.subscribe(key, listener);
     return () => undefined;
   }
 

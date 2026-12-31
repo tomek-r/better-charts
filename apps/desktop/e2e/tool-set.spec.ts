@@ -508,6 +508,14 @@ function harnessWithDraftAndShown(): { harness: Harness; draft: string; kept: st
   return { harness, draft, kept };
 }
 
+/**
+ * Asserts that dropping the empty draft leaves tool "a" with the drawing with text alone, reported once.
+ */
+function expectEmptyDraftDropped(harness: Harness, kept: string): void {
+  expect(harness.drawings.get('a')?.drawingIds()).toEqual([kept]);
+  expect(harness.reports.drawingsChanged).toBe(1);
+}
+
 test('an empty drawing is not exported and is exported once it has text', () => {
   const harness = buildToolSet({ toolIds: ['a'], isEmptyDrawing: isEmptyPeriod });
   const draft = seedDrawing(harness, 'a', 5, { period: EMPTY_PERIOD });
@@ -530,8 +538,7 @@ test('selecting another drawing removes an empty one and keeps one with text', (
   harness.tools.selectDrawing('a', kept);
 
   expect(harness.tools.selectedDrawing()).toEqual(selectionOf('a', kept, false, true));
-  expect(harness.drawings.get('a')?.drawingIds()).toEqual([kept]);
-  expect(harness.reports.drawingsChanged).toBe(1);
+  expectEmptyDraftDropped(harness, kept);
 });
 
 test('clearing the selection removes an empty one and keeps one with text', () => {
@@ -541,8 +548,7 @@ test('clearing the selection removes an empty one and keeps one with text', () =
   harness.tools.clearSelection();
 
   expect(harness.tools.selectedDrawing()).toBeNull();
-  expect(harness.drawings.get('a')?.drawingIds()).toEqual([kept]);
-  expect(harness.reports.drawingsChanged).toBe(1);
+  expectEmptyDraftDropped(harness, kept);
 });
 
 test('dropping an empty drawing removes it and keeps one with text', () => {
@@ -552,8 +558,7 @@ test('dropping an empty drawing removes it and keeps one with text', () => {
   expect(harness.tools.dropDrawingIfEmpty('a', 'missing')).toBe(false);
   expect(harness.tools.dropDrawingIfEmpty('a', draft)).toBe(true);
 
-  expect(harness.drawings.get('a')?.drawingIds()).toEqual([kept]);
-  expect(harness.reports.drawingsChanged).toBe(1);
+  expectEmptyDraftDropped(harness, kept);
 });
 
 test('deleting the selected empty drawing removes it once and reports the change once', () => {
@@ -563,8 +568,7 @@ test('deleting the selected empty drawing removes it once and reports the change
   expect(harness.tools.deleteDrawing('a', draft)).toBe(true);
 
   expect(harness.tools.selectedDrawing()).toBeNull();
-  expect(harness.drawings.get('a')?.drawingIds()).toEqual([kept]);
-  expect(harness.reports.drawingsChanged).toBe(1);
+  expectEmptyDraftDropped(harness, kept);
 });
 
 test('selecting a drawing of another tool by id selects and highlights it', () => {
@@ -1026,10 +1030,19 @@ const SHOWN_ON_SHORT_MINUTES_ONLY: DrawingTimeframeVisibility = {
   minutes: { shown: true, from: 1, to: 3 },
 };
 
-test('a drawing the current timeframe hides is not painted and is not hit', () => {
+/**
+ * A harness of tool "a" holding one drawing with the short-minutes visibility, which the timeframe the harness
+ * starts on hides.
+ */
+function harnessWithTimeframeVisibility(): { harness: Harness; drawingId: string } {
   const harness = buildToolSet({ toolIds: ['a'] });
   const drawingId = seedDrawing(harness, 'a', 5);
   harness.tools.setDrawingTimeframeVisibility('a', drawingId, SHOWN_ON_SHORT_MINUTES_ONLY);
+  return { harness, drawingId };
+}
+
+test('a drawing the current timeframe hides is not painted and is not hit', () => {
+  const { harness, drawingId } = harnessWithTimeframeVisibility();
   harness.log.length = 0;
 
   harness.tools.paintDrawingRefs(drawingTarget(createStateContext()), [{ toolId: 'a', drawingId }]);
@@ -1042,9 +1055,7 @@ test('a drawing the current timeframe hides is not painted and is not hit', () =
 });
 
 test('a drawing is painted and hit again on a timeframe its setting shows', () => {
-  const harness = buildToolSet({ toolIds: ['a'] });
-  const drawingId = seedDrawing(harness, 'a', 5);
-  harness.tools.setDrawingTimeframeVisibility('a', drawingId, SHOWN_ON_SHORT_MINUTES_ONLY);
+  const { harness, drawingId } = harnessWithTimeframeVisibility();
   harness.barSeries.timeframe = 'M1';
   harness.log.length = 0;
 
@@ -1056,9 +1067,7 @@ test('a drawing is painted and hit again on a timeframe its setting shows', () =
 });
 
 test('the selection drops when a timeframe switch hides the selected drawing, not on a live bar', () => {
-  const harness = buildToolSet({ toolIds: ['a'] });
-  const drawingId = seedDrawing(harness, 'a', 5);
-  harness.tools.setDrawingTimeframeVisibility('a', drawingId, SHOWN_ON_SHORT_MINUTES_ONLY);
+  const { harness, drawingId } = harnessWithTimeframeVisibility();
   harness.barSeries.timeframe = 'M1';
   harness.tools.pointerDown(5, 1);
   harness.tools.barsChanged();
@@ -1071,9 +1080,7 @@ test('the selection drops when a timeframe switch hides the selected drawing, no
 });
 
 test('the object tree can select a drawing the timeframe hides, and live bars keep it selected', () => {
-  const harness = buildToolSet({ toolIds: ['a'] });
-  const drawingId = seedDrawing(harness, 'a', 5);
-  harness.tools.setDrawingTimeframeVisibility('a', drawingId, SHOWN_ON_SHORT_MINUTES_ONLY);
+  const { harness, drawingId } = harnessWithTimeframeVisibility();
 
   harness.tools.selectDrawing('a', drawingId);
   harness.tools.barsChanged();

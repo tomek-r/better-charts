@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
 import { settingStyleKey } from '../src/features/chart/engine/settings/settingStyles';
-import { clipRayToRect } from '../src/features/tools/fibonacci/fibFanGeometry';
 import {
   PITCHFAN_LEVEL_STYLES,
   pitchfanLayoutOf,
@@ -13,7 +12,7 @@ import {
 } from '../src/features/tools/fibonacci/pitchfanPlugin';
 import { pointInPolygon, type PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
-import { dragAnchorTo, hitsAt, placeDrawing, shownRatios } from './helpers/toolPreview';
+import { dragAnchorTo, expectDrawnRays, hitsAt, placeDrawing, shownRatios } from './helpers/toolPreview';
 
 /**
  * The pitchfan: the median ray from A through the middle of B and C with the segment B to C beside it, the
@@ -51,16 +50,16 @@ const POINTS: PitchfanPoints = {
 interface ExpectedRay {
   readonly through: PanePoint;
   readonly color: string;
-  readonly endX: number;
+  readonly end: PanePoint;
 }
 
 /** The five rays the default pitchfan draws, in the order the drawing lists them: median, plus, minus. */
 const DEFAULT_RAYS: readonly ExpectedRay[] = [
-  { through: { x: 80, y: 175 }, color: '#f23645', endX: 260 },
-  { through: { x: 90, y: 162.5 }, color: '#00bcd4', endX: 356 },
-  { through: { x: 100, y: 150 }, color: '#2962ff', endX: 500 },
-  { through: { x: 70, y: 187.5 }, color: '#00bcd4', endX: 191.4286 },
-  { through: { x: 60, y: 200 }, color: '#2962ff', endX: 140 },
+  { through: { x: 80, y: 175 }, color: '#f23645', end: { x: 260, y: PANE.height } },
+  { through: { x: 90, y: 162.5 }, color: '#00bcd4', end: { x: 356, y: PANE.height } },
+  { through: { x: 100, y: 150 }, color: '#2962ff', end: { x: 500, y: PANE.height } },
+  { through: { x: 70, y: 187.5 }, color: '#00bcd4', end: { x: 191.4286, y: PANE.height } },
+  { through: { x: 60, y: 200 }, color: '#2962ff', end: { x: 140, y: PANE.height } },
 ];
 
 /** The settings that show the 0.5 and 1 levels with their bands shaded. */
@@ -94,18 +93,9 @@ function placePitchfan(stored: StoredSettings) {
 
 test('the median ray runs from A through the middle of B and C and every level passes it half a step aside', () => {
   const layout = defaultLayout();
-  expect(layout.rays).toHaveLength(DEFAULT_RAYS.length);
+  expectDrawnRays(layout.rays, DEFAULT_RAYS, POINTS.pointA, PANE);
   DEFAULT_RAYS.forEach((expected, index) => {
-    const ray = layout.rays[index];
-    expect(ray.origin).toEqual(POINTS.pointA);
-    expect(ray.through).toEqual(expected.through);
-    expect(ray.color).toBe(expected.color);
-    expect(ray.stroke).toEqual({ width: 2, style: 'solid' });
-    const segment = clipRayToRect(ray.origin, ray.through, PANE);
-    expect(segment?.x1).toBeCloseTo(POINTS.pointA.x);
-    expect(segment?.y1).toBeCloseTo(POINTS.pointA.y);
-    expect(segment?.x2).toBeCloseTo(expected.endX, 3);
-    expect(segment?.y2).toBeCloseTo(PANE.height);
+    expect(layout.rays[index].through).toEqual(expected.through);
   });
   expect(layout.medianSegment).toEqual({ x1: 60, y1: 200, x2: 100, y2: 150 });
 });

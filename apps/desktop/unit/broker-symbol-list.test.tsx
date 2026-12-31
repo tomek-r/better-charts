@@ -3,6 +3,7 @@ import type { Event as TauriEvent, UnlistenFn } from '@tauri-apps/api/event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { brokerListsSymbol } from '../src/features/bridge/market/brokerSymbolList';
 import type { BrokerSymbol, SymbolSearchResult } from '../src/shared/bridge/types';
+import { createDeferred } from './helpers/deferred';
 import { createTauriHost, type TauriCall, type TauriHost } from './helpers/tauriHost';
 
 /** The symbol on screen and the other symbol the broker's search answers name. */
@@ -108,20 +109,6 @@ function installSearchInbox(): SearchInbox {
       }
     },
   };
-}
-
-/** A promise a case settles itself, so a listener can resolve after the lookup's timeout. */
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve(value: T): void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let settle: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((resolve) => {
-    settle = resolve;
-  });
-  return { promise, resolve: (value) => settle(value) };
 }
 
 /** What became of one lookup: the answers it gave, or the reasons it failed. */
@@ -345,7 +332,7 @@ test('an answered lookup leaves no timeout pending', async () => {
 
 test('a listener that arrives after the timeout is dropped without a request', async () => {
   vi.useFakeTimers();
-  const pendingListen = deferred<UnlistenFn>();
+  const pendingListen = createDeferred<UnlistenFn>();
   eventBus.listen.mockImplementationOnce(() => pendingListen.promise);
   const unlisten = vi.fn<UnlistenFn>();
 

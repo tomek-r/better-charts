@@ -73,6 +73,15 @@ function historyUndoneOnce(): { histories: ChartHistories; first: ChartHistorySt
   return { histories, first };
 }
 
+/** A history opened on the loaded state, plus the action state a test records on top of it. */
+function historyWithAction(): { histories: ChartHistories; loaded: ChartHistoryState; action: ChartHistoryState } {
+  const histories = new ChartHistories();
+  const loaded = historyState([drawing('drawing-a')], SETTINGS_SHOWN);
+  const action = historyState([drawing('drawing-b')], SETTINGS_SHOWN);
+  histories.open(SCOPE, loaded);
+  return { histories, loaded, action };
+}
+
 test('undo answers the state before the last action, redo the one after it, and steps() follows', () => {
   const histories = new ChartHistories();
   const loaded = historyState([drawing('drawing-a')], SETTINGS_SHOWN);
@@ -109,10 +118,7 @@ test('a new action after an undo drops the redo steps', () => {
 });
 
 test('recording a state equal to the present makes no step and tells no listener', () => {
-  const histories = new ChartHistories();
-  const loaded = historyState([drawing('drawing-a')], SETTINGS_SHOWN);
-  const action = historyState([drawing('drawing-b')], SETTINGS_SHOWN);
-  histories.open(SCOPE, loaded);
+  const { histories, loaded, action } = historyWithAction();
   let notifications = 0;
   histories.subscribe(() => {
     notifications += 1;
@@ -173,10 +179,7 @@ test('every one of 500 recorded steps can be undone', () => {
 });
 
 test('each scope keeps its own steps: opening a scope again with its present state restores them', () => {
-  const histories = new ChartHistories();
-  const loaded = historyState([drawing('drawing-a')], SETTINGS_SHOWN);
-  const action = historyState([drawing('drawing-b')], SETTINGS_SHOWN);
-  histories.open(SCOPE, loaded);
+  const { histories, loaded, action } = historyWithAction();
   histories.record(action);
 
   histories.open(OTHER_SCOPE, historyState([drawing('drawing-c')], SETTINGS_SHOWN));
