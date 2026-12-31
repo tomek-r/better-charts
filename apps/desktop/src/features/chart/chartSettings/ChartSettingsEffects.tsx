@@ -3,23 +3,20 @@ import { errorText } from '../../../shared/errorText';
 import { useFieldSetterSelector } from '../../../shared/store/fieldStore';
 import { useAppTheme } from '../../../shared/theme/appTheme';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
-import {
-  useBridgeChartState,
-  useBridgeConnectionSelector,
-  useBridgeMarketSelector,
-} from '../../bridge/bridgeSelectors';
+import { useBridgeChartState, useBridgeConnectionSelector } from '../../bridge/bridgeSelectors';
 import { useBridgeSessionHandles } from '../../bridge/BridgeSessionProvider';
 import { useChartFootprint } from '../../footprint/useChartFootprint';
 import { useChartResources } from '../ChartWorkspaceProvider';
 import { chartScopeKey, useChartScope } from '../useChartScope';
 import { barStyleAppearanceOf, volumeFootprintAppearance } from './barStyleAppearanceSetting';
 import { chartAppearanceOf } from './canvasAppearanceSetting';
-import { candlesFollowLast, priceBasisOf } from './chartPrice';
+import { priceBasisOf } from './chartPrice';
 import { useChartSettings } from './ChartSettingsProvider';
 import { loadedSettings, rethemeSettings, type ChartSettingsRecord } from './chartSettingsRecord';
 import { scalesAppearanceOf } from './scalesAppearanceSetting';
 import { statusLineAppearanceOf } from './statusLineAppearanceSetting';
 import { tradingDisplayOptionsOf } from './tradingAppearanceSetting';
+import { useCandlesFollowLast } from './useCandlesFollowLast';
 import { usePriceScaleModeRequests } from './usePriceScaleModeRequests';
 
 /**
@@ -39,10 +36,7 @@ export function ChartSettingsEffects({ record }: { record: ChartSettingsRecord }
   const setState = useFieldSetterSelector(fieldStore, ({ setState: writeState }) => writeState);
   const { resolved: resolvedTheme } = useAppTheme();
   const prevThemeRef = useRef(resolvedTheme);
-  const symbolPriceBasis = useBridgeMarketSelector(({ instrument }) =>
-    instrument?.symbol === symbol ? instrument?.priceBasis : undefined,
-  );
-  const followsLast = candlesFollowLast(settings.chartPrice, timeframe, symbolPriceBasis);
+  const followsLast = useCandlesFollowLast();
 
   // Re-resolve un-overridden chart defaults and repaint canvas overlays when the resolved app theme changes.
   useEffect(() => {

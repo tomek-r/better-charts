@@ -1,10 +1,12 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { IndicatorTick } from '../src/shared/bridge/types';
 import { darkPalette, palette } from '../src/shared/theme/palette';
 import { MS_PER_SECOND } from '../src/shared/time/units';
+import { openScalesAndLinesMenu } from './helpers/chartMenu';
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { openChart } from './helpers/openChart';
 import { EURUSD_CHART } from './helpers/savedIndicators';
+import { savedOverrides } from './helpers/savedOverrides';
 import { chartBars, chooseInterval, tickAt } from './helpers/tickChartPage';
 import {
   STUB_NOW,
@@ -35,6 +37,10 @@ interface ChartOverrides {
 const FEED_TICK_COUNT = 20;
 /** The ticks one bar of the interval the feed case switches to groups. */
 const TICKS_PER_BAR = 10;
+/** The row of the Scales and lines menu the Lines submenu hangs from. */
+const LINES_ROW_LABEL = 'Lines';
+/** The box the Lines submenu offers the last price line beside the quote's own lines. */
+const LAST_PRICE_BOX_LABEL = 'Last price line';
 
 /** The price of one tick of the feed, a step above the one before it. */
 function feedPriceOf(index: number): string {
@@ -60,6 +66,15 @@ async function bidAskLinesVisible(page: Page): Promise<boolean> {
 /** Waits until the last price line is on (or off) the chart. */
 async function expectLastPriceVisible(page: Page, visible: boolean): Promise<void> {
   await expect.poll(async () => (await lastPriceDrawn(page)).visible).toBe(visible);
+}
+
+/** Opens the Lines submenu of the chart's Scales and lines menu, and returns its last price box. */
+async function openLastPriceBox(page: Page): Promise<Locator> {
+  const menu = await openScalesAndLinesMenu(page);
+  await menu.getByRole('menuitem', { name: LINES_ROW_LABEL }).click();
+  const submenu = page.getByRole('menu', { name: LINES_ROW_LABEL, exact: true });
+  await expect(submenu).toBeVisible();
+  return submenu.getByRole('menuitemcheckbox', { name: LAST_PRICE_BOX_LABEL });
 }
 
 /**
@@ -179,5 +194,39 @@ test('choosing Hidden removes the last price colour row and OK keeps the last pr
   await dialog.getByRole('button', { name: 'OK' }).click();
   await expect(dialog).toHaveCount(0);
   await expectLastPriceVisible(page, false);
+  expectNoErrors(collected);
+});
+
+test('the Lines submenu turns the last price on and off for a symbol charted by the bid', async ({ page }) => {
+  const collected = await openLastPricePage(page, 'bid');
+
+  const box = await openLastPriceBox(page);
+  await expect(box).toHaveAttribute('aria-checked', 'false');
+  await expectLastPriceVisible(page, false);
+
+  await box.click();
+  await expectLastPriceVisible(page, true);
+
+  const reopenedBox = await openLastPriceBox(page);
+  await expect(reopenedBox).toHaveAttribute('aria-checked', 'true');
+  await reopenedBox.click();
+  await expectLastPriceVisible(page, false);
+  expectNoErrors(collected);
+});
+
+test('the Lines submenu shows the last price as on where Follow MT5 draws it', async ({ page }) => {
+  const collected = await openLastPricePage(page, 'last');
+  await expectLastPriceVisible(page, true);
+
+  const box = await openLastPriceBox(page);
+  await expect(box).toHaveAttribute('aria-checked', 'true');
+  await box.click();
+  await expectLastPriceVisible(page, false);
+
+  const reopenedBox = await openLastPriceBox(page);
+  await reopenedBox.click();
+  await expectLastPriceVisible(page, true);
+  const saved = await savedOverrides(page);
+  expect(saved[saved.length - 1]).toEqual({});
   expectNoErrors(collected);
 });

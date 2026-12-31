@@ -1,8 +1,10 @@
 import type { QuoteSide } from './drawnQuote';
 
 /**
- * Vertical placement of the price-axis tag stack: Ask, Bid, the countdown directly
- * under the Bid, and the chart's symbol under the countdown.
+ * Vertical placement of the price-axis tag stack: the Ask, the Bid and the Last Price, the
+ * countdown one whole box under the lowest price tag drawn on the pane, and the chart's symbol
+ * one whole box under the countdown. The anchor tag keeps its own price while the other price
+ * tags stack around it, and a tag whose box leaves the pane takes no room in the countdown's place.
  *
  * Both primitives paint their own box, so each used to round its own centre. A
  * fractional spacing next to a whole-pixel box height left a one pixel gap or
@@ -26,45 +28,19 @@ export interface TagStackTops {
   ask: number;
   bid: number;
   countdown: number;
-  /** The symbol name tag, one whole box under the countdown; NaN while there is no Bid to follow. */
+  /** The symbol name tag, one whole box under the countdown; NaN while there is no anchor box to follow. */
   symbol: number;
 }
 
-/**
- * Tops of the four tags from the axis coordinates of the Ask and Bid prices.
- * A tag stays on its own price unless it would overlap its neighbour; tags that
- * touch share one edge, so they are flush at any price and any pixel ratio.
- */
-export function tagStackTops(askY: number | null, bidY: number | null, height: number): TagStackTops {
-  const half = height / 2;
-  const tops: TagStackTops = { ask: NaN, bid: NaN, countdown: NaN, symbol: NaN };
-  if (bidY === null) {
-    if (askY !== null) {
-      tops.ask = Math.round(askY - half);
-    }
-    return tops;
-  }
-  if (askY === null) {
-    tops.bid = Math.round(bidY - half);
-  } else {
-    const gap = bidY - askY;
-    const offset = priceTagOffset(gap, height);
-    tops.ask = Math.round(askY - offset - half);
-    // Ask above Bid and within one tag height: the pair is restacked outwards, so
-    // the Bid box starts where the Ask box ends.
-    tops.bid = gap >= 0 && gap <= height ? tops.ask + height : Math.round(bidY + offset - half);
-  }
-  tops.countdown = tops.bid + height;
-  tops.symbol = tops.countdown + height;
-  return tops;
-}
-
-/** Axis coordinates of the three quote prices, and which of the Bid and the Last Price the countdown sits under. */
+/** Axis coordinates of the three quote prices, the tag that keeps its own price, and the pane height. */
 export interface QuoteTagCentres {
   readonly askY: number | null;
   readonly bidY: number | null;
   readonly lastY: number | null;
-  readonly countdownUnder: QuoteSide;
+  /** Which of the Bid and the Last Price keeps its own price while the other tags stack around it. */
+  readonly anchorSide: QuoteSide;
+  /** Height of the pane in CSS pixels, so a tag whose box leaves it takes no room in its stack. */
+  readonly paneHeight: number;
 }
 
 /** Tops of the quote's price tags, the countdown and the symbol, with the Last Price tag among them. */
@@ -88,32 +64,43 @@ interface PriceTagTops {
   last: number;
 }
 
+/** Whole-pixel tops of the Ask and the Bid boxes when they are stacked as a pair. */
+interface PairTops {
+  readonly ask: number;
+  readonly bid: number;
+}
+
+/** The price tags' tops and the anchor's top the countdown falls back to when no tag is on the pane. */
+interface PriceStack {
+  readonly tops: PriceTagTops;
+  readonly anchorTop: number;
+}
+
 /** Which of two tags sharing a coordinate ends up further out: the Last Price innermost, the Ask outermost. */
 const TAG_OUTER_ORDER: Readonly<Record<QuoteTag, number>> = { last: 0, bid: 1, ask: 2 };
 
 /**
  * Tops of the quote's tags from the axis coordinates of the Ask, the Bid and the Last Price.
  *
- * The tag the countdown hangs under — the Bid while it is drawn and asked for, otherwise the Last
- * Price — never moves: the newest candle ends on its price, so a box sliding off that price would
- * point at a price the market never traded. Its box stays on its price, the countdown hangs directly
- * under it, and every other tag is stacked flush against the box between it and the anchor.
+ * When a Last Price tag is drawn, the anchor tag — the Bid while it is drawn and asked for,
+ * otherwise the Last Price — keeps its own price: the newest candle ends on its price, so a box
+ * sliding off that price would point at a price the market never traded. Every other price tag is
+ * stacked flush against the boxes between it and the anchor. The countdown sits one whole box
+ * under the lowest price tag whose box centre is on the pane, or under the anchor's box when none
+ * is, and the symbol sits one whole box under the countdown.
+ *
+ * Without a Last Price the Ask and the Bid are stacked as a pair, and the countdown follows the
+ * lowest of their boxes on the pane.
  */
 export function quoteTagTops(centres: QuoteTagCentres, height: number): QuoteTagTops {
-  const lastY = centres.lastY;
-  if (lastY === null) {
-    return { ...tagStackTops(centres.askY, centres.bidY, height), last: NaN };
-  }
-  const anchor = quoteTagAnchor(centres, lastY);
-  const anchorTop = tagTopOn(anchor.y, height);
-  const countdown = anchorTop + height;
-  const tops = stackPriceTags(quoteTagsOnAxis(centres), anchor, anchorTop, height);
+  const { tops, anchorTop } = priceTopsOf(centres, height);
+  const countdown = countdownTop(tops, anchorTop, height, centres.paneHeight);
   return {
     ask: tops.ask,
     bid: tops.bid,
     last: tops.last,
     countdown,
-    symbol: symbolTagTop(countdown + height, tops, height),
+    symbol: countdown + height,
   };
 }
 
@@ -122,9 +109,21 @@ function tagTopOn(y: number, height: number): number {
   return Math.round(y - height / 2);
 }
 
-/** The tag the countdown hangs under: the Bid while it is drawn and asked for, otherwise the Last Price. */
+/** The prices' tops and the anchor box, using the pair stack while there is no Last Price tag. */
+function priceTopsOf(centres: QuoteTagCentres, height: number): PriceStack {
+  if (centres.lastY === null) {
+    const pair = pairPriceTops(centres.askY, centres.bidY, height);
+    return { tops: { ask: pair.ask, bid: pair.bid, last: NaN }, anchorTop: pair.bid };
+  }
+  const anchor = quoteTagAnchor(centres, centres.lastY);
+  const anchorTop = tagTopOn(anchor.y, height);
+  const tops = stackPriceTags(quoteTagsOnAxis(centres), anchor, anchorTop, height);
+  return { tops, anchorTop };
+}
+
+/** The tag that keeps its own price: the Bid while it is drawn and asked for, otherwise the Last Price. */
 function quoteTagAnchor(centres: QuoteTagCentres, lastY: number): LocatedTag {
-  if (centres.countdownUnder === 'bid' && centres.bidY !== null) {
+  if (centres.anchorSide === 'bid' && centres.bidY !== null) {
     return { tag: 'bid', y: centres.bidY };
   }
   return { tag: 'last', y: lastY };
@@ -179,8 +178,8 @@ function stackPriceTags(
     ceiling = Math.min(tagTopOn(tag.y, height), ceiling - height);
     tops[tag.tag] = ceiling;
   }
-  // The countdown box fills the space directly under the anchor, so nothing below it may enter that space.
-  let floor = anchorTop + 2 * height;
+  // Nothing below the anchor enters its box, so the next lower tag is flush with it.
+  let floor = anchorTop + height;
   for (const tag of others.filter((tag) => !sitsAboveAnchor(tag, anchor))) {
     floor = Math.max(tagTopOn(tag.y, height), floor);
     tops[tag.tag] = floor;
@@ -189,16 +188,47 @@ function stackPriceTags(
   return tops;
 }
 
-/** The symbol tag sits one box under the countdown, pushed down past every price tag it would overlap. */
-function symbolTagTop(underCountdown: number, priceTops: PriceTagTops, height: number): number {
-  const boxTops = [priceTops.ask, priceTops.bid, priceTops.last]
-    .filter(Number.isFinite)
-    .sort((first, second) => first - second);
-  let top = underCountdown;
-  for (const boxTop of boxTops) {
-    if (boxTop < top + height && boxTop + height > top) {
-      top = boxTop + height;
-    }
+/**
+ * Tops of the Ask and the Bid boxes from their axis coordinates. A tag stays on its own price
+ * unless it would overlap its neighbour; the upper one moves up and the lower one down by the
+ * same amount, touching, whichever side is on top.
+ */
+function pairPriceTops(askY: number | null, bidY: number | null, height: number): PairTops {
+  const half = height / 2;
+  if (askY === null || bidY === null) {
+    return {
+      ask: askY === null ? NaN : Math.round(askY - half),
+      bid: bidY === null ? NaN : Math.round(bidY - half),
+    };
   }
-  return top;
+  const gap = bidY - askY;
+  const offset = priceTagOffset(gap, height);
+  if (gap >= 0) {
+    const ask = Math.round(askY - offset - half);
+    const bid = gap <= height ? ask + height : Math.round(bidY + offset - half);
+    return { ask, bid };
+  }
+  const bid = Math.round(bidY - offset - half);
+  const ask = -gap <= height ? bid + height : Math.round(askY + offset - half);
+  return { ask, bid };
+}
+
+/** Whole-pixel top of the countdown box: one box under the lowest price tag on the pane, else under the anchor. */
+function countdownTop(priceTops: PriceTagTops, anchorTop: number, height: number, paneHeight: number): number {
+  if (!Number.isFinite(anchorTop)) {
+    return NaN;
+  }
+  const onPane = [priceTops.ask, priceTops.bid, priceTops.last].filter((top) =>
+    boxCentreOnPane(top, height, paneHeight),
+  );
+  if (onPane.length === 0) {
+    return anchorTop + height;
+  }
+  return Math.max(...onPane) + height;
+}
+
+/** Whether a box whose centre is `top + height / 2` lies on the pane. */
+function boxCentreOnPane(top: number, height: number, paneHeight: number): boolean {
+  const centre = top + height / 2;
+  return Number.isFinite(centre) && centre >= 0 && centre <= paneHeight;
 }

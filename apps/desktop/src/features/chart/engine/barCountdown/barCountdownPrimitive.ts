@@ -40,15 +40,15 @@ export function rangeLeftText(
 }
 
 /**
- * Counts the current bar down on the price axis, under the Bid tag, or under the last price tag when
- * the candles end on the last price.
+ * Counts the current bar down on the price axis, one whole tag height under the lowest drawn price
+ * tag. The anchor named by `anchorSide` keeps its own price while the other tags stack around it.
  *
  * The tag is painted on the transparent overlay axis canvas laid over the library's price axis, so a
  * label that changes every second never invalidates the chart. It is drawn here rather than as a
  * library axis label because the library sizes a label to its text and the chart font is
  * proportional, so the tag changed width as the digits changed. The tag sits one whole tag height
- * under the tag it hangs from, which `PriceAxisTagsPrimitive` places from the same whole-pixel stack,
- * and its digits are drawn in fixed cells (see `tagLayout`).
+ * under the lowest drawn price tag, which `PriceAxisTagsPrimitive` places from the same whole-pixel
+ * stack, and its digits are drawn in fixed cells (see `tagLayout`).
  * The primitive owns no DOM node and runs no per-frame loop of its own.
  *
  * The library has no per-second animation hook, so the overlay repaints only when something asks it
@@ -99,7 +99,7 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     next.anchorPrice = state.anchorPrice;
     next.askPrice = state.askPrice;
     next.lastPrice = state.lastPrice;
-    next.countdownUnder = state.countdownUnder;
+    next.anchorSide = state.anchorSide;
     next.connected = state.connected;
     next.suspended = state.suspended;
     next.newestBarTicks = state.newestBarTicks;
@@ -240,7 +240,7 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
     return this.countsDown() ? this.clock.text(symbol, barTimeSeconds, timeframe) : '';
   }
 
-  /** Centre of the tag's box, directly under the tag it hangs from. */
+  /** Centre of the tag's box, one whole box under the lowest drawn price tag. */
   private coordinate(): number {
     const height = priceTagHeight(this.labelFontSize());
     return quoteTagTops(this.tagCentres(), height).countdown + height / 2;
@@ -248,7 +248,7 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
 
   /**
    * Axis coordinates of the quote's three prices, the same centres the price tags take their tops
-   * from, so the countdown lands exactly under the tag it hangs from.
+   * from, so the countdown lands exactly under the lowest drawn price tag.
    */
   private tagCentres(): QuoteTagCentres {
     const { askPrice, anchorPrice, lastPrice } = this.state;
@@ -256,13 +256,14 @@ export class BarCountdownPrimitive extends ChartSeriesPrimitive {
       askY: this.coordinateOf(askPrice),
       bidY: this.coordinateOf(anchorPrice),
       lastY: this.coordinateOf(lastPrice),
-      countdownUnder: this.countdownUnder(),
+      anchorSide: this.anchorSide(),
+      paneHeight: this.paneHeight,
     };
   }
 
-  /** Which tag the countdown hangs under; the Bid until the owner says the last price. */
-  private countdownUnder(): QuoteSide {
-    return this.state.countdownUnder ?? 'bid';
+  /** Which price tag keeps its own price; the Bid until the owner says the last price. */
+  private anchorSide(): QuoteSide {
+    return this.state.anchorSide ?? 'bid';
   }
 
   /** Axis coordinate of a price, null while the price is missing or no series is attached. */

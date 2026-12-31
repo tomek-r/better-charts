@@ -15,6 +15,8 @@ const LAST = 11.125;
 /** The close the quote is moved onto: also exact in binary, so every shifted price is exact too. */
 const DRAWN_CLOSE = 10.5;
 const LAST_COLOR = '#3388ff';
+/** The appearance the tests give the Bid and Ask labels while they hide them. */
+const HIDDEN_PAIR_APPEARANCE = { mode: 'hidden', bid: '#dd4444', ask: '#22aa66' } as const;
 
 /** The overlay state of a chart with no draft, no position and no quote yet. */
 function emptyOverlayState(): ChartOverlayState {
@@ -34,8 +36,29 @@ interface QuoteRig {
   readonly paints: () => number;
 }
 
-/** Builds the rig: a fake price-line host, a fake tags primitive and an overlay paint counter. */
-function quoteRig(): QuoteRig {
+/** A quote's three prices; the last price is missing while the broker has sent none. */
+interface QuotePrices {
+  readonly ask: number;
+  readonly bid: number;
+  readonly last?: number;
+}
+
+/** The quote the tests hand in unless a case of their own asks for another. */
+const DEFAULT_QUOTE: QuotePrices = { ask: ASK, bid: BID, last: LAST };
+
+/** What a test varies about the rig it starts from: the quote, the last price mode and the hidden labels. */
+interface QuoteRigOptions {
+  /** The quote the rig is handed on arrival. */
+  quote?: QuotePrices;
+  /** The last price mode; the appearance stays untouched when omitted. */
+  lastMode?: 'always' | 'hidden';
+  /** Whether the Bid and Ask labels hide. */
+  pairHidden?: boolean;
+}
+
+/** Builds the rig, applies the appearance the options ask for and hands the quote in, as a tick does. */
+function quoteRig(options: QuoteRigOptions = {}): QuoteRig {
+  const { quote = DEFAULT_QUOTE, lastMode, pairHidden = false } = options;
   const tagStates: PriceAxisTagsState[] = [];
   const record = (state: PriceAxisTagsState): void => {
     tagStates.push(state);
@@ -54,75 +77,87 @@ function quoteRig(): QuoteRig {
   lines.setOnQuoteOverlay(() => {
     paints += 1;
   });
+  if (lastMode !== undefined) {
+    lines.setLastPriceAppearance({ mode: lastMode, color: LAST_COLOR });
+  }
+  if (pairHidden) {
+    lines.setBidAskAppearance(HIDDEN_PAIR_APPEARANCE);
+  }
+  lines.setBidAsk(quote.ask, quote.bid, quote.last);
   return { lines, tagStates, paints: () => paints };
 }
 
-test('follow MT5 draws the last price only while the candles end on it, and the countdown follows', () => {
+test('follow MT5 draws the last price only while the candles end on it, and the anchor follows', () => {
   const rig = quoteRig();
-  rig.lines.setBidAsk(ASK, BID, LAST);
 
   expect(rig.lines.quoteLines().last).toBeUndefined();
-  expect(rig.lines.countdownUnder()).toBe('bid');
+  expect(rig.lines.anchorSide()).toBe('bid');
 
   rig.lines.setCandlesFollowLast(true);
 
   expect(rig.lines.quoteLines().last).toBe(LAST);
-  expect(rig.lines.countdownUnder()).toBe('last');
+  expect(rig.lines.anchorSide()).toBe('last');
 });
 
-test('always draws the last price while the candles end on the bid, and keeps the countdown under the bid', () => {
-  const rig = quoteRig();
-  rig.lines.setLastPriceAppearance({ mode: 'always', color: LAST_COLOR });
-  rig.lines.setBidAsk(ASK, BID, LAST);
+test('always draws the last price while the candles end on the bid, and keeps the Bid as the anchor', () => {
+  const rig = quoteRig({ lastMode: 'always' });
 
   expect(rig.lines.quoteLines().last).toBe(LAST);
-  expect(rig.lines.countdownUnder()).toBe('bid');
+  expect(rig.lines.anchorSide()).toBe('bid');
 });
 
-test('hidden draws no last price while the candles end on it, and keeps the countdown under the bid', () => {
-  const rig = quoteRig();
-  rig.lines.setLastPriceAppearance({ mode: 'hidden', color: LAST_COLOR });
+test('hidden draws no last price while the candles end on it, and keeps the Bid as the anchor', () => {
+  const rig = quoteRig({ lastMode: 'hidden' });
   rig.lines.setCandlesFollowLast(true);
-  rig.lines.setBidAsk(ASK, BID, LAST);
 
   expect(rig.lines.quoteLines().last).toBeUndefined();
-  expect(rig.lines.countdownUnder()).toBe('bid');
+  expect(rig.lines.anchorSide()).toBe('bid');
 });
 
-test('always draws nothing while the broker has sent no last price, and keeps the countdown under the bid', () => {
-  const rig = quoteRig();
-  rig.lines.setLastPriceAppearance({ mode: 'always', color: LAST_COLOR });
+test('always draws nothing while the broker has sent no last price, and keeps the Bid as the anchor', () => {
+  const rig = quoteRig({ lastMode: 'always', quote: { ask: ASK, bid: BID } });
   rig.lines.setCandlesFollowLast(true);
-  rig.lines.setBidAsk(ASK, BID);
 
   expect(rig.lines.quoteLines().last).toBeUndefined();
   expect(rig.lines.lastPriceState().visible).toBe(false);
-  expect(rig.lines.countdownUnder()).toBe('bid');
+  expect(rig.lines.anchorSide()).toBe('bid');
 });
 
 test('the drawn quote moves all three prices onto the drawn close from the last price', () => {
   const rig = quoteRig();
   rig.lines.setCandlesFollowLast(true);
-  rig.lines.setBidAsk(ASK, BID, LAST);
   rig.lines.setDrawnClose(DRAWN_CLOSE);
 
   expect(rig.lines.drawnQuote()).toEqual({ ask: 10.625, bid: 10.375, last: DRAWN_CLOSE });
 });
 
 test('the drawn quote moves onto the close from the bid while the always mode still draws the last price', () => {
-  const rig = quoteRig();
-  rig.lines.setLastPriceAppearance({ mode: 'always', color: LAST_COLOR });
-  rig.lines.setBidAsk(ASK, BID, LAST);
+  const rig = quoteRig({ lastMode: 'always' });
   rig.lines.setDrawnClose(DRAWN_CLOSE);
 
   expect(rig.lines.drawnQuote()).toEqual({ ask: 10.75, bid: DRAWN_CLOSE, last: 10.625 });
 });
 
+test('the countdown takes the whole drawn quote while the Bid and Ask labels are drawn', () => {
+  const rig = quoteRig({ lastMode: 'always' });
+
+  expect(rig.lines.countdownQuote()).toEqual({ ask: ASK, bid: BID, last: LAST });
+});
+
+test('the countdown takes only the last price while the Bid and Ask labels hide and that price is drawn', () => {
+  const rig = quoteRig({ lastMode: 'always', pairHidden: true });
+
+  expect(rig.lines.countdownQuote()).toEqual({ last: LAST });
+});
+
+test('the countdown keeps the drawn quote while the Bid and Ask labels hide and no last price is drawn', () => {
+  const rig = quoteRig({ lastMode: 'hidden', pairHidden: true });
+
+  expect(rig.lines.countdownQuote()).toEqual({ ask: ASK, bid: BID });
+});
+
 test('with the Bid and Ask hidden the last price keeps its own line and tag', () => {
-  const rig = quoteRig();
-  rig.lines.setLastPriceAppearance({ mode: 'always', color: LAST_COLOR });
-  rig.lines.setBidAskAppearance({ mode: 'hidden', bid: '#dd4444', ask: '#22aa66' });
-  rig.lines.setBidAsk(ASK, BID, LAST);
+  const rig = quoteRig({ lastMode: 'always', pairHidden: true });
 
   const lines = rig.lines.quoteLines();
   expect(lines.visible).toBe(false);
@@ -131,17 +166,13 @@ test('with the Bid and Ask hidden the last price keeps its own line and tag', ()
 });
 
 test('with the Bid and Ask hidden and no last price drawn, a new quote hands the tags no price at all', () => {
-  const rig = quoteRig();
-  rig.lines.setLastPriceAppearance({ mode: 'hidden', color: LAST_COLOR });
-  rig.lines.setBidAskAppearance({ mode: 'hidden', bid: '#dd4444', ask: '#22aa66' });
-  rig.lines.setBidAsk(ASK, BID, LAST);
+  const rig = quoteRig({ lastMode: 'hidden', pairHidden: true });
 
   expect(rig.tagStates.at(-1)).toEqual({});
 });
 
 test('a quote that moved only the last price answers true and asks for one overlay paint', () => {
   const rig = quoteRig();
-  rig.lines.setBidAsk(ASK, BID, LAST);
   const paints = rig.paints();
 
   expect(rig.lines.setBidAsk(ASK, BID, LAST + 0.25)).toBe(true);
@@ -150,7 +181,6 @@ test('a quote that moved only the last price answers true and asks for one overl
 
 test('a quote that moved nothing answers false and asks for no overlay paint', () => {
   const rig = quoteRig();
-  rig.lines.setBidAsk(ASK, BID, LAST);
   const paints = rig.paints();
 
   expect(rig.lines.setBidAsk(ASK, BID, LAST)).toBe(false);

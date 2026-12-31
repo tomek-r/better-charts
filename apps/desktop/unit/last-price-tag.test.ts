@@ -123,16 +123,15 @@ test('with the Bid and Ask tags hidden, only the last price tag is painted', () 
   expect(axis.tags[0].color).toBe(LAST_COLOR);
 });
 
-test('a last price just above the hidden Bid is moved up clear of the Bid box the countdown hangs under', () => {
+test('with the Bid and Ask tags hidden, the last price tag stays on its own price just above the hidden Bid', () => {
   const tags = priceTags({ priceDigits: 1 });
 
   // The fake chart draws a price at its own coordinate, so five above the Bid's coordinate is five less.
-  tags.update({ bid: BID_PRICE, last: BID_PRICE - 5, pairHidden: true, countdownUnder: 'bid' });
+  tags.update({ bid: BID_PRICE, last: BID_PRICE - 5, pairHidden: true, anchorSide: 'bid' });
   tags.paintTo(axis.context, PANE_HEIGHT);
 
   expect(axis.tags.length).toBe(1);
-  // The last tag ends exactly where the Bid's box, which still holds the countdown, begins.
-  expect(axis.tags[0].top + TAG_HEIGHT).toBe(centredTop(BID_PRICE));
+  expect(axis.tags[0].top).toBe(centredTop(BID_PRICE - 5));
 });
 
 /** The tags primitive on the fake chart, with a counter of the chart repaints it has asked for. */
@@ -148,7 +147,7 @@ function countingPriceTags(): { tags: PriceAxisTagsPrimitive; repaints: () => nu
 
 test('a quote state that did not change asks for no chart repaint', () => {
   const { tags, repaints } = countingPriceTags();
-  const state = { ask: ASK_PRICE, bid: BID_PRICE, last: LAST_PRICE, countdownUnder: 'last' as const };
+  const state = { ask: ASK_PRICE, bid: BID_PRICE, last: LAST_PRICE, anchorSide: 'last' as const };
 
   tags.update(state);
   tags.update(state);
@@ -177,7 +176,7 @@ function countdown(): BarCountdownPrimitive {
 }
 
 /** A connected chart's countdown state, on an N-tick bar whose newest bar has grouped no tick yet. */
-function countdownState(countdownUnder: QuoteSide): BarCountdownState {
+function countdownState(anchorSide: QuoteSide): BarCountdownState {
   return {
     symbol: 'EURUSD',
     timeframe: TICK_INTERVAL,
@@ -185,29 +184,31 @@ function countdownState(countdownUnder: QuoteSide): BarCountdownState {
     anchorPrice: BID_PRICE,
     askPrice: ASK_PRICE,
     lastPrice: LAST_PRICE,
-    countdownUnder,
+    anchorSide,
     connected: true,
     suspended: false,
     chartTypeBars: false,
   };
 }
 
-test('with the candles ending on the last price, the countdown sits directly under the last price tag', () => {
+test('with the candles ending on the last price, the countdown sits under the lowest drawn price tag', () => {
   const primitive = countdown();
 
   primitive.update(countdownState('last'));
   primitive.paintTo(axis.context, PANE_HEIGHT);
 
   expect(axis.tags.length).toBe(1);
-  expect(axis.tags[0].top).toBe(centredTop(LAST_PRICE) + TAG_HEIGHT);
+  // The Ask's coordinate lies below the anchor's, so it is the lowest drawn tag.
+  expect(axis.tags[0].top).toBe(centredTop(LAST_PRICE) + 2 * TAG_HEIGHT);
 });
 
-test('the countdown sits directly under the Bid tag while the candles end on the Bid', () => {
+test('with the candles ending on the Bid, the countdown sits under the lowest drawn price tag', () => {
   const primitive = countdown();
 
   primitive.update(countdownState('bid'));
   primitive.paintTo(axis.context, PANE_HEIGHT);
 
   expect(axis.tags.length).toBe(1);
-  expect(axis.tags[0].top).toBe(centredTop(BID_PRICE) + TAG_HEIGHT);
+  // The Ask stacks lowest, two boxes below the anchored Bid; the countdown follows it.
+  expect(axis.tags[0].top).toBe(centredTop(BID_PRICE) + 3 * TAG_HEIGHT);
 });
