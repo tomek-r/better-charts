@@ -149,8 +149,11 @@ jobs:
     name: Changed frontend lines
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    # A job's own defaults replace the workflow's, so `bash` is named again: without pipefail a crashed Stryker run
+    # passes its step, and a failing `git diff` passes for "no changed files".
     defaults:
       run:
+        shell: bash
         working-directory: apps/desktop
     steps:
       - uses: actions/checkout@v7

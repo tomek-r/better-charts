@@ -14,8 +14,10 @@ const SECOND_PANE_INDEX = 1;
 const GEAR_NAME = 'Chart settings';
 const SCALES_AND_LINES_MENU_NAME = 'Scales and lines';
 const LABELS_MENU_NAME = 'Labels';
+const LINES_MENU_NAME = 'Lines';
 const MORE_SETTINGS_ROW_NAME = 'More settings';
 const COUNTDOWN_ROW_NAME = 'Countdown to bar close';
+const LAST_PRICE_LINE_ROW_NAME = 'Last price line';
 const PANE_CLOSE_SELECTOR = '.chart-pane-close';
 const FRAME_SELECTOR = '.chart-frame';
 const SEPARATOR_SELECTOR = '.chart-context-menu-separator';
@@ -148,6 +150,38 @@ test('a submenu of a scrolled menu is not cut off by it', async ({ page }) => {
     { x: rowBox.x + rowBox.width / 2, y: rowBox.y + rowBox.height / 2 },
   );
   expect(topmostRowText).toContain(COUNTDOWN_ROW_NAME);
+
+  expectNoErrors(errors);
+});
+
+test('a submenu of a scrolled menu hangs from the panel, clear of the menu scroll', async ({ page }) => {
+  const { menu, errors } = await openMenuTallerThanChart(page);
+  await wheelOverMenu(page, menu);
+
+  await menu.getByRole('menuitem', { name: LINES_MENU_NAME, exact: true }).hover();
+  const submenu = page.getByRole('menu', { name: LINES_MENU_NAME, exact: true });
+  await expect(submenu).toBeVisible();
+
+  const submenuBox = await boxOf(submenu, 'Lines submenu');
+  expectBoxInside(submenuBox, await boxOf(paneAt(page, FIRST_PANE_INDEX).locator(FRAME_SELECTOR), 'chart frame'));
+
+  // Nothing between the submenu and the chart frame may scroll its overflow, or it would cut the submenu off.
+  const scrollingAncestors = await submenu.evaluate((element, frameSelector) => {
+    const scrollOverflows: string[] = [];
+    let ancestor = element.parentElement;
+    while (ancestor !== null && !ancestor.matches(frameSelector)) {
+      const overflowY = getComputedStyle(ancestor).overflowY;
+      if (overflowY !== 'visible') {
+        scrollOverflows.push(overflowY);
+      }
+      ancestor = ancestor.parentElement;
+    }
+    return scrollOverflows;
+  }, FRAME_SELECTOR);
+  expect(scrollingAncestors).toEqual([]);
+
+  await submenu.getByRole('menuitemcheckbox', { name: LAST_PRICE_LINE_ROW_NAME, exact: true }).hover();
+  await expect(submenu).toBeVisible();
 
   expectNoErrors(errors);
 });
