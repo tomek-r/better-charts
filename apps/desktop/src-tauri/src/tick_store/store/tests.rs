@@ -8,8 +8,8 @@ use sqlite_store::{rusqlite, SqliteDatabase};
 use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot};
 
 use super::{
-    uncovered_gaps, within_range, BrokerTickSize, TickStore, TickStoreError, APPLICATION_ID,
-    INSERT_BLOCK_SQL, MIGRATIONS, REQUEST_ID,
+    uncovered_gaps, within_range, BrokerTickSize, TickStore, TickStoreError, ACCOUNT_SIZES_SQL,
+    APPLICATION_ID, INSERT_BLOCK_SQL, MIGRATIONS, REQUEST_ID,
 };
 use crate::tick_store::block::{encode, TickBlockError};
 
@@ -459,6 +459,30 @@ fn broker_sizes_lists_each_server_with_its_bytes_summed() {
                 bytes: bytes_for_account("003@Other", &other_page),
             },
         ]
+    );
+}
+
+#[test]
+fn the_size_query_never_sorts_the_stored_ticks() {
+    const PLAN_DETAIL_COLUMN: usize = 3;
+    let store = in_memory_store();
+    let plan = store
+        .database
+        .read(|connection| {
+            let explain_sql = format!("EXPLAIN QUERY PLAN {ACCOUNT_SIZES_SQL}");
+            let mut statement = connection.prepare(&explain_sql)?;
+            let mut rows = statement.query([])?;
+            let mut steps = Vec::new();
+            while let Some(row) = rows.next()? {
+                steps.push(row.get::<_, String>(PLAN_DETAIL_COLUMN)?);
+            }
+            Ok(steps)
+        })
+        .expect("explain the size query");
+    assert!(!plan.is_empty(), "the plan holds no step");
+    assert!(
+        plan.iter().all(|step| !step.contains("TEMP B-TREE")),
+        "the size query sorts whole rows: {plan:?}"
     );
 }
 

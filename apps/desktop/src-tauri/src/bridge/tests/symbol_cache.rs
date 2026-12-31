@@ -156,14 +156,13 @@ fn cached_symbol_names(state: &BridgeState, query: &str) -> Vec<String> {
 
 #[test]
 fn symbol_cache_is_isolated_per_account_and_broker() {
-    let path = temp_symbol_cache_path();
-    let broker_a_path = account_symbol_cache_path(&path, "1001@Broker-A");
-    let broker_b_path = account_symbol_cache_path(&path, "1001@Broker-B");
-    // Per-account file names ignore the unique base name, so clear whatever an
-    // interrupted earlier run left behind before asserting isolation.
-    let _ = std::fs::remove_file(&broker_a_path);
-    let _ = std::fs::remove_file(&broker_b_path);
-    let state = BridgeState::with_symbol_cache_path(Some(path.clone()));
+    let temp_cache_path = temp_symbol_cache_path();
+    // Account files are named by account only and sit beside the base path, so
+    // this test keeps its base path in a folder of its own.
+    let cache_folder = temp_cache_path.with_extension("");
+    std::fs::create_dir_all(&cache_folder).unwrap();
+    let path = cache_folder.join(temp_cache_path.file_name().unwrap());
+    let state = BridgeState::with_symbol_cache_path(Some(path));
 
     state.bind_symbol_cache_account("1001", "Broker-A");
     state.remember_symbols([broker_symbol("EURUSD")]);
@@ -180,7 +179,5 @@ fn symbol_cache_is_isolated_per_account_and_broker() {
     assert_eq!(cached_symbol_names(&state, "eur"), ["EURUSD"]);
     assert!(cached_symbol_names(&state, "30").is_empty());
 
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(&broker_a_path);
-    let _ = std::fs::remove_file(&broker_b_path);
+    let _ = std::fs::remove_dir_all(&cache_folder);
 }
