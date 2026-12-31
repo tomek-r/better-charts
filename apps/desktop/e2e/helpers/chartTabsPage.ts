@@ -50,7 +50,7 @@ export function closeTabButton(page: Page, label: string): Locator {
 }
 
 export function closeTabDialog(page: Page): Locator {
-  return page.getByRole('dialog', { name: 'Close tab?' });
+  return page.getByRole('dialog', { name: 'Close tab', exact: true });
 }
 
 /** Closes a tab the way a user does, answering the question it asks. */

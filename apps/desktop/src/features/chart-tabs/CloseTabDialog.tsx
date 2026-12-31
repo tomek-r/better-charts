@@ -22,7 +22,7 @@ export function CloseTabDialog({ label, onConfirm, onDismiss }: CloseTabDialogPr
 
   // Dismissing stores nothing even with the box ticked: only a close that happened answers the question.
   return (
-    <ConfirmModalDialog portal title="Close tab?" confirmLabel="Close tab" onConfirm={confirm} onCancel={onDismiss}>
+    <ConfirmModalDialog portal title="Close tab" confirmLabel="Close tab" onConfirm={confirm} onCancel={onDismiss}>
       <p>
         <strong>{label}</strong> will close. Its drawings and chart settings are kept and return when you open the
         symbol again. The tab's layout is not kept.

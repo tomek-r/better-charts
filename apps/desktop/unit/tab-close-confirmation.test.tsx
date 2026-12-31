@@ -130,7 +130,7 @@ test('the question names the tab, what is kept and where the switch is turned ba
   const box = dontAskAgainBox();
   const hint = screen.getByText(TURN_BACK_ON_HINT);
 
-  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Close tab?');
+  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Close tab');
   expect(panel.textContent).toContain(TAB_LABEL);
   expect(panel.textContent).toContain('will close.');
   expect(panel.textContent).toContain('Its drawings and chart settings are kept');
