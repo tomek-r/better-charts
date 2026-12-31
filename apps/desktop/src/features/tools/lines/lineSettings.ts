@@ -108,7 +108,7 @@ const STATS_GROUP = 'Stats';
 /** The input ids TradingView's Stats options are stored under: one per measure, the position, the always-on. */
 export const STATS_PRICE_RANGE_INPUT_ID = 'showPriceRange';
 export const STATS_PERCENT_RANGE_INPUT_ID = 'showPercentPriceRange';
-export const STATS_PIPS_RANGE_INPUT_ID = 'showPipsPriceRange';
+export const STATS_TICKS_RANGE_INPUT_ID = 'showTicksPriceRange';
 export const STATS_BARS_RANGE_INPUT_ID = 'showBarsRange';
 export const STATS_DATE_TIME_RANGE_INPUT_ID = 'showDateTimeRange';
 export const STATS_DISTANCE_INPUT_ID = 'showDistance';
@@ -134,7 +134,7 @@ export interface StatsMeasure {
 
 const PRICE_RANGE_MEASURE: StatsMeasure = { id: STATS_PRICE_RANGE_INPUT_ID, title: 'Price range' };
 const PERCENT_RANGE_MEASURE: StatsMeasure = { id: STATS_PERCENT_RANGE_INPUT_ID, title: 'Percent change' };
-const PIPS_RANGE_MEASURE: StatsMeasure = { id: STATS_PIPS_RANGE_INPUT_ID, title: 'Change in pips' };
+const TICKS_RANGE_MEASURE: StatsMeasure = { id: STATS_TICKS_RANGE_INPUT_ID, title: 'Change in ticks' };
 const BARS_RANGE_MEASURE: StatsMeasure = { id: STATS_BARS_RANGE_INPUT_ID, title: 'Bars range' };
 const DATE_TIME_RANGE_MEASURE: StatsMeasure = { id: STATS_DATE_TIME_RANGE_INPUT_ID, title: 'Date/time range' };
 const DISTANCE_MEASURE: StatsMeasure = { id: STATS_DISTANCE_INPUT_ID, title: 'Distance' };
@@ -144,7 +144,7 @@ const ANGLE_MEASURE: StatsMeasure = { id: STATS_ANGLE_INPUT_ID, title: 'Angle' }
 const ALL_STATS_MEASURES: readonly StatsMeasure[] = [
   PRICE_RANGE_MEASURE,
   PERCENT_RANGE_MEASURE,
-  PIPS_RANGE_MEASURE,
+  TICKS_RANGE_MEASURE,
   BARS_RANGE_MEASURE,
   DATE_TIME_RANGE_MEASURE,
   DISTANCE_MEASURE,
@@ -158,7 +158,7 @@ const ALL_STATS_MEASURES: readonly StatsMeasure[] = [
 export const TREND_ANGLE_STATS_MEASURES: readonly StatsMeasure[] = [
   PRICE_RANGE_MEASURE,
   PERCENT_RANGE_MEASURE,
-  PIPS_RANGE_MEASURE,
+  TICKS_RANGE_MEASURE,
   BARS_RANGE_MEASURE,
 ];
 

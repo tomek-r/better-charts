@@ -911,13 +911,16 @@ The line, channel and pitchfork tools carry these options in their settings dial
 - The trend line, the ray, the extended line and the info line have a Middle point, Price labels for both
   anchors, and a Left end and Right end that are either Normal or Arrow.
 - The trend line, the ray and the extended line can show a stats card with seven measures, all off by default:
-  price range, percent change, change in pips, bars range, date/time range, distance and angle. The card stands
-  beside the left or right anchor or over the midpoint (Stats position, right by default). It shows while the
-  drawing is selected, or always when Always show stats is on, and never while a drawing is being placed.
+  price range, percent change, change in ticks, bars range, date/time range, distance and angle. The tick count
+  is the change divided by the symbol's tick size, rounded to whole ticks, and in one unit of the quote's last
+  decimal while the symbol names no tick size; it is left out while neither is known, and on an indicator pane.
+  The card stands beside the left or right anchor or over the midpoint (Stats position, right by default). It
+  shows while the drawing is selected, or always when Always show stats is on, and never while a drawing is
+  being placed.
 - The info line has the same Text tab as the trend line and the same Stats options. Its measures start on, its
-  card is centred and always shown, and pips use 10 points on 3- and 5-digit quotes.
+  card is centred and always shown, and its ticks count in the same symbol tick size.
 - The trend angle has Extend left/right, Middle point, Price labels and four stats measures (price range,
-  percent, pips and bars), and no line ends.
+  percent, ticks and bars), and no line ends.
 - The parallel channel has seven levels at coefficients -0.25 to 1.25, each with its own switch, colour, width
   and dash. Only 0, 0.5 (dashed) and 1 show by default.
 - The flat top/bottom and disjoint channels have a Prices switch, with a font size (12 by default), that
@@ -1074,7 +1077,7 @@ it writes itself, as Price label and Gann square do, has them on the Inputs tab.
 
 Every drawing tool also draws on an indicator's own pane (Volume, RSI, MACD): its anchors take that pane's values,
 and it is picked, dragged, hidden by the pane's timeframes and removed there like a drawing on the price pane. Its
-price labels, stats and Coordinates tab use the pane's decimals, and pips are left out there. The record names the
+price labels, stats and Coordinates tab use the pane's decimals, and ticks are left out there. The record names the
 pane by its indicator (`paneId`, schema version 8 of the chart database; a price-pane drawing carries none).
 Removing the indicator removes the drawings of its pane. Known limits:
 - The fixed range volume profile and the regression trend read the price bars, so they draw on the price pane only;
@@ -1084,7 +1087,7 @@ Removing the indicator removes the drawings of its pane. Known limits:
 The Measure tool stands as a direct button before Zoom in and draws nothing that is kept: two clicks place a
 temporary measurement between two corners, and so does a press dragged and released, with the measurement
 following the pointer from the first corner to the second. Both corners sit on bars, their prices snapped by the
-magnet, and the card lists their price range, percent range, bars range and date and time range, with pips range
+magnet, and the card lists their price range, percent range, bars range and date and time range, with ticks range
 and volume only on the price pane. The measurement paints in the selection colour while its second price is at
 or above its first and in the sell colour otherwise, its box filled at 20 percent, its card solid in the same
 colour and its arrows one pane pixel wide. Shift with a press on the chart starts the tool while the pointer tool
@@ -1163,8 +1166,9 @@ load its data again. Known limits:
 
 A tool may upgrade the settings a drawing was saved with when the drawing loads. A parallel channel saved with an
 edge and a midline opens with the levels they map to. An info line saved with its old card switches
-(`showPercentRange`, `showPipsRange`, `showDateRange`) opens with them under their current ids: a switch saved
-off stays off, and one never saved starts on.
+(`showPercentRange`, `showDateRange`) opens with them under their current ids: a switch saved off stays off, and
+one never saved starts on. The old tick-measure id is not mapped: an info line saved with it opens with the tick
+switch at its default.
 
 Settings are the tool's typed inputs (`int`, `float`, `bool`,
 `string`, `textArea`, `color`, `source`, `timeframe`, `symbol`, `session`, `price`,
