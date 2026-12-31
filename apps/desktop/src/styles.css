@@ -42,6 +42,7 @@
 @import './shared/ui/popup/popup-surface.css';
 @import './shared/ui/popup/popup-menu-row.css';
 @import './shared/ui/popup/menu-switch.css';
+@import './shared/styles/panel-drag-handle.css';
 @import './shared/ui/focus/field-focus.css';
 @import './shared/ui/select/select.css';
 @import './shared/ui/datePicker/date-picker.css';

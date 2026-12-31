@@ -1,15 +1,25 @@
 /* Select: an app-styled drop-down. The list is fixed to the window and placed by usePopupPlacement. */
 
-/* The date field's input reads as the same control as the select's button, so both share its look. */
+/* The app's field look: a surface box with the app border, radius and inherited font. Every field the app draws
+   takes it — the select button, the date field's input, the colour editor's hex field and Add button, the
+   colour opacity percent field and the indicators dialog's search. */
 .select-button,
-.date-picker-input {
+.date-picker-input,
+.color-editor-hex,
+.color-editor-add,
+.color-opacity-percent,
+.indicators-dialog-search {
   box-sizing: border-box;
-  width: 100%;
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius);
   color: var(--color-text);
   background: var(--color-surface);
   font: inherit;
+}
+
+.select-button,
+.date-picker-input {
+  width: 100%;
 }
 
 .select-button {

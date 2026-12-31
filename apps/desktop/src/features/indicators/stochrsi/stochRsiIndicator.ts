@@ -5,9 +5,8 @@ import type { SettingInputSource, SettingValues } from '../../chart/engine/setti
 import { BarByBarIndicator } from '../barByBarIndicator';
 import { SOURCE_INPUT } from '../indicatorInputs';
 import { numberSetting, sourceSetting } from '../indicatorSettingValues';
-import { ClosedExtremaWindow } from '../rollingExtrema';
 import { RsiAverage } from '../rsiAverage';
-import { rawStochasticOf, StochasticSmoothing, stochasticFrameStyle, stochasticLines } from '../stochasticOscillator';
+import { StochasticOscillator, stochasticFrameStyle, stochasticLines } from '../stochasticOscillator';
 
 export const RSI_LENGTH_INPUT = 'rsiLength';
 export const STOCH_LENGTH_INPUT = 'stochLength';
@@ -57,9 +56,7 @@ export class StochRsiIndicator extends BarByBarIndicator {
   private source: SettingInputSource = DEFAULT_SOURCE;
   private previousSource: number | null = null;
   private rsi = new RsiAverage(DEFAULT_RSI_LENGTH);
-  private readonly highs = new ClosedExtremaWindow();
-  private readonly lows = new ClosedExtremaWindow();
-  private smoothing = new StochasticSmoothing(DEFAULT_K_SMOOTHING, DEFAULT_D_SMOOTHING);
+  private readonly oscillator = new StochasticOscillator(DEFAULT_K_SMOOTHING, DEFAULT_D_SMOOTHING);
 
   /** The bars of its own timeframe a first value is right after: the RSI seed, then the stochastic over it. */
   warmupBars(settings: SettingValues): number {
@@ -72,13 +69,11 @@ export class StochRsiIndicator extends BarByBarIndicator {
     this.source = sourceSetting(settings, SOURCE_INPUT, DEFAULT_SOURCE);
     this.previousSource = null;
     this.rsi = new RsiAverage(lengths.rsiLength);
-    this.highs.reset(lengths.stochLength);
-    this.lows.reset(lengths.stochLength);
-    this.smoothing = new StochasticSmoothing(lengths.kSmoothing, lengths.dSmoothing);
+    this.oscillator.reset(lengths.stochLength, lengths.kSmoothing, lengths.dSmoothing);
   }
 
   protected valuesAt(bar: RenderBar): readonly (number | null)[] {
-    return this.smoothing.plotsOf(this.readingAt(bar).rawK);
+    return this.oscillator.plotsOf(this.readingAt(bar).rawK);
   }
 
   /** A bar that closed moves the RSI and its extrema span on, whose raw %K the two means then smooth. */
@@ -88,11 +83,10 @@ export class StochRsiIndicator extends BarByBarIndicator {
       this.rsi.commit(change);
     }
     if (rsi !== null) {
-      this.highs.push(rsi);
-      this.lows.push(rsi);
+      this.oscillator.pushRange(rsi, rsi);
     }
     if (rawK !== null) {
-      this.smoothing.commit(rawK);
+      this.oscillator.commit(rawK);
     }
     this.previousSource = sourceValue(bar, this.source);
   }
@@ -115,11 +109,6 @@ export class StochRsiIndicator extends BarByBarIndicator {
 
   /** The raw %K of an RSI value inside the span of the closed RSI values before it, or nothing while it fills. */
   private rawKAt(rsi: number): number | null {
-    const highest = this.highs.highestWith(rsi);
-    const lowest = this.lows.lowestWith(rsi);
-    if (highest === null || lowest === null) {
-      return null;
-    }
-    return rawStochasticOf(rsi, lowest, highest);
+    return this.oscillator.rawKOf(rsi, rsi, rsi);
   }
 }

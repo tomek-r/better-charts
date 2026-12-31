@@ -1,7 +1,7 @@
 import { ColorPickerButton } from '../../../../../shared/ui/colorPicker/ColorPickerButton';
-import { LabelledCheckbox } from '../../../settingsForm/LabelledCheckbox';
 import { isColorList, type ColorPairNames, type ColorPairValue } from '../../settingFields';
 import type { SettingRowProps } from './settingRowProps';
+import { ToggledRowCheckbox } from './toggledRowCheckbox';
 
 /** The two names a colour pair's pickers take when the row does not name its own sides. */
 const DEFAULT_PAIR_NAMES: ColorPairNames = { up: 'up', down: 'down' };
@@ -35,13 +35,7 @@ export function ToggledColorPairSettingRow({ field, value, onChange }: SettingRo
   const pair = typeof value === 'object' && 'visible' in value && 'up' in value ? value : field.defaultValue;
   return (
     <>
-      <LabelledCheckbox
-        className="chart-settings-checkbox-row"
-        checked={pair.visible}
-        onChange={(visible) => onChange({ ...pair, visible })}
-      >
-        {field.label}
-      </LabelledCheckbox>
+      <ToggledRowCheckbox label={field.label} toggled={pair} onChange={onChange} />
       <ColorPairPickers
         label={field.label}
         pair={pair}
@@ -56,13 +50,7 @@ export function ToggledColorSettingRow({ field, value, onChange }: SettingRowPro
   const toggled = typeof value === 'object' && 'visible' in value && 'color' in value ? value : field.defaultValue;
   return (
     <>
-      <LabelledCheckbox
-        className="chart-settings-checkbox-row"
-        checked={toggled.visible}
-        onChange={(visible) => onChange({ ...toggled, visible })}
-      >
-        {field.label}
-      </LabelledCheckbox>
+      <ToggledRowCheckbox label={field.label} toggled={toggled} onChange={onChange} />
       <ColorPickerButton
         label={`${field.label} colour`}
         color={toggled.color}

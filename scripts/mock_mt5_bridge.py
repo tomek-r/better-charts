@@ -12,6 +12,8 @@ import struct
 import sys
 import time
 
+from bridge_framing import FrameReader
+
 BRIDGE_CONFIG = json.loads((Path(__file__).resolve().parent.parent / "config/bridge.json").read_text())
 MQ5_VERSIONS = json.loads((Path(__file__).resolve().parent.parent / "config/mq5-versions.json").read_text())
 TIMEFRAMES = json.loads((Path(__file__).resolve().parent.parent / "config/timeframes.json").read_text())
@@ -20,6 +22,8 @@ SUPPORTED_TIMEFRAMES = [entry["code"] for entry in TIMEFRAMES["timeframes"]]
 LEGACY_TRANSFER_LIMITS = {"max_frame_bytes": 1024 * 1024, "max_ticks_per_page": 5000}
 TRANSFER_LIMITS = {"max_frame_bytes": 8 * 1024 * 1024, "max_ticks_per_page": 262144}
 MAX_FRAME = TRANSFER_LIMITS["max_frame_bytes"]
+# The bridge server this mock drives, named in the frame reader's hang-up error.
+RUST_SERVER_PEER = "Rust server"
 TIMEOUT_SECONDS = 20.0
 HEARTBEAT_SECONDS = 2.0
 RECONCILE_STATE = {"seen": False, "request": None, "outcome": None}
@@ -35,37 +39,6 @@ MOCK_DATA_START_MS = int(time.time() * 1000) // 60_000 * 60_000 - 3_600_000
 def env_int(name: str, default: int) -> int:
     value = os.environ.get(name)
     return int(value) if value else default
-
-
-class FrameReader:
-    def __init__(self, conn: socket.socket) -> None:
-        self.conn = conn
-        self.buffer = bytearray()
-        self.transfer_limits = dict(LEGACY_TRANSFER_LIMITS)
-
-    def next_message(self, deadline: float) -> dict:
-        while True:
-            if len(self.buffer) >= 4:
-                length = struct.unpack(">I", self.buffer[:4])[0]
-                if length == 0 or length > self.transfer_limits["max_frame_bytes"]:
-                    raise AssertionError(f"invalid frame length: {length}")
-                if len(self.buffer) >= length + 4:
-                    payload = bytes(self.buffer[4 : length + 4])
-                    del self.buffer[: length + 4]
-                    message = json.loads(payload.decode("utf-8"))
-                    assert isinstance(message, dict), "frame payload must be an object"
-                    return message
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("timed out while reading frame")
-            self.conn.settimeout(min(0.2, remaining))
-            try:
-                chunk = self.conn.recv(8192)
-            except socket.timeout:
-                continue
-            if not chunk:
-                raise ConnectionError("Rust server closed the connection")
-            self.buffer.extend(chunk)
 
 
 def send_frame(conn: socket.socket, message: dict, max_frame: int = MAX_FRAME) -> None:
@@ -1341,7 +1314,7 @@ def open_history_reader(connections: contextlib.ExitStack, host: str, port: int,
     which the host asks for on that socket as soon as the reader is bound."""
     conn = connections.enter_context(
         socket.create_connection((host, port), timeout=max(0.1, deadline - time.monotonic())))
-    reader = FrameReader(conn)
+    reader = FrameReader(conn, LEGACY_TRANSFER_LIMITS, RUST_SERVER_PEER)
     send_frame(conn, envelope("history_hello", "history-test-1", None, {
         **identity, "history_reader_version": MQ5_VERSIONS["historyReaderVersion"],
         "transfer_limits": TRANSFER_LIMITS, "tick_price_counts": True, "tick_footprint_counts": True,
@@ -1370,7 +1343,7 @@ def main() -> int:
     with contextlib.ExitStack() as connections:
         conn = connections.enter_context(
             socket.create_connection((host, port), timeout=max(0.1, deadline - time.monotonic())))
-        reader = FrameReader(conn)
+        reader = FrameReader(conn, LEGACY_TRANSFER_LIMITS, RUST_SERVER_PEER)
         send_frame(conn, envelope("hello", "ea-test-1", None, {
             **identity, "chart_symbol": "TEST.INIT",
             "expert_version": MQ5_VERSIONS["expertAdviserVersion"], "trading_enabled": False,

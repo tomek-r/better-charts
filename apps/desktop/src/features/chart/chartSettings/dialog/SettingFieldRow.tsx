@@ -19,6 +19,7 @@ import {
 } from './settingRows/numberRows';
 import { QuoteLinesSettingRow } from './settingRows/quoteRows';
 import type { SettingRowProps } from './settingRows/settingRowProps';
+import { ToggledRowCheckbox } from './settingRows/toggledRowCheckbox';
 
 /** The widths a line is drawn with, as the drop-down writes them. */
 const LINE_WIDTH_OPTIONS: readonly SelectOption[] = [1, 2, 3, 4].map((width) => ({
@@ -67,13 +68,7 @@ function ToggledChoiceSettingRow({ field, value, onChange }: SettingRowProps<'to
     typeof value === 'object' && value !== null && 'visible' in value && 'value' in value ? value : field.defaultValue;
   return (
     <>
-      <LabelledCheckbox
-        className="chart-settings-checkbox-row"
-        checked={toggled.visible}
-        onChange={(visible) => onChange({ ...toggled, visible })}
-      >
-        {field.label}
-      </LabelledCheckbox>
+      <ToggledRowCheckbox label={field.label} toggled={toggled} onChange={onChange} />
       <Select
         ariaLabel={field.label}
         options={field.options}

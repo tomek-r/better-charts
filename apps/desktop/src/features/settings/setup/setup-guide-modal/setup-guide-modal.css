@@ -43,9 +43,6 @@
   justify-content: space-between;
   padding: 18px 22px;
   border-bottom: 1px solid var(--color-border-dialog);
-  /* The header drags the guide (see useDraggablePanel); its button keeps its own cursor. */
-  cursor: move;
-  touch-action: none;
 }
 
 .setup-guide-header h2 {

@@ -665,6 +665,8 @@ span.ticket-mode {
   border-color: var(--color-accent);
 }
 
+/* Its border, panel fill, radius and shadow are the shared floating-menu surface
+   declared with .tool-flyout in shared/ui/popup/popup-surface.css. */
 .ticket-menu {
   position: absolute;
   top: calc(100% + 4px);
@@ -675,10 +677,6 @@ span.ticket-mode {
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--border-radius);
-  background: var(--color-panel);
-  box-shadow: 0 10px 30px var(--color-scrim);
 }
 
 .ticket-menu-item {

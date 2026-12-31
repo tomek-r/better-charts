@@ -21,3 +21,13 @@
 .popup-surface[data-capped] > * {
   flex-shrink: 0;
 }
+
+/* The floating-menu surface the tool flyout and the order ticket's sizing menu wear, declared once so
+   the frame never drifts between them. */
+.tool-flyout,
+.ticket-menu {
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--border-radius);
+  background: var(--color-panel);
+  box-shadow: 0 10px 30px var(--color-scrim);
+}

@@ -6,6 +6,7 @@ import { lineStyle } from './indicatorInputs';
 import { linePlotSetting } from './indicatorSettingValues';
 import { bandFill, bandLevels, bandStyles } from './oscillatorBands';
 import { BOUNDED_BANDS } from './oscillatorBandSets';
+import { ClosedExtremaWindow } from './rollingExtrema';
 
 /** The stored ids of the two lines a stochastic oscillator draws. */
 const K_STYLE = 'k';
@@ -58,6 +59,54 @@ export class StochasticSmoothing {
     }
     this.dAverage.commit(k);
     this.kAverage.commit(rawK);
+  }
+}
+
+/**
+ * The raw %K of a stream inside the span of its closed values, together with the two means that smooth it
+ * into the %K and %D lines. The state stays as of the last closed value, so a tick reads its own value
+ * without moving the span or either mean on.
+ */
+export class StochasticOscillator {
+  private readonly highs = new ClosedExtremaWindow();
+  private readonly lows = new ClosedExtremaWindow();
+  private smoothing: StochasticSmoothing;
+
+  constructor(kSmoothing: number, dSmoothing: number) {
+    this.smoothing = new StochasticSmoothing(kSmoothing, dSmoothing);
+  }
+
+  /** Sets the length the span is measured over and the two lengths of the means that smooth over it. */
+  reset(length: number, kSmoothing: number, dSmoothing: number): void {
+    this.highs.reset(length);
+    this.lows.reset(length);
+    this.smoothing = new StochasticSmoothing(kSmoothing, dSmoothing);
+  }
+
+  /**
+   * The raw %K of `value` inside the span the closed values and the `low` and `high` it reached together
+   * with them make, or nothing while that span is still filling.
+   */
+  rawKOf(value: number, high: number, low: number): number | null {
+    const highest = this.highs.highestWith(high);
+    const lowest = this.lows.lowestWith(low);
+    return highest === null || lowest === null ? null : rawStochasticOf(value, lowest, highest);
+  }
+
+  /** Moves the highest and the lowest a value that closed reached into the span. */
+  pushRange(high: number, low: number): void {
+    this.highs.push(high);
+    this.lows.push(low);
+  }
+
+  /** The two plotted values of a raw %K this span read: nothing until it exists, then the %K and the %D. */
+  plotsOf(rawK: number | null): readonly (number | null)[] {
+    return this.smoothing.plotsOf(rawK);
+  }
+
+  /** Moves both means on to a raw %K that closed. */
+  commit(rawK: number): void {
+    this.smoothing.commit(rawK);
   }
 }
 

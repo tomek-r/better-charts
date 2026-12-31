@@ -25,8 +25,9 @@ Read-only guarantee: this process only ever sends `hello_ack`, one
 
 Framing matches scripts/mock_mt5_bridge.py: 4-byte big-endian length prefix +
 JSON UTF-8 payload, explicitly negotiating legacy MAX_FRAME = 1 MiB, envelope
-{v, type, id, session_id, sent_at_ms, payload}. The helpers are copied so the
-tool stays standalone (no imports from the mock).
+{v, type, id, session_id, sent_at_ms, payload}. The frame codec is the shared
+scripts/bridge_framing.py module; the other helpers are copied, so the tool
+imports nothing from the mock.
 
 Usage:
     python3 scripts/capture_reconcile_snapshot.py --help
@@ -46,7 +47,13 @@ import struct
 import sys
 import time
 
+from bridge_framing import FrameReader
+
 MAX_FRAME = 1024 * 1024
+# The legacy transfer limits this tool negotiates: 1 MiB frames, 5000 ticks a page.
+TRANSFER_LIMITS = {"max_frame_bytes": MAX_FRAME, "max_ticks_per_page": 5000}
+# The EA end of the capture connection, named in the frame reader's hang-up error.
+EA_PEER = "bridge EA"
 SESSION_ID = "capture-session-1"
 REQUEST_ID = "capture-reconcile-1"
 HISTORY_WINDOW_MS = 7 * 24 * 3600 * 1000
@@ -131,37 +138,7 @@ def env_float(name: str, default: float) -> float:
         raise AssertionError(f"{name} must be a number") from None
 
 
-# --- protocol helpers (copied from scripts/mock_mt5_bridge.py) --------------
-
-
-class FrameReader:
-    def __init__(self, conn: socket.socket) -> None:
-        self.conn = conn
-        self.buffer = bytearray()
-
-    def next_message(self, deadline: float) -> dict:
-        while True:
-            if len(self.buffer) >= 4:
-                length = struct.unpack(">I", self.buffer[:4])[0]
-                if length == 0 or length > MAX_FRAME:
-                    raise AssertionError(f"invalid frame length: {length}")
-                if len(self.buffer) >= length + 4:
-                    payload = bytes(self.buffer[4 : length + 4])
-                    del self.buffer[: length + 4]
-                    message = json.loads(payload.decode("utf-8"))
-                    assert isinstance(message, dict), "frame payload must be an object"
-                    return message
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("timed out while reading frame")
-            self.conn.settimeout(min(0.2, remaining))
-            try:
-                chunk = self.conn.recv(8192)
-            except socket.timeout:
-                continue
-            if not chunk:
-                raise ConnectionError("bridge EA closed the connection")
-            self.buffer.extend(chunk)
+# --- protocol helpers (the frame reader is the shared bridge_framing module) --
 
 
 def send_frame(conn: socket.socket, message: dict) -> None:
@@ -200,7 +177,7 @@ def send_hello_ack(conn: socket.socket) -> None:
                 "heartbeat_interval_ms": 2000,
                 "heartbeat_timeout_ms": 6000,
                 "trading_enabled": False,
-                "transfer_limits": {"max_frame_bytes": MAX_FRAME, "max_ticks_per_page": 5000},
+                "transfer_limits": TRANSFER_LIMITS,
             },
         ),
     )
@@ -660,7 +637,7 @@ def _await_response(reader: FrameReader, conn: socket.socket, deadline: float, c
 
 
 def _capture_session(conn: socket.socket, addr, deadline: float, out_path: str) -> int:
-    reader = FrameReader(conn)
+    reader = FrameReader(conn, TRANSFER_LIMITS, EA_PEER)
     print(f"capture: bridge EA connected from {addr[0]}:{addr[1]}", flush=True)
     counts: dict = {}
 
@@ -878,8 +855,8 @@ def run_selftest() -> int:
     client = socket.create_connection((host, port), timeout=5)
     conn, _addr = server.accept()
     try:
-        reader_server = FrameReader(conn)
-        reader_client = FrameReader(client)
+        reader_server = FrameReader(conn, TRANSFER_LIMITS, EA_PEER)
+        reader_client = FrameReader(client, TRANSFER_LIMITS, EA_PEER)
         soon = lambda: time.monotonic() + 5
 
         hello = envelope(
@@ -983,7 +960,7 @@ def run_selftest() -> int:
         try:
             right.sendall(header)
             try:
-                FrameReader(left).next_message(time.monotonic() + 2)
+                FrameReader(left, TRANSFER_LIMITS, EA_PEER).next_message(time.monotonic() + 2)
                 rejected = False
             except AssertionError:
                 rejected = True
