@@ -2,12 +2,15 @@
 //!
 //! The profile builds one priced feed of [`HISTORY_TICKS`] history ticks plus [`LIVE_TICKS`] live
 //! ticks, loads the whole history into [`CHARTS`] footprint range charts closing a bar every
-//! [`RANGE_TICKS`] ticks, streams the live tail into every chart, and then recomputes every
-//! chart's window event with [`NARROW_TICKS_PER_ROW`] ticks a row. After each of the three phases
-//! it prints the elapsed time together with the resident and the peak memory the charts hold above
-//! the feed, so a later change to the tick read or the footprint bridge can be compared against
-//! these numbers. The closed-bar events it prints are the ones the live tail booked on its own: the
-//! history load's are dropped before the live phase starts.
+//! [`RANGE_TICKS`] ticks, streams the live tail into every chart, recomputes every chart's window
+//! event with [`NARROW_TICKS_PER_ROW`] ticks a row, and finally closes all but [`KEPT_CHARTS`] of
+//! the charts. After each of the five phases it prints the elapsed time together with the resident
+//! and the peak memory the charts hold above the feed, so a later change to the tick read or the
+//! footprint bridge can be compared against these numbers. The history load is measured twice, one
+//! chart first and then the rest, so what a single chart holds stands on its own. The last phase
+//! shows what the closed charts leave resident, which includes the memory the allocator keeps for
+//! reuse. The closed-bar events it prints are the ones the live tail booked on its own: the history
+//! load's are dropped before the live phase starts.
 //!
 //! It is `#[ignore]`d, so a plain `cargo test` never runs it. Run it, built the way a user runs the
 //! app, with
@@ -39,6 +42,10 @@ use crate::chart_tick_read::{
 
 /// The charts the profile keeps alive at the same time.
 const CHARTS: usize = 5;
+/// The charts the profile loads first, on their own, so what one chart holds stands apart.
+const FIRST_CHART_COUNT: usize = 1;
+/// The charts the profile keeps resident once the other charts close.
+const KEPT_CHARTS: usize = 1;
 /// Synthetic ticks the profile loads as history into every chart.
 const HISTORY_TICKS: usize = 400_000;
 /// Synthetic ticks the profile streams as the live tail into every chart.
@@ -411,9 +418,13 @@ fn priced_feed(tick_count: usize) -> Vec<PricedTick> {
     feed
 }
 
-/// The profiled charts, each with the whole history feed loaded.
-fn load_charts(feed: &[PricedTick], events: &FootprintEventSource) -> Vec<FootprintRangeChart> {
-    (0..CHARTS)
+/// `chart_count` profiled charts, each with the whole history feed loaded.
+fn load_charts(
+    feed: &[PricedTick],
+    events: &FootprintEventSource,
+    chart_count: usize,
+) -> Vec<FootprintRangeChart> {
+    (0..chart_count)
         .map(|_| FootprintRangeChart::load_history(feed, events))
         .collect()
 }
@@ -455,9 +466,9 @@ fn assert_charts_drew_closed_bars(charts: &[FootprintRangeChart]) {
     }
 }
 
-/// Five footprint range charts holding `HISTORY_TICKS` of history: how long the load, the live tail
-/// and a narrower-row window event take, and what each phase holds resident and at peak above the
-/// tick feed all five read from.
+/// Five footprint range charts holding `HISTORY_TICKS` of history: how long the load, the live tail,
+/// a narrower-row window event and closing four of the charts take, and what each phase holds
+/// resident and at peak above the tick feed all five read from.
 #[test]
 #[ignore]
 #[cfg(target_os = "linux")]
@@ -472,9 +483,22 @@ fn profile_five_range_footprint_charts_memory() {
     );
 
     reset_peak();
-    let load_started = Instant::now();
-    let mut charts = load_charts(&feed, &bridge_events);
-    print_phase("history load", load_started.elapsed(), feed_bytes);
+    let first_chart_load_started = Instant::now();
+    let mut charts = load_charts(&feed, &bridge_events, FIRST_CHART_COUNT);
+    print_phase(
+        "history load, first chart",
+        first_chart_load_started.elapsed(),
+        feed_bytes,
+    );
+
+    reset_peak();
+    let remaining_charts_load_started = Instant::now();
+    charts.extend(load_charts(&feed, &bridge_events, CHARTS - 1));
+    print_phase(
+        "history load, all charts",
+        remaining_charts_load_started.elapsed(),
+        feed_bytes,
+    );
 
     reset_charts_closed_bar_events(&mut charts);
     reset_peak();
@@ -494,4 +518,9 @@ fn profile_five_range_footprint_charts_memory() {
         recount_started.elapsed(),
         feed_bytes,
     );
+
+    reset_peak();
+    let close_started = Instant::now();
+    charts.truncate(KEPT_CHARTS);
+    print_phase("four charts closed", close_started.elapsed(), feed_bytes);
 }

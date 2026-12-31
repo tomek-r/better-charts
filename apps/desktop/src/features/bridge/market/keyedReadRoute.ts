@@ -1,4 +1,5 @@
 import type { KeyedReadSource } from '../../chart/engine/indicators/keyedReadSource';
+import { SubscriptionScope } from '../../../shared/bridge/subscriptionScope';
 import type { ChartBridge } from '../chartBridge';
 
 /** One read-only bridge route: the events it answers on, and the command that asks for a read. */
@@ -24,6 +25,12 @@ export interface KeyedReadRoute<Query, Page, Answer> {
 
 type RouteListener<Answer> = (answer: Answer) => void;
 
+/** The route's one registration of its two events: the unlisten calls a departing read releases, and its start. */
+interface EventRegistration {
+  readonly scope: SubscriptionScope;
+  readonly ready: Promise<void>;
+}
+
 /**
  * A keyed route as an indicator gets it: each read hears only the answers of the key it asked under, so several
  * reads can be in flight at once, and a read asking for the chart's symbol before the chart resolved it is
@@ -36,8 +43,11 @@ export function createKeyedReadSource<Query extends { key: string }, Page extend
 ): KeyedReadSource<Query, Answer> {
   /** The listeners of every read in flight, by the key the host routes its answer by. */
   const listenersByKey = new Map<string, Set<RouteListener<Answer>>>();
-  /** The one registration of the route's two events, shared by every read: the events are global. */
-  let listening: Promise<void> | null = null;
+  /**
+   * The one registration of the route's two events, shared by every read while one listens: the events are
+   * global, so a registration left behind keeps a closed chart alive in memory.
+   */
+  let registration: EventRegistration | null = null;
 
   /** Hands `answer` to every read listening for `key`; a read that already left hears nothing. */
   function deliver(key: string, answer: Answer): void {
@@ -46,15 +56,61 @@ export function createKeyedReadSource<Query extends { key: string }, Page extend
     }
   }
 
-  /** Registers the route's events once, so no request can be written before its answer could be heard. */
-  function startListening(): Promise<void> {
-    listening ??= Promise.all([
-      bridge.listen<Page>(route.pageEvent, (page) => deliver(page.key, route.answerOf(page))),
-      bridge.listen<{ key: string }>(route.refusalEvent, (refusal) => deliver(refusal.key, route.refusal)),
-    ])
-      .then(() => undefined)
-      .catch(() => undefined);
-    return listening;
+  /** Registers one event and hands its unlisten to `scope`; a failed listen still settles without rejecting. */
+  async function addEvent<Payload>(
+    scope: SubscriptionScope,
+    eventName: string,
+    onPayload: (payload: Payload) => void,
+  ): Promise<void> {
+    try {
+      const unlisten = await bridge.listen<Payload>(eventName, (payload) => {
+        // A registration released before its listen resolved has not unlistened yet, so it must not deliver: the
+        // event would reach the listener of a read that subscribed again beside it, twice.
+        if (registration?.scope !== scope) {
+          return;
+        }
+        onPayload(payload);
+      });
+      scope.add(unlisten);
+    } catch {
+      // A failed event still settles the wait, so a request still runs and its refusal answers the read.
+    }
+  }
+
+  /** Registers both events for a new registration, each event keeping its cleanup on its own failure. */
+  function startRegistration(): EventRegistration {
+    const scope = new SubscriptionScope();
+    const ready = Promise.all([
+      addEvent<Page>(scope, route.pageEvent, (page) => deliver(page.key, route.answerOf(page))),
+      addEvent<{ key: string }>(scope, route.refusalEvent, (refusal) => deliver(refusal.key, route.refusal)),
+    ]).then(() => undefined);
+    const started: EventRegistration = { scope, ready };
+    registration = started;
+    return started;
+  }
+
+  /** A request waits for the registration in place, if a read still listens, before its command is written. */
+  function readyRegistration(): Promise<void> {
+    return registration?.ready ?? Promise.resolve();
+  }
+
+  /** Drops one listener, disposing the shared registration once no read listens on any key. */
+  function releaseRead(
+    key: string,
+    listener: RouteListener<Answer>,
+    held: Set<RouteListener<Answer>>,
+    shared: EventRegistration,
+  ): void {
+    held.delete(listener);
+    if (held.size > 0) {
+      return;
+    }
+    listenersByKey.delete(key);
+    if (listenersByKey.size > 0) {
+      return;
+    }
+    shared.scope.dispose();
+    registration = null;
   }
 
   return {
@@ -65,20 +121,22 @@ export function createKeyedReadSource<Query extends { key: string }, Page extend
         deliver(query.key, route.refusal);
         return;
       }
-      void startListening()
+      void readyRegistration()
         .then(() => bridge.invoke(route.command, route.wireArgs(query, symbol)))
         .catch(() => deliver(query.key, route.refusal));
     },
     subscribe: (key, listener) => {
-      void startListening();
       const held = listenersByKey.get(key) ?? new Set<RouteListener<Answer>>();
       held.add(listener);
       listenersByKey.set(key, held);
+      const shared = registration ?? startRegistration();
+      let stopped = false;
       return () => {
-        held.delete(listener);
-        if (held.size === 0) {
-          listenersByKey.delete(key);
+        if (stopped) {
+          return;
         }
+        stopped = true;
+        releaseRead(key, listener, held, shared);
       };
     },
   };
