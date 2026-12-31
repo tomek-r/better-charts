@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CommandButton } from '../../../shared/ui/button/CommandButton';
-import { useChartDrawn, useSavedBarsShown } from '../../chart/useChartDrawn';
+import { useAnyOpenChartHasSavedBars, useNoOpenChartDrawn } from '../../chart/useChartDrawn';
 import { useChartDrawing } from '../DrawingContextProvider';
 import { DrawingToolIcon } from '../rail/DrawingToolIcon';
 import {
@@ -28,14 +28,15 @@ function favoritedTools(favorites: readonly string[]): RegisteredChartToolPlugin
 }
 
 /**
- * The favorites bar: the drawing tools the user starred, one button each, floating over the chart.
- * The grip on its left drags it anywhere inside the chart frame, and the place it is left at is kept
- * for the next run. It stands only while a chart is drawn and at least one starred tool is registered,
- * so it never shows an empty row of buttons.
+ * The favorites bar: the drawing tools the user starred, one button each, floating over the chart grid.
+ * One bar serves the whole window: the grip on its left drags it across every open chart, and the place it
+ * is left at is kept for the next run. It stands only while a chart is drawn or shows its saved bars and at
+ * least one starred tool is registered, so it never shows an empty row of buttons; while no chart is drawn
+ * it is inert.
  */
 export function FavoriteDrawingToolsBar() {
-  const chartDrawn = useChartDrawn();
-  const savedBarsShown = useSavedBarsShown();
+  const noOpenChartDrawn = useNoOpenChartDrawn();
+  const anyOpenChartHasSavedBars = useAnyOpenChartHasSavedBars();
   const { activeChartToolId } = useChartDrawing();
   const { favorites } = useFavoriteDrawingTools();
   const activateTool = useActivateChartTool();
@@ -47,7 +48,7 @@ export function FavoriteDrawingToolsBar() {
   }));
   const { position, gripHandlers } = useDrawingToolbarPosition(panel, placement);
   const tools = favoritedTools(favorites);
-  if ((!chartDrawn && !savedBarsShown) || tools.length === 0) {
+  if ((noOpenChartDrawn && !anyOpenChartHasSavedBars) || tools.length === 0) {
     return null;
   }
   return (
@@ -57,7 +58,7 @@ export function FavoriteDrawingToolsBar() {
       aria-label="Favorite drawing tools"
       className="drawing-toolbar favorite-tools-bar"
       style={framePanelStyle(position, DEFAULT_TOP_INSET_PX)}
-      inert={!chartDrawn && savedBarsShown}
+      inert={noOpenChartDrawn}
     >
       <CommandButton label={MOVE_BAR_LABEL} className="drawing-toolbar-button drawing-toolbar-grip" {...gripHandlers}>
         <GripIcon />

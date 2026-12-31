@@ -1,9 +1,9 @@
-/* Favorites bar: the starred drawing tools, floating over the chart (FavoriteDrawingToolsBar). */
+/* Favorites bar: the starred drawing tools, floating over the chart grid (FavoriteDrawingToolsBar). */
 /* Shares .drawing-toolbar and .drawing-toolbar-button from drawing-toolbar.css. */
 
 .favorite-tools-bar {
-  /* Over the drawing toolbar (5), under the frame's menus and popovers (50). */
-  z-index: 20;
+  /* Over the panes, their dividers (2) and close buttons (6), under the side drawers (20) and the rail (25). */
+  z-index: 10;
 }
 
 /* The active tool stays lit, like the rail's own button for it. */

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChartPartialClose } from '../../partial-close/ChartPartialClose';
 import { ChartDrawingToolbar } from '../../tools/drawingToolbar/ChartDrawingToolbar';
-import { FavoriteDrawingToolsBar } from '../../tools/favorites/FavoriteDrawingToolsBar';
 import { useBridgeChartState } from '../../bridge/bridgeSelectors';
 import { useOpenIndicatorActionsMenu } from '../../indicators/indicatorActionsMenu/IndicatorActionsMenuProvider';
 import { actionsMenuUnderButton } from '../../indicators/indicatorActionsMenu/indicatorActionsMenuRequest';
@@ -93,10 +92,5 @@ export function ActivePaneDrawingTools({ chart }: { chart: OpenChart }) {
   if (chart.key !== activeKey) {
     return null;
   }
-  return (
-    <>
-      <ChartDrawingToolbar />
-      <FavoriteDrawingToolsBar />
-    </>
-  );
+  return <ChartDrawingToolbar />;
 }
