@@ -553,7 +553,10 @@ Not implemented: break even.
   loaded (rising and never falling within one fill), a completed fill shows 100%
   for a moment before the bar leaves, and a refused ask or an interval switch
   removes it at once.
-- Countdown uses broker quote time and hides on stale quotes. The last traded price
+- Countdown uses broker quote time, and the broker's server time while the symbol's market is open.
+  With the market open it never expires: past a bar's close it rolls on into the following bars, and
+  before any live tick it counts from the reported server time. With the market closed or unknown it
+  hides five seconds after a bar's close without a new tick. The last traded price
   has its own line and tag, separate from Bid and ask: Follow MT5 (the default)
   draws both while the candles on screen are built from the last price, and Line and
   label, Line, Label and Hidden draw exactly what they name wherever the broker sends

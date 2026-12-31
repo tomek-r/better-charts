@@ -6,7 +6,7 @@ import type { BarStyleAppearance } from '../barStyle/barStyleAppearance';
 import { FootprintZoom, type FootprintZoomPane } from '../barStyle/volumeFootprint/footprintZoom';
 import { BarCountdownPrimitive } from '../barCountdown/barCountdownPrimitive';
 import { CountdownController } from '../barCountdown/countdownController';
-import { BrokerTime } from '../brokerTime/brokerTime';
+import { BrokerTime, type BrokerQuote } from '../brokerTime/brokerTime';
 import { ChartTimeZoneDisplay } from '../brokerTime/chartTimeZoneDisplay';
 import type { ChartIndicators } from '../indicators/chartIndicators';
 import { chartStatusLine, type ChartStatusLine } from '../legend/chartStatusLine';
@@ -177,6 +177,12 @@ export class ChartReadouts {
     if (quote) {
       this.brokerTime.acceptQuote(quote);
     }
+  }
+
+  /** The server time of a symbol whose market is open, or undefined when its market is not open. */
+  setOpenMarketClock(clock: BrokerQuote | undefined): void {
+    this.brokerTime.setOpenMarketClock(clock);
+    this.countdown.sync();
   }
 
   /** Suspends the countdown while the ticks of the bar it counts are still being applied. */
