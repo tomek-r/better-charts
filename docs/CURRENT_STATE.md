@@ -553,15 +553,16 @@ Not implemented: break even.
   removes it at once.
 - Countdown uses broker quote time and hides on stale quotes. The last traded price
   has its own line and tag, separate from Bid and ask: Follow MT5 (the default)
-  draws it while the candles on screen are built from the last price, Always
-  wherever the broker sends one, Hidden never; its colour is its own setting whose
-  default follows the light and dark theme. The gear menu's Lines submenu has a
-  Last price line box too: it hides a drawn line, and draws a hidden one as Follow
-  MT5 where that draws it, else as Always. The countdown always sits under the
+  draws both while the candles on screen are built from the last price, and Line and
+  label, Line, Label and Hidden draw exactly what they name wherever the broker sends
+  a last price (a chart saved with the earlier Always reads as Line and label); its
+  colour is its own setting whose default follows the light and dark theme. The gear
+  menu has a Last price line box under Lines and a Last price label box under Labels,
+  and each changes only its own drawing. The countdown always sits under the
   lowest price tag drawn on the pane, while the tag of the price the candles end on
   keeps its own place and the others stack around it; without a last price from the
-  broker no last price line is drawn; orders use the Bid and the Ask whatever is
-  drawn. Bid/Ask labels avoid overlap/axis-width shifts;
+  broker neither its line nor its tag is drawn; orders use the Bid and the Ask
+  whatever is drawn. Bid/Ask labels avoid overlap/axis-width shifts;
   timeframe buttons share one 44 px width, and a shown tick interval's longer label
   (`1000T`) widens the whole row together.
 - Live P&L right-aligns within the widest amount observed per position, expanding

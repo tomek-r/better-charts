@@ -1,19 +1,13 @@
 import { ColorPickerButton } from '../../../../../shared/ui/colorPicker/ColorPickerButton';
 import type { SelectOption } from '../../../../../shared/ui/select/Select';
+import { BID_ASK_DRAWING_MODE_LABELS } from '../../../engine/surface/chartScalesAppearance';
 import { QUOTE_LINE_MODES, type QuoteLineMode } from '../../settingFields';
 import { SelectWithSwatches } from './selectWithSwatches';
 import type { SettingRowProps } from './settingRowProps';
 
-const QUOTE_LINE_MODE_LABELS: Readonly<Record<QuoteLineMode, string>> = {
-  lineAndLabel: 'Line and label',
-  line: 'Line',
-  label: 'Label',
-  hidden: 'Hidden',
-};
-
 const QUOTE_LINE_MODE_OPTIONS: readonly SelectOption[] = QUOTE_LINE_MODES.map((mode) => ({
   value: mode,
-  label: QUOTE_LINE_MODE_LABELS[mode],
+  label: BID_ASK_DRAWING_MODE_LABELS[mode],
 }));
 
 /** The mode an option names; the select only ever names one of the four the field holds. */

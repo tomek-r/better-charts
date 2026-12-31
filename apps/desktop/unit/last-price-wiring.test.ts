@@ -11,7 +11,7 @@ import { createHiddenChartUpdates } from '../src/features/chart/engine/surface/h
 type ScalesTargets = ConstructorParameters<typeof ChartScalesPresenter>[0];
 type BidAskCall = readonly [ask: number | undefined, bid: number | undefined, last: number | undefined];
 
-const LAST_PRICE_STATE = { visible: true, color: '#ff5252' };
+const LAST_PRICE_STATE = { lineVisible: true, labelVisible: true, color: '#ff5252' };
 
 function createLiveBars(): ChartLiveBars {
   return { update: () => undefined } as unknown as ChartLiveBars;

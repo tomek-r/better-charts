@@ -216,6 +216,8 @@ export interface ChoiceSettingField extends SettingFieldIdentity {
   readonly kind: 'choice';
   readonly defaultValue: string;
   readonly options: readonly ChoiceOption[];
+  /** Values older versions stored, each mapped to the option this build offers instead. */
+  readonly renamedValues?: ReadonlyMap<string, string>;
 }
 
 export interface PercentSettingField extends SettingFieldIdentity, NumberFieldUnit {
@@ -352,11 +354,17 @@ function readColorList(raw: unknown, length: number): readonly string[] | undefi
   return colors;
 }
 
-function readChoice(raw: unknown, options: readonly ChoiceOption[]): string | undefined {
+/** The option a stored choice names: a value older versions stored reads as the option it now names. */
+function readChoice(
+  raw: unknown,
+  options: readonly ChoiceOption[],
+  renamedValues?: ReadonlyMap<string, string>,
+): string | undefined {
   if (typeof raw !== 'string') {
     return undefined;
   }
-  return options.some((option) => option.value === raw) ? raw : undefined;
+  const value = renamedValues?.get(raw) ?? raw;
+  return options.some((option) => option.value === value) ? value : undefined;
 }
 
 function hasExactKeys(raw: unknown, expectedKeys: readonly string[]): raw is Readonly<Record<string, unknown>> {
@@ -511,7 +519,7 @@ const SETTING_VALUE_READERS: Readonly<
 /** The value `raw` holds if it fits the field's kind, undefined when it does not. */
 export function readSettingValue(field: ChartSettingField, raw: unknown): ChartSettingValue | undefined {
   if (field.kind === 'choice') {
-    return readChoice(raw, field.options);
+    return readChoice(raw, field.options, field.renamedValues);
   }
   if (field.kind === 'toggledChoice') {
     return readToggledChoice(raw, field.options);

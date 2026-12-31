@@ -45,7 +45,7 @@ test('every scales setting reads back the value it names', () => {
     scaleModeButtons: 'always',
     countdown: false,
     bidAsk: { mode: 'label', bid: '#112233', ask: '#445566' },
-    lastPrice: 'always',
+    lastPrice: 'line',
     lastPriceColor: '#778899',
     dayOfWeek: false,
     dateFormat: 'monthDayNumeric',
@@ -58,7 +58,7 @@ test('every scales setting reads back the value it names', () => {
     scaleModeButtons: 'always',
     countdown: false,
     bidAsk: { mode: 'label', bid: '#112233', ask: '#445566' },
-    lastPrice: { mode: 'always', color: '#778899' },
+    lastPrice: { mode: 'line', color: '#778899' },
     timeLabels: { dayOfWeek: false, dateFormat: 'monthDayNumeric', hourFormat: 'h12' },
     invertScale: true,
     priceScaleMode: 'logarithmic',
@@ -78,9 +78,9 @@ test('a last price mode or colour that does not read falls back on its own', () 
     ...DEFAULTS,
     lastPrice: { mode: 'followMt5', color: '#778899' },
   });
-  expect(scalesAppearanceOf({ lastPrice: 'always', lastPriceColor: 42 })).toEqual({
+  expect(scalesAppearanceOf({ lastPrice: 'label', lastPriceColor: 42 })).toEqual({
     ...DEFAULTS,
-    lastPrice: { mode: 'always', color: palette.textTertiary },
+    lastPrice: { mode: 'label', color: palette.textTertiary },
   });
 });
 

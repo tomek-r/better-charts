@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openChartMenu } from './helpers/chartMenu';
 import { chartSettingsDialog, openChartSettingsDialog, openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { expectUtcZoneSaved, lastSavedOverridesArgs, timeZoneButton, UTC_CLOCK } from './helpers/chartTimeZonePage';
+import { expectOptionLabels } from './helpers/select';
 import {
   chartScopeKey,
   expectNoErrors,
@@ -347,6 +348,7 @@ test('the checkbox rows of a tab keep a full row gap between them', async ({ pag
   const collected = await gotoWithStub(page);
   await openChart(page);
   const dialog = await openChartSettingsTab(page, 'Status line');
+  await waitForDialogSettled(dialog);
 
   const row = (text: string) => dialog.locator('.chart-settings-row').filter({ hasText: text });
   const first = (await row('Chart values').boundingBox())!;
@@ -540,6 +542,19 @@ test('choosing Hidden for Bid and ask then OK stores the mode with both colours'
   await page.getByRole('option', { name: 'Hidden', exact: true }).click();
   const bidAsk = { mode: 'hidden', bid: palette.down, ask: palette.up };
   await expectKeptOverrides(page, dialog, { scales: { bidAsk } });
+  expectNoErrors(collected);
+});
+
+test('the Last price list offers the five modes, and Label then OK stores the label', async ({ page }) => {
+  const collected = await gotoWithStub(page);
+  const dialog = await openScalesTab(page);
+  const lastPrice = dialog.getByRole('button', { name: 'Last price', exact: true });
+
+  await expectOptionLabels(lastPrice, ['Follow MT5', 'Line and label', 'Line', 'Label', 'Hidden']);
+  // The helper closes the list with Escape, so the select is opened again to pick the mode.
+  await lastPrice.click();
+  await page.getByRole('option', { name: 'Label', exact: true }).click();
+  await expectKeptOverrides(page, dialog, { scales: { lastPrice: 'label' } });
   expectNoErrors(collected);
 });
 

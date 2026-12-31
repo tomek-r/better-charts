@@ -9,8 +9,9 @@ import {
   defaultChartScalesAppearance,
   drawsBidAskLabels,
   drawsBidAskLines,
-  drawsLastPrice,
+  lastPriceDrawing,
   sameBidAskAppearance,
+  type BidAskDrawingMode,
   type BidAskDrawingState,
   type ChartBidAskAppearance,
   type ChartLastPriceAppearance,
@@ -47,9 +48,9 @@ export interface QuoteLinesSnapshot {
  * two sides of the spread. The last traded price has its own line and tag beside them.
  *
  * What is drawn of the pair, and in which colours, is the Bid and ask setting's, and what is drawn of the
- * last traded price is the Last Price setting's. While the price axis shows a Heikin Ashi close instead of
- * the real prices, the pair marks that close and keeps the real spread (see `setDrawnClose`); the trading
- * overlays keep the palette colours the trading rows give them.
+ * last traded price, its line and its tag each on their own, is the Last Price setting's. While the price
+ * axis shows a Heikin Ashi close instead of the real prices, the pair marks that close and keeps the real
+ * spread (see `setDrawnClose`); the trading overlays keep the palette colours the trading rows give them.
  */
 export class PriceLineController {
   private readonly nativePriceLines = new Map<string, IPriceLine>();
@@ -98,7 +99,7 @@ export class PriceLineController {
     this.redrawQuote();
   }
 
-  /** What the Last Price setting asks: whether its line and tag are drawn, and in which colour. */
+  /** What the Last Price setting asks: what is drawn of the last traded price, and in which colour. */
   setLastPriceAppearance(appearance: ChartLastPriceAppearance): void {
     if (samePlainValue(appearance, this.lastPrice)) {
       return;
@@ -136,7 +137,7 @@ export class PriceLineController {
       visible: drawsBidAskLines(this.bidAsk.mode),
       ask: quote.ask,
       bid: quote.bid,
-      last: quote.last,
+      last: this.drawsLastLine() ? quote.last : undefined,
       askColor: this.bidAsk.ask,
       bidColor: this.bidAsk.bid,
       lastColor: this.lastPrice.color,
@@ -145,7 +146,7 @@ export class PriceLineController {
 
   /**
    * The quote as the axis draws it: the real Bid, Ask and last traded price, or the prices the drawn close puts
-   * them at. The last traded price comes back only while it is drawn.
+   * them at. The last traded price comes back only while its line or its tag is drawn.
    */
   drawnQuote(): QuotePrices {
     const moved = quoteMovedOntoClose(this.state.priceLines, this.drawnClose, this.closeSide());
@@ -153,16 +154,16 @@ export class PriceLineController {
   }
 
   /**
-   * The prices the countdown is placed from: the drawn quote, except that while the Bid and Ask labels are
-   * hidden and the last price is drawn, only the last price comes back. With no label drawn at all the whole
-   * drawn quote comes back, so the countdown keeps the Bid's place: hiding the labels does not hide it.
+   * The prices the countdown is placed from: the drawn quote while the Bid and Ask labels are drawn, the last
+   * traded price alone while they are hidden and its own label is drawn, and the Bid and the Ask alone when
+   * nothing labels the axis: hiding the labels never hides the countdown.
    */
   countdownQuote(): QuotePrices {
     const quote = this.drawnQuote();
-    if (drawsBidAskLabels(this.bidAsk.mode) || !this.drawsLast()) {
-      return quote;
+    if (!this.drawsLastLabel()) {
+      return { ask: quote.ask, bid: quote.bid };
     }
-    return { last: quote.last };
+    return drawsBidAskLabels(this.bidAsk.mode) ? quote : { last: quote.last };
   }
 
   /** The real Bid, Ask and last price and where the axis draws them, which the dev test hook reads back. */
@@ -179,12 +180,12 @@ export class PriceLineController {
 
   /** What is drawn of the last traded price right now, which the dev test hook reads back. */
   lastPriceState(): LastPriceDrawingState {
-    return { visible: this.drawsLast(), color: this.lastPrice.color };
+    return { lineVisible: this.drawsLastLine(), labelVisible: this.drawsLastLabel(), color: this.lastPrice.color };
   }
 
   /** Which tag keeps its own price: the last price's while the candles end on it and its tag is drawn. */
   anchorSide(): QuoteSide {
-    return this.candlesFollowLast && this.drawsLast() ? 'last' : 'bid';
+    return this.candlesFollowLast && this.drawsLastLabel() ? 'last' : 'bid';
   }
 
   /** Repaints what the quote is drawn on: the axis tags, the native lines and the overlay canvases. */
@@ -194,9 +195,24 @@ export class PriceLineController {
     this.onQuoteOverlay?.();
   }
 
-  /** Whether the last traded price is drawn: its setting draws it and the broker has sent a price for it. */
+  /** The drawing the Last Price setting asks of the last traded price, as the candles on screen now end. */
+  private lastDrawing(): BidAskDrawingMode {
+    return lastPriceDrawing(this.lastPrice.mode, this.candlesFollowLast);
+  }
+
+  /** Whether the last traded price's line is drawn: its setting draws it and the broker sent the price. */
+  private drawsLastLine(): boolean {
+    return drawsBidAskLines(this.lastDrawing()) && this.hasLastPrice();
+  }
+
+  /** Whether the last traded price's tag is drawn: its setting draws it and the broker sent the price. */
+  private drawsLastLabel(): boolean {
+    return drawsBidAskLabels(this.lastDrawing()) && this.hasLastPrice();
+  }
+
+  /** Whether the last traded price is drawn at all: its line, its tag, or both of them. */
   private drawsLast(): boolean {
-    return drawsLastPrice(this.lastPrice.mode, this.candlesFollowLast) && this.hasLastPrice();
+    return this.drawsLastLine() || this.drawsLastLabel();
   }
 
   /** Whether the broker has sent a last traded price the chart can draw. */
@@ -220,16 +236,23 @@ export class PriceLineController {
   }
 
   /**
-   * The tags' prices: the drawn quote with its pair marked hidden while the Bid and ask setting hides the pair's
-   * tags, and no prices at all while the last traded price is not drawn either, so a hidden axis is left alone.
+   * The tags' prices: the pair's while the Bid and ask setting draws their tags, the last traded price's own
+   * while its tag is drawn, and no prices at all while nothing labels the axis, so it is left alone.
    */
   private quoteTagState(): PriceAxisTagsState {
-    const { ask, bid, last } = this.drawnQuote();
-    const prices = { ask, bid, last, anchorSide: this.anchorSide() };
-    if (drawsBidAskLabels(this.bidAsk.mode)) {
-      return { ...prices, pairHidden: false };
+    const pairLabelsDrawn = drawsBidAskLabels(this.bidAsk.mode);
+    const lastLabelDrawn = this.drawsLastLabel();
+    if (!pairLabelsDrawn && !lastLabelDrawn) {
+      return {};
     }
-    return this.drawsLast() ? { ...prices, pairHidden: true } : {};
+    const { ask, bid, last } = this.drawnQuote();
+    return {
+      ask,
+      bid,
+      last: lastLabelDrawn ? last : undefined,
+      anchorSide: this.anchorSide(),
+      pairHidden: !pairLabelsDrawn,
+    };
   }
 
   sync(): void {

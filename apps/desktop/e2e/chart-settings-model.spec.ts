@@ -432,6 +432,19 @@ test('a stored scales layer keeps the fields it can read and drops the rest', ()
   expect(layer).toEqual({ scales: { countdown: false, dayOfWeek: true } });
 });
 
+/** The four drawings a stored last price mode can name, each read back as it was stored. */
+const LAST_PRICE_DRAWINGS = ['lineAndLabel', 'line', 'label', 'hidden'];
+
+test('a stored last price mode older versions wrote reads as the drawing it now names', () => {
+  const readLastPrice = (lastPrice: string): unknown => readChartSettingsLayer({ scales: { lastPrice } });
+
+  expect(readLastPrice('always')).toEqual({ scales: { lastPrice: 'lineAndLabel' } });
+  for (const drawing of LAST_PRICE_DRAWINGS) {
+    expect(readLastPrice(drawing)).toEqual({ scales: { lastPrice: drawing } });
+  }
+  expect(readLastPrice('constructor')).toEqual({});
+});
+
 test('a stored bid and ask whose colour is not a colour is dropped whole', () => {
   const layer = readChartSettingsLayer({ scales: { bidAsk: { mode: 'line', bid: 'nope', ask: palette.up } } });
 

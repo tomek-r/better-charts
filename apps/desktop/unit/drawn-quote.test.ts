@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import { quoteMovedOntoClose } from '../src/features/chart/engine/quotes/drawnQuote';
 import {
   defaultChartScalesAppearance,
-  drawsLastPrice,
+  lastPriceDrawing,
 } from '../src/features/chart/engine/surface/chartScalesAppearance';
 import { setActivePalette } from '../src/shared/theme/palette';
 
@@ -49,19 +49,29 @@ test('still leaves a quote without a bid alone', () => {
   expect(quote.bid).toBeUndefined();
 });
 
-test('draws the last price in the always mode, whatever the candles end on', () => {
-  expect(drawsLastPrice('always', true)).toBe(true);
-  expect(drawsLastPrice('always', false)).toBe(true);
+test('draws the last price line and label in the follow MT5 mode while the candles end on it', () => {
+  expect(lastPriceDrawing('followMt5', true)).toBe('lineAndLabel');
+  expect(lastPriceDrawing('followMt5', false)).toBe('hidden');
+});
+
+test('draws the last price line and label whatever the candles end on', () => {
+  expect(lastPriceDrawing('lineAndLabel', true)).toBe('lineAndLabel');
+  expect(lastPriceDrawing('lineAndLabel', false)).toBe('lineAndLabel');
+});
+
+test('draws the last price line alone whatever the candles end on', () => {
+  expect(lastPriceDrawing('line', true)).toBe('line');
+  expect(lastPriceDrawing('line', false)).toBe('line');
+});
+
+test('draws the last price label alone whatever the candles end on', () => {
+  expect(lastPriceDrawing('label', true)).toBe('label');
+  expect(lastPriceDrawing('label', false)).toBe('label');
 });
 
 test('draws no last price in the hidden mode, whatever the candles end on', () => {
-  expect(drawsLastPrice('hidden', true)).toBe(false);
-  expect(drawsLastPrice('hidden', false)).toBe(false);
-});
-
-test('draws the last price in the follow MT5 mode only while the candles end on it', () => {
-  expect(drawsLastPrice('followMt5', true)).toBe(true);
-  expect(drawsLastPrice('followMt5', false)).toBe(false);
+  expect(lastPriceDrawing('hidden', true)).toBe('hidden');
+  expect(lastPriceDrawing('hidden', false)).toBe('hidden');
 });
 
 test('follows MT5 for the last price until the setting says otherwise', () => {
