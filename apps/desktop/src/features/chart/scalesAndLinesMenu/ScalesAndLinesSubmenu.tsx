@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   focusEndRow,
   focusSiblingRow,
@@ -53,6 +54,12 @@ function submenuOrigin(submenu: HTMLElement, row: HTMLElement): SubmenuOrigin | 
   };
 }
 
+/** The panel that holds the menu the row belongs to, which draws the submenu beside the menu. */
+function panelHolding(row: HTMLButtonElement): HTMLElement | null {
+  const panel = row.parentElement?.parentElement;
+  return panel instanceof HTMLElement ? panel : null;
+}
+
 interface ScalesAndLinesSubmenuProps {
   /** The row's label, which names the submenu for the keyboard and for assistive tech. */
   readonly label: string;
@@ -65,8 +72,9 @@ interface ScalesAndLinesSubmenuProps {
 }
 
 /**
- * The rows a row of the Scales and lines menu opens: a menu of its own, drawn inside the menu's panel so that
- * an outside press closes the menu and its submenu together.
+ * The rows a row of the Scales and lines menu opens: a menu of its own, hung from the panel that holds the
+ * menu rather than from the menu itself, because a menu taller than its chart scrolls and would cut off what
+ * it holds. The submenu stays in the panel, so an outside press closes the menu and its submenu together.
  */
 export function ScalesAndLinesSubmenu({ label, row, opening, onClose, children }: ScalesAndLinesSubmenuProps) {
   const submenuRef = useRef<HTMLDivElement>(null);
@@ -99,6 +107,12 @@ export function ScalesAndLinesSubmenu({ label, row, opening, onClose, children }
     menuRows(submenuRef.current).at(0)?.focus();
   }, [opening]);
 
+  // The panel draws the submenu beside the menu, outside the menu's own scrolling box.
+  const panel = panelHolding(row);
+  if (panel === null) {
+    return null;
+  }
+
   const closeToRow = () => {
     onClose();
     row.focus();
@@ -121,7 +135,7 @@ export function ScalesAndLinesSubmenu({ label, row, opening, onClose, children }
     event.stopPropagation();
   };
 
-  return (
+  return createPortal(
     <div
       ref={submenuRef}
       className={`ticket-menu ${MENU_SUBMENU_CLASS}`}
@@ -131,6 +145,7 @@ export function ScalesAndLinesSubmenu({ label, row, opening, onClose, children }
       onKeyDown={onKeyDown}
     >
       {children}
-    </div>
+    </div>,
+    panel,
   );
 }
