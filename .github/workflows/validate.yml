@@ -79,8 +79,13 @@ jobs:
       - name: Capture tool self-test
         run: python scripts/capture_reconcile_snapshot.py --self-test
 
-  e2e:
+  e2e-shard:
+    name: Browser tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       MT5_BACKEND_ENABLED: "0"
     steps:
@@ -104,4 +109,16 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: pnpm --filter better-charts exec playwright install-deps chromium
       - name: Browser tests
-        run: pnpm test:e2e
+        run: pnpm test:e2e --shard=${{ matrix.shard }}/4
+
+  # The main branch rules require a check named "e2e"; a skipped required check counts as passed, so this job
+  # always runs and fails when a shard failed or was cancelled.
+  e2e:
+    needs: e2e-shard
+    if: always()
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require every shard to pass
+        env:
+          SHARDS_RESULT: ${{ needs.e2e-shard.result }}
+        run: test "$SHARDS_RESULT" = success
