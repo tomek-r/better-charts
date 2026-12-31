@@ -159,7 +159,7 @@ const CLOSE_CONFIRM_CASES: readonly CloseConfirmCase[] = [
     positions: [EURUSD_BUY],
     positionId: '1001',
     volume: undefined,
-    dialogTitle: 'Close position?',
+    dialogTitle: 'Close position',
     confirmLabel: 'Close position',
     summary: 'EURUSD BUY, 0.5 units',
     sentPositionId: '1001',
@@ -170,7 +170,7 @@ const CLOSE_CONFIRM_CASES: readonly CloseConfirmCase[] = [
     positions: [EURUSD_BUY],
     positionId: '1001',
     volume: '0.25',
-    dialogTitle: 'Close part of position?',
+    dialogTitle: 'Close part of position',
     confirmLabel: 'Close 0.25 units',
     summary: 'EURUSD BUY, 0.25 units',
     sentPositionId: '1001',
@@ -181,7 +181,7 @@ const CLOSE_CONFIRM_CASES: readonly CloseConfirmCase[] = [
     positions: [EURUSD_BUY, GBPUSD_SELL],
     positionId: '2002',
     volume: undefined,
-    dialogTitle: 'Close position?',
+    dialogTitle: 'Close position',
     confirmLabel: 'Close position',
     summary: 'GBPUSD SELL, 0.25 units',
     sentPositionId: '2002',
@@ -192,7 +192,7 @@ const CLOSE_CONFIRM_CASES: readonly CloseConfirmCase[] = [
     positions: [USDJPY_TICKET_ONLY],
     positionId: '99',
     volume: undefined,
-    dialogTitle: 'Close position?',
+    dialogTitle: 'Close position',
     confirmLabel: 'Close position',
     summary: 'USDJPY BUY, 1 units',
     sentPositionId: '99',
@@ -456,7 +456,7 @@ for (const closeCase of CLOSE_CONFIRM_CASES) {
       surface.result.current.actions.confirmPositionClose(closeCase.positionId, closeCase.volume);
     });
 
-    expect(screen.getByText(closeCase.dialogTitle)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: closeCase.dialogTitle })).toBeTruthy();
     expect(screen.getByText(closeCase.summary)).toBeTruthy();
     expect(screen.getByText(ONE_CLICK_HINT)).toBeTruthy();
     expect(host.calls).toStrictEqual([]);
@@ -562,7 +562,7 @@ test('reverse asks for confirmation when one-click trading is off and sends the 
     surface.result.current.actions.confirmPositionReverse('1001');
   });
 
-  expect(screen.getByText('Reverse position?')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Reverse position' })).toBeTruthy();
   expect(screen.getByText('EURUSD BUY to SELL, 0.5 units')).toBeTruthy();
   expect(screen.getByText(REVERSE_HINT)).toBeTruthy();
   expect(host.calls).toStrictEqual([]);

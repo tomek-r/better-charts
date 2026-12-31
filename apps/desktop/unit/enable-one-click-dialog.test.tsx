@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import { EnableOneClickDialog } from '../src/features/execution/EnableOneClickDialog';
 import { reducedMotionMatchMedia, restoreWindowMatchMedia, setWindowMatchMedia } from './helpers/reducedMotionWindow';
 
-const TITLE = 'Enable one-click trading?';
+const TITLE = 'Enable one-click trading';
 const CONFIRM_LABEL = 'Enable';
 
 /** The consequence the dialog states first: what leaves at once, with nothing to review beforehand. */

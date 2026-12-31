@@ -424,8 +424,10 @@ Not implemented: break even.
   lists a group's tools in registry order, split into the runs of the `section` each tool declares
   (a heading and a divider between the runs), and a tool that declares a `shortcut` shows its
   Alt/Option binding at the row's right edge. Every tool that places drawings carries a star in the
-  menu; the starred ones float in a draggable bar over the chart, whose place is kept across runs
-  (`better-charts.favorite-toolbar-pos`), and a starred tool activates on its declared `alt+key`.
+  menu; the starred ones float in one draggable bar over the chart grid, which can be dragged
+  across every open chart; its place is kept across runs as a share of the free room
+  (`better-charts.favorite-toolbar-pos`), so it follows a window resize and stays in sight, and a
+  starred tool activates on its declared `alt+key`.
   On macOS every key the page handles asks the app to show the pointer again once the page's handlers
   have returned, repeats included, because consuming a key hides the pointer there: the Option tool
   bindings, invert, logarithmic and reset view, Escape, Enter, Tab, arrows and undo, in a text field or
@@ -853,8 +855,9 @@ One-click trading is one app-wide switch, off by default and fail-closed: only a
 true turns it on. It sits in App settings' Trading tab and in the Chart Settings Trading tab, and
 switching it on asks for confirmation first. While it is off, every way of closing a position — the
 chart's ✕ chip, the partial-close presets and the positions card's Close button — and every way of
-reversing one asks before sending: Close position?, Close part of position? or Reverse position?,
-each with a line saying one-click trading skips the question. While it is on, they send at once.
+reversing one asks before sending, in a dialog titled Close position, Close part of position or
+Reverse position; the close dialogs say one-click trading skips the question.
+While it is on, they send at once.
 
 A reverse runs in two sequential legs. The position closes first and the opposite side opens only
 once that close reports `filled`: a rejected or unknown close, a command error, a bridge disconnect

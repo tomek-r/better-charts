@@ -97,7 +97,7 @@ test('an enable request shows the confirmation and leaves the switch off until c
 
   expect(getOneClickTrading()).toBe(false);
   expect(switchBox().checked).toBe(false);
-  expect(screen.getByRole('heading').textContent).toBe('Enable one-click trading?');
+  expect(screen.getByRole('heading').textContent).toBe('Enable one-click trading');
   expect(screen.getByRole('button', { name: 'Enable' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
 });

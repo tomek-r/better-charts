@@ -1,5 +1,6 @@
 import type { ChartGroup } from '../../chart-groups/chartGroups';
 import { layoutPaneRects, readLayoutSizes, type ChartPaneRect } from '../../chart/layout/chartLayoutSizes';
+import { FavoriteDrawingToolsBar } from '../../tools/favorites/FavoriteDrawingToolsBar';
 import { useChartTabs } from '../chartTabs';
 import type { OpenChart } from '../openChart';
 import { useChartGroup, useHiddenTabs, useOpenCharts } from '../OpenChartsProvider';
@@ -74,7 +75,8 @@ function liveTabLayers(
 
 /**
  * The window's open charts side by side in the saved layout, keeping visited tabs mounted behind the active
- * tab within the bridge's live-chart cap so returning to them is instant without reloading.
+ * tab within the bridge's live-chart cap so returning to them is instant without reloading. The favorites bar
+ * hangs over the whole grid, so it can be dragged across every open chart.
  */
 export function ChartGrid() {
   const visibleCharts = useOpenCharts();
@@ -116,6 +118,7 @@ export function ChartGrid() {
           </div>
         );
       })}
+      <FavoriteDrawingToolsBar />
     </div>
   );
 }

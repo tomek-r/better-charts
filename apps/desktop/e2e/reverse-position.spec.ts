@@ -48,7 +48,7 @@ const OPPOSITE_ORDER = {
 const DRAFT_ID = 'draft-001';
 const HALF_DONE_LEAD = 'Position closed, but opening the opposite sell failed: ';
 const NO_RETRY_TAIL = '. No retry was sent.';
-const REVERSE_DIALOG = 'Reverse position?';
+const REVERSE_DIALOG = 'Reverse position';
 const REVERSE_SUMMARY = 'EURUSD BUY to SELL, 1 units';
 
 /** A portfolio holding the one open EURUSD buy the stub's seed quote and session describe. */
@@ -198,7 +198,7 @@ test('with one-click trading off each reverse asks first, then closes before it 
   page,
 }) => {
   const collected = await openReverseFixture(page);
-  const dialog = page.getByRole('dialog', { name: REVERSE_DIALOG });
+  const dialog = page.getByRole('dialog', { name: REVERSE_DIALOG, exact: true });
   let reversed = 0;
 
   for (const entry of REVERSE_ENTRIES) {

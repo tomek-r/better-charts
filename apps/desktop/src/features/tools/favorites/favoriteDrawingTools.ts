@@ -75,22 +75,27 @@ export function useFavoriteDrawingTools(): FavoriteDrawingTools {
   return { favorites, isFavorite: (id: string) => favorites.includes(id), toggleFavorite };
 }
 
-/** The two offsets of a stored place, when the stored value carries both as numbers. */
-function storedOffsets(value: unknown): { left: number; top: number } | undefined {
+/** The two shares of a stored place; the {left, top} pixels of an earlier version carry no shares. */
+function storedShares(value: unknown): { across: number; down: number } | undefined {
   if (typeof value !== 'object' || value === null) {
     return undefined;
   }
-  const { left, top } = value as Record<string, unknown>;
-  if (typeof left !== 'number' || typeof top !== 'number' || !Number.isFinite(left) || !Number.isFinite(top)) {
+  const { across, down } = value as Record<string, unknown>;
+  if (typeof across !== 'number' || typeof down !== 'number' || !Number.isFinite(across) || !Number.isFinite(down)) {
     return undefined;
   }
-  return { left: Math.max(left, 0), top: Math.max(top, 0) };
+  return { across: clampedShare(across), down: clampedShare(down) };
 }
 
-/** The place the favorites bar was left at; nothing usable stored reads as the default place. */
+/** One stored share limited to 0..1, so a place written outside the room still stands inside it. */
+function clampedShare(share: number): number {
+  return Math.min(Math.max(share, 0), 1);
+}
+
+/** The place the favorites bar was left at; missing, malformed or earlier-version storage reads as the default. */
 export function loadFavoriteBarPosition(storage?: Pick<Storage, 'getItem'>): DrawingToolbarPosition {
-  const offsets = storedOffsets(readStoredJson(FAVORITE_BAR_POSITION_KEY, storage));
-  return offsets === undefined ? { anchor: 'topCentre' } : { anchor: 'dragged', ...offsets };
+  const shares = storedShares(readStoredJson(FAVORITE_BAR_POSITION_KEY, storage));
+  return shares === undefined ? { anchor: 'topCentre' } : { anchor: 'dragged', ...shares };
 }
 
 export function saveFavoriteBarPosition(position: DrawingToolbarPosition, storage?: Pick<Storage, 'setItem'>): void {
@@ -98,5 +103,5 @@ export function saveFavoriteBarPosition(position: DrawingToolbarPosition, storag
     // The default place is not a choice to remember: the bar centres itself again next run.
     return;
   }
-  writeStoredJson(FAVORITE_BAR_POSITION_KEY, { left: position.left, top: position.top }, storage);
+  writeStoredJson(FAVORITE_BAR_POSITION_KEY, { across: position.across, down: position.down }, storage);
 }

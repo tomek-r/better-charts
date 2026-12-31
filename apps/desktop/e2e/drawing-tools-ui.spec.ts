@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   FLYOUT_SECTIONS,
   FLYOUT_TOOLS,
@@ -8,6 +8,7 @@ import {
   expectGroupHeadTool,
   favoriteToolButtons,
   favoritesBar,
+  flyoutItem,
   openToolFlyout,
   placeDrawing,
   pressShortcutHere,
@@ -47,6 +48,9 @@ const QUICK_STYLE_CONTROLS: readonly string[] = [
 /** The width and the dash style the quick-style case picks. */
 const WIDTH_OPTION = '3px';
 const STYLE_OPTION = 'Dashed';
+
+/** The background a browser reports for an element that paints none, which is how an unlit row reads. */
+const TRANSPARENT = 'rgba(0, 0, 0, 0)';
 
 /** One drawing the channel case places: the tool, its backend id and the anchors to click for it. */
 interface PlacedTool {
@@ -130,6 +134,20 @@ async function expectChart(page: Page): Promise<void> {
   await expect(page.locator(CHART_HOST)).toBeVisible();
 }
 
+/** The background colour an element actually paints, so two hover lights can be told apart. */
+async function backgroundOf(locator: Locator): Promise<string> {
+  return locator.evaluate((element) => getComputedStyle(element).backgroundColor);
+}
+
+/** The layout box of an element, failing loudly when the browser reports none. */
+async function visibleBox(locator: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  const box = await locator.boundingBox();
+  if (box === null) {
+    throw new Error('Expected the hovered element to have a layout box');
+  }
+  return box;
+}
+
 /** The shortcut table entry of one key. */
 function shortcutTool(key: string): ShortcutTool {
   const tool = SHORTCUT_TOOLS.find((candidate) => candidate.key === key);
@@ -187,6 +205,34 @@ test.describe('trend line tools flyout', () => {
     for (const badge of SHORTCUT_BADGES) {
       await expect(flyout.getByText(badge, { exact: true })).toBeVisible();
     }
+  });
+
+  test('hovering a tool or its star lights the whole row and leaves the star its own background', async ({ page }) => {
+    await openChart(page);
+    await openToolFlyout(page);
+
+    const row = flyoutItem(page, 'Trendline');
+    const star = row.locator('.tool-flyout-star');
+    const otherRow = flyoutItem(page, 'Ray');
+
+    await otherRow.getByRole('menuitemradio').hover();
+    await expect.poll(() => backgroundOf(row)).toBe(TRANSPARENT);
+
+    await row.getByRole('menuitemradio').hover();
+    await expect.poll(() => backgroundOf(row)).not.toBe(TRANSPARENT);
+    const rowHighlight = await backgroundOf(row);
+    await expect.poll(() => backgroundOf(star)).toBe(TRANSPARENT);
+    await expect.poll(() => backgroundOf(otherRow)).toBe(TRANSPARENT);
+
+    await star.hover();
+    await expect.poll(() => backgroundOf(star)).not.toBe(TRANSPARENT);
+    // The star lies inside the row's box, so its own light paints on top of the row's highlight.
+    await expect.poll(() => backgroundOf(row)).toBe(rowHighlight);
+    expect(await backgroundOf(star)).not.toBe(rowHighlight);
+
+    const rowBox = await visibleBox(row);
+    const starBox = await visibleBox(star);
+    expect(starBox.x + starBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width);
   });
 });
 

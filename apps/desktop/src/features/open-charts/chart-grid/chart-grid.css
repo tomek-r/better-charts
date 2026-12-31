@@ -187,3 +187,9 @@
 .chart-pane:has(.chart-anchored-panel) .chart-pane-close {
   visibility: hidden;
 }
+
+/* A menu a chart opens stands over the favorites bar; the frame's own stacking context would hold it below
+   the bar, so the frame gives it up while the menu is open. */
+.chart-pane:has(.chart-anchored-panel) .chart-frame {
+  isolation: auto;
+}
