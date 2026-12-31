@@ -115,6 +115,11 @@ export async function leaveAndEvictEurUsd(page: Page): Promise<void> {
   await expect.poll(() => savedEntry(page, EVICTION_CHART_IDS[0])).toBeTruthy();
 }
 
+/** Waits until the page's only live chart is there to be read, as it is not at once after a reload. */
+export async function waitForLiveChart(page: Page): Promise<void> {
+  await page.waitForFunction(() => (window as unknown as { __chartTests?: unknown[] }).__chartTests?.length === 1);
+}
+
 /** The time and prices of the bars the only live chart shows. */
 export async function shownBars(page: Page): Promise<SavedBar[]> {
   return page.evaluate(() => {
