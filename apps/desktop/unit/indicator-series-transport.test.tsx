@@ -23,6 +23,8 @@ interface HostRig {
   readonly commands: SentCommand[];
   /** Every event the source registered, oldest first. */
   readonly listened: string[];
+  /** The events that have at least one listener now, in registration order. */
+  listeningTo(): string[];
   /** Publishes one payload to the listeners of `event`, the way the host does. */
   publish(event: string, payload: unknown): void;
   /** Makes every command the source sends from now on fail, as a host refusing the series does. */
@@ -211,6 +213,9 @@ function createHostRig(): HostRig {
     bridge,
     commands,
     listened,
+    listeningTo() {
+      return [...listeners].filter(([, registered]) => registered.size > 0).map(([event]) => event);
+    },
     publish(event, payload) {
       for (const listener of listeners.get(event) ?? []) {
         listener(payload);
@@ -364,6 +369,8 @@ test('a read that stopped listening hears no answer published afterwards', async
 test('every read of the source shares one registration of the two series events', async () => {
   const rig = createHostRig();
   const source = createIndicatorSeriesSource(() => 'EURUSD', rig.bridge);
+  listenTo(source, OLDER_M5_BARS_QUERY.key);
+  listenTo(source, NEWEST_M15_QUERY.key);
 
   source.request(OLDER_M5_BARS_QUERY);
   source.request(NEWEST_M15_QUERY);
@@ -371,4 +378,65 @@ test('every read of the source shares one registration of the two series events'
 
   expect(rig.listened).toStrictEqual(['indicator-series', 'indicator-series-unavailable']);
   expect(rig.commands).toStrictEqual([CHART_SYMBOL_COMMAND, NEWEST_CANDLES_COMMAND]);
+});
+
+test('the last read leaving removes both events, and a later read registers them again', async () => {
+  const rig = createHostRig();
+  const source = createIndicatorSeriesSource(() => 'EURUSD', rig.bridge);
+  const first = listenTo(source, OLDER_M5_BARS_QUERY.key);
+  source.request(OLDER_M5_BARS_QUERY);
+  await rig.settle();
+
+  first.stop();
+
+  expect(rig.listeningTo()).toStrictEqual([]);
+
+  const second = listenTo(source, OLDER_M5_BARS_QUERY.key);
+  source.request(OLDER_M5_BARS_QUERY);
+  await rig.settle();
+
+  expect(rig.listeningTo()).toStrictEqual([SERIES_ROUTE.pageEvent, SERIES_ROUTE.refusalEvent]);
+
+  rig.publish(SERIES_ROUTE.pageEvent, CHART_SYMBOL_PAGE);
+
+  expect(second.answers).toStrictEqual([CHART_SYMBOL_PAGE_ANSWER]);
+});
+
+test('one of two reads leaving keeps both events and the other still hears its page', async () => {
+  const rig = createHostRig();
+  const source = createIndicatorSeriesSource(() => 'EURUSD', rig.bridge);
+  const older = listenTo(source, OLDER_M5_BARS_QUERY.key);
+  const newest = listenTo(source, NEWEST_M15_QUERY.key);
+  older.stop();
+  await rig.settle();
+
+  expect(rig.listeningTo()).toStrictEqual([SERIES_ROUTE.pageEvent, SERIES_ROUTE.refusalEvent]);
+  rig.publish(SERIES_ROUTE.pageEvent, NEWEST_CANDLES_PAGE);
+
+  expect(newest.answers).toStrictEqual([NEWEST_CANDLES_ANSWER]);
+});
+
+test('a read that leaves before its events finish registering leaves none once settled', async () => {
+  const rig = createHostRig();
+  const source = createIndicatorSeriesSource(() => 'EURUSD', rig.bridge);
+  const heard = listenTo(source, OLDER_M5_BARS_QUERY.key);
+
+  heard.stop();
+  await rig.settle();
+
+  expect(rig.listeningTo()).toStrictEqual([]);
+});
+
+test('stopping a read twice does not silence a newer read of the same key', async () => {
+  const rig = createHostRig();
+  const source = createIndicatorSeriesSource(() => 'EURUSD', rig.bridge);
+  const first = listenTo(source, OLDER_M5_BARS_QUERY.key);
+  first.stop();
+  const second = listenTo(source, OLDER_M5_BARS_QUERY.key);
+  first.stop();
+  source.request(OLDER_M5_BARS_QUERY);
+  await rig.settle();
+  rig.publish(SERIES_ROUTE.pageEvent, CHART_SYMBOL_PAGE);
+
+  expect(second.answers).toStrictEqual([CHART_SYMBOL_PAGE_ANSWER]);
 });

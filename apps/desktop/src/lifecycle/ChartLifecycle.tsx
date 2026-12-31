@@ -2,7 +2,8 @@ import { useCallback, useEffect } from 'react';
 import { useStore } from 'zustand';
 import { useBridgeSessionHandles, type BridgeSessionHandles } from '../features/bridge/BridgeSessionProvider';
 import {
-  useBridgeAccount,
+  useBridgeAccountCurrency,
+  useBridgeAccountIdentity,
   useBridgeConnectionSelector,
   useBridgeMarketSelector,
   useBridgePortfolio,
@@ -112,7 +113,7 @@ function ChartPositionOverlayStream({
     snapshot: market.snapshot,
     instrument: market.instrument,
   }));
-  const account = useBridgeAccount();
+  const accountCurrency = useBridgeAccountCurrency();
   const portfolio = useBridgePortfolio();
   const symbol = snapshot.symbol;
   // Known instrument digits settle the overlay's precision, so from then on a
@@ -131,7 +132,7 @@ function ChartPositionOverlayStream({
   const submitSwapPendingRef = useOrderTicketStores().coordination.submitSwapPendingRef;
   const { clearStagedWidget } = useOrderTicketChartActions();
   useBridgeStreamEffects(
-    { ...session, snapshot, instrument, account, portfolio, quotePrecision },
+    { ...session, snapshot, instrument, account: accountCurrency, portfolio, quotePrecision },
     {
       chart: workspace.chart,
       positionOverlayState: workspace.positionOverlayState,
@@ -186,10 +187,10 @@ function ChartSelectionKeeper({ session }: { session: BridgeSessionHandles }) {
   const symbolLoading = useBridgeMarketSelector((market) => market.symbolLoading);
   const historyWaitStartedAtMs = useStore(session.stores.market, (state) => state.historyWaitStartedAtMs);
   const status = useBridgeConnectionSelector((connection) => connection.status);
-  const account = useBridgeAccount();
+  const accountIdentity = useBridgeAccountIdentity();
   // A pick or a history wait still waiting for its snapshot leaves the previous window on screen.
   const pending = symbolLoading || historyWaitStartedAtMs !== undefined;
-  useLastChartSelectionEffects(session.selection, { ...snapshot, pending }, status, account);
+  useLastChartSelectionEffects(session.selection, { ...snapshot, pending }, status, accountIdentity);
   return null;
 }
 

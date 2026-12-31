@@ -1,5 +1,6 @@
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
+import type { MoneyAccount } from '../../shared/accountFormat';
 import type {
   AccountSnapshot,
   BridgeStatus,
@@ -38,6 +39,9 @@ export interface BridgeChartState {
   hasCandles: boolean;
   chartError: string | undefined;
 }
+
+/** The fields that say whose account it is; a balance or equity tick of it stays the same identity. */
+export type AccountIdentity = Pick<AccountSnapshot, 'accountLogin' | 'brokerServer'>;
 
 export function useBridgeConnectionSelector<T>(selector: (connection: BridgeConnection) => T): T {
   const stores = useBridgeStoresOf('useBridgeConnectionSelector');
@@ -154,6 +158,27 @@ export function useBridgeAccountSelector<T>(selector: (account: AccountSnapshot 
 
 export function useBridgeAccount(): AccountSnapshot | undefined {
   return useBridgeAccountSelector((account) => account);
+}
+
+/** Picks account fields shallowly, so a snapshot that leaves them alone keeps the pick's identity. */
+function useAccountPick<T>(pick: (account: AccountSnapshot) => T): T | undefined {
+  return useBridgeAccountSelector(useShallow((account) => (account ? pick(account) : undefined)));
+}
+
+/** The account's identity alone; a balance or equity tick of the same login and server reaches no reader. */
+export function useBridgeAccountIdentity(): AccountIdentity | undefined {
+  return useAccountPick((account) => ({
+    accountLogin: account.accountLogin,
+    brokerServer: account.brokerServer,
+  }));
+}
+
+/** The account's money fields alone; the overlay reprices on a currency change and not on an equity tick. */
+export function useBridgeAccountCurrency(): MoneyAccount | undefined {
+  return useAccountPick((account) => ({
+    currency: account.currency,
+    currencyDigits: account.currencyDigits,
+  }));
 }
 
 export function useBridgePortfolio(): PortfolioSnapshot | undefined {

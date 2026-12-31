@@ -49,10 +49,18 @@ function createFakeBridge(fault: BridgeFault = 'none'): FakeBridge {
       return Promise.resolve(undefined as unknown as Answer);
     },
     listen<Payload>(eventName: string, onPayload: (payload: Payload) => void): Promise<() => void> {
-      registrations.push({ eventName, onPayload: (payload) => onPayload(payload as Payload) });
-      return Promise.resolve(() => undefined);
+      const registration: Registration = { eventName, onPayload: (payload) => onPayload(payload as Payload) };
+      registrations.push(registration);
+      return Promise.resolve(() => dropRegistration(registration));
     },
   };
+  /** Drops the listener, so `registrations` lists exactly the listeners the route still holds. */
+  function dropRegistration(registration: Registration): void {
+    const index = registrations.indexOf(registration);
+    if (index >= 0) {
+      registrations.splice(index, 1);
+    }
+  }
   /** Hands `payload` to every listener the route registered for `eventName`. */
   function emit(eventName: string, payload: unknown): void {
     for (const registration of registrations) {
@@ -62,6 +70,11 @@ function createFakeBridge(fault: BridgeFault = 'none'): FakeBridge {
     }
   }
   return { bridge, registrations, invocations, emit };
+}
+
+/** The events the route still listens to, in registration order. */
+function registeredEvents(bridge: FakeBridge): string[] {
+  return bridge.registrations.map((registration) => registration.eventName);
 }
 
 /** A route whose command echoes its query and whose queries may name their own symbol. */
@@ -152,7 +165,7 @@ test('a listener that left hears nothing while the other one on its key still he
   expect(second.heard).toEqual(['delta:3']);
 });
 
-test('an unsubscribe called twice also drops the listener a later subscribe added under that key', () => {
+test('an unsubscribe called twice leaves the listener a later subscribe added under that key', () => {
   const { bridge, record } = createProbe();
   const first = record('epsilon');
   first.leave();
@@ -162,7 +175,7 @@ test('an unsubscribe called twice also drops the listener a later subscribe adde
   bridge.emit(pageChannel, { key: 'epsilon', price: 5 });
 
   expect(first.heard).toEqual([]);
-  expect(later.heard).toEqual([]);
+  expect(later.heard).toEqual(['epsilon:5']);
 });
 
 test('the two events are registered once however many reads subscribe and request', async () => {
@@ -179,6 +192,21 @@ test('the two events are registered once however many reads subscribe and reques
     { command: probeCommand, args: { key: 'zeta', symbol: chartOwnSymbol } },
     { command: probeCommand, args: { key: 'eta', symbol: chartOwnSymbol } },
   ]);
+});
+
+test('the last read leaving removes both registrations and a later subscribe adds them again', async () => {
+  const { bridge, record } = createProbe();
+  const sole = record('xi');
+  await settle();
+  expect(registeredEvents(bridge)).toEqual([pageChannel, refusalChannel]);
+
+  sole.leave();
+  await settle();
+  expect(registeredEvents(bridge)).toEqual([]);
+
+  record('omicron');
+  await settle();
+  expect(registeredEvents(bridge)).toEqual([pageChannel, refusalChannel]);
 });
 
 test('a query naming its own symbol is read for that symbol instead of the chart one', async () => {
