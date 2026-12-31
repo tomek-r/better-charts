@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use sqlite_store::{rusqlite, Migration, SqliteDatabase, StoreError};
@@ -60,7 +61,7 @@ WHERE account_key = ?1 AND symbol = ?2 AND from_ms = ?3 AND ticks = ?4";
 const DELETE_ALL_BLOCKS_SQL: &str = "DELETE FROM tick_blocks";
 
 /// Deletes the blocks whose account key belongs to the queried server, cut out
-/// the same way as `BROKER_SIZES_SQL`; equality keeps `%` and `_` literal.
+/// the same way as `broker_server`; equality keeps `%` and `_` literal.
 const DELETE_BROKER_BLOCKS_SQL: &str = "\
 DELETE FROM tick_blocks
 WHERE substr(account_key, instr(account_key, '@') + 1) = ?1";
@@ -69,14 +70,14 @@ const INSERT_BLOCK_SQL: &str = "\
 INSERT INTO tick_blocks (account_key, symbol, from_ms, to_ms, tick_size, ticks)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
-/// One row per broker server: the account key's slice after its first `@`, or
-/// the whole key when it holds none (`instr` answers 0, so the slice starts at 1).
-const BROKER_SIZES_SQL: &str = "\
-SELECT substr(account_key, instr(account_key, '@') + 1) AS server,
-       coalesce(sum(length(ticks)), 0) AS bytes
+/// One row per account key: the bytes its stored blocks hold. Grouping by the
+/// bare key lets SQLite walk the primary-key index and take each blob's length
+/// from its row header; grouping by a computed server key sorts every row whole,
+/// tick blobs included.
+const ACCOUNT_SIZES_SQL: &str = "\
+SELECT account_key, coalesce(sum(length(ticks)), 0)
 FROM tick_blocks
-GROUP BY server
-ORDER BY server";
+GROUP BY account_key";
 
 /// Errors raised while reading or writing stored ticks.
 #[derive(Debug, Error)]
@@ -232,16 +233,20 @@ impl TickStore {
     /// symbols, sorted by server.
     pub(super) fn broker_sizes(&self) -> Result<Vec<BrokerTickSize>, StoreError> {
         self.database.read(|connection| {
-            let mut statement = connection.prepare(BROKER_SIZES_SQL)?;
+            let mut statement = connection.prepare(ACCOUNT_SIZES_SQL)?;
             let mut rows = statement.query([])?;
-            let mut sizes = Vec::new();
+            let mut bytes_per_server: BTreeMap<String, u64> = BTreeMap::new();
             while let Some(row) = rows.next()? {
-                sizes.push(BrokerTickSize {
-                    server: row.get(0)?,
-                    bytes: u64::try_from(row.get::<_, i64>(1)?).unwrap_or_default(),
-                });
+                let account_key: String = row.get(0)?;
+                let bytes = u64::try_from(row.get::<_, i64>(1)?).unwrap_or_default();
+                *bytes_per_server
+                    .entry(broker_server(&account_key).to_owned())
+                    .or_default() += bytes;
             }
-            Ok(sizes)
+            Ok(bytes_per_server
+                .into_iter()
+                .map(|(server, bytes)| BrokerTickSize { server, bytes })
+                .collect())
         })
     }
 
@@ -485,6 +490,14 @@ fn extend_coverage(cursor_ms: i64, (from_ms, to_ms): (i64, i64)) -> Option<i64> 
         return None;
     }
     Some(cursor_ms.max(to_ms))
+}
+
+/// The server of an account key: the part after its first `@`, or the whole key
+/// when it holds none.
+fn broker_server(account_key: &str) -> &str {
+    account_key
+        .split_once('@')
+        .map_or(account_key, |(_login, server)| server)
 }
 
 fn has_other_tick_size(
