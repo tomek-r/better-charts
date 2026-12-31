@@ -1040,6 +1040,29 @@ test('a bar the host holds no footprint for draws as a plain candle', async ({ p
   expectNoErrors(collected);
 });
 
+/** Switches the app's appearance to the light theme through App settings, until the page itself is light. */
+async function switchAppToLightTheme(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'App settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'App settings' });
+  await dialog.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await dialog.getByRole('radio', { name: 'Light' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+}
+
+test('switching the app theme keeps the footprints drawn and asks the host for nothing', async ({ page }) => {
+  const { collected } = await openFootprintWindow(page);
+  await expect.poll(async () => (await footprintSettings(page)).at(-1)).toEqual(DEFAULT_FOOTPRINT_REQUEST);
+  const asked = await footprintSettings(page);
+
+  await switchAppToLightTheme(page);
+  await waitTwoAnimationFrames(page);
+
+  // The light palette repaints the cells the series already holds, so no bar of the window is published again.
+  expect(await footprintPointCount(page)).toBe(TWO_BAR_FOOTPRINT_EVENT.bars.length);
+  expect(await footprintSettings(page)).toEqual(asked);
+  expectNoErrors(collected);
+});
+
 test('a forming footprint rewrites the newest bar alone', async ({ page }) => {
   const { collected, drawn } = await openFootprintWindow(page);
 
