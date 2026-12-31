@@ -5,6 +5,8 @@ import type { BridgeSessionStores } from '../src/features/bridge/bridgeSessionSt
 import {
   marketHasCandles,
   useBridgeAccount,
+  useBridgeAccountCurrency,
+  useBridgeAccountIdentity,
   useBridgeAccountSelector,
   useBridgeChartState,
   useBridgeConnectionSelector,
@@ -613,4 +615,112 @@ test('a selector hook stops reading the session once its component unmounts', ()
 
   expect(readsWhileMounted).toBeGreaterThan(0);
   expect(reads).toBe(readsWhileMounted);
+});
+
+/** One currency digit more than the account carries now, so publishing it changes the money fields. */
+const MORE_CURRENCY_DIGITS = (TRADED_ACCOUNT.currencyDigits ?? 0) + 1;
+
+/** A login the bridge has not published yet, so publishing it changes the account's identity. */
+const SWITCHED_LOGIN = '50123457';
+
+/** An equity a tick above the traded account's: account amounts are decimal strings, so it is written as one. */
+const TICKED_EQUITY = '10051.00';
+
+interface AccountReaderRig {
+  /** The session's bridge stores, so a case can publish the account the bridge next reports. */
+  readonly stores: BridgeSessionStores;
+  /** How many times the reader of each account field rendered since the two mounted. */
+  readonly renders: { identity: number; currency: number };
+  /** What the identity reader hands its component now. */
+  readonly identity: () => ReturnType<typeof useBridgeAccountIdentity>;
+  /** What the currency reader hands its component now. */
+  readonly currency: () => ReturnType<typeof useBridgeAccountCurrency>;
+}
+
+/** Mounts both readers on one session, so a case counts the renders an account the bridge publishes causes. */
+function mountAccountReaders(account: AccountSnapshot | undefined): AccountReaderRig {
+  const session = mountSession();
+  if (account !== undefined) {
+    session.stores.account.setState({ account });
+  }
+  const renders = { identity: 0, currency: 0 };
+  const identity = renderHook(
+    () => {
+      renders.identity += 1;
+      return useBridgeAccountIdentity();
+    },
+    { wrapper: session.wrapper },
+  );
+  const currency = renderHook(
+    () => {
+      renders.currency += 1;
+      return useBridgeAccountCurrency();
+    },
+    { wrapper: session.wrapper },
+  );
+  return {
+    stores: session.stores,
+    renders,
+    identity: () => identity.result.current,
+    currency: () => currency.result.current,
+  };
+}
+
+test('neither account reader has a value while no account is known', () => {
+  const readers = mountAccountReaders(undefined);
+
+  expect(readers.identity()).toBeUndefined();
+  expect(readers.currency()).toBeUndefined();
+});
+
+test('an equity tick of the same login and currency renders neither account reader again', () => {
+  const readers = mountAccountReaders(TRADED_ACCOUNT);
+  const rendersBeforeTick = { ...readers.renders };
+
+  act(() => {
+    // Every equity tick republishes a snapshot with a changed equity; login, server and currency stay.
+    readers.stores.account.setState({
+      account: { ...TRADED_ACCOUNT, equity: TICKED_EQUITY },
+    });
+  });
+
+  expect(readers.renders).toStrictEqual(rendersBeforeTick);
+});
+
+test('a changed login renders the identity reader alone', () => {
+  const readers = mountAccountReaders(TRADED_ACCOUNT);
+  const rendersBeforeSwitch = { ...readers.renders };
+
+  act(() => {
+    readers.stores.account.setState({ account: { ...TRADED_ACCOUNT, accountLogin: SWITCHED_LOGIN } });
+  });
+
+  expect(readers.renders).toStrictEqual({
+    identity: rendersBeforeSwitch.identity + 1,
+    currency: rendersBeforeSwitch.currency,
+  });
+  expect(readers.identity()).toStrictEqual({
+    accountLogin: SWITCHED_LOGIN,
+    brokerServer: TRADED_ACCOUNT.brokerServer,
+  });
+});
+
+test('changed currency digits render the currency reader alone', () => {
+  const readers = mountAccountReaders(TRADED_ACCOUNT);
+  const rendersBeforeChange = { ...readers.renders };
+
+  act(() => {
+    readers.stores.account.setState({
+      account: { ...TRADED_ACCOUNT, currencyDigits: MORE_CURRENCY_DIGITS },
+    });
+  });
+
+  expect(readers.renders).toStrictEqual({
+    identity: rendersBeforeChange.identity,
+    currency: rendersBeforeChange.currency + 1,
+  });
+  expect(readers.currency()).toStrictEqual({
+    currency: TRADED_ACCOUNT.currency,
+    currencyDigits: MORE_CURRENCY_DIGITS,
+  });
 });

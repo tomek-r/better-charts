@@ -1,12 +1,15 @@
 // Keeps portfolio overlays synchronized with the current bridge snapshot.
 import { useEffect } from 'react';
+import type { MoneyAccount } from '../../shared/accountFormat';
 import { accountMoneyBasis } from '../../shared/money';
 import type { ChartController } from '../chart/engine/surface/chartController';
 import type { PositionOverlayState } from '../chart/engine/trading/positionOverlayTypes';
 import { syncPositionOverlay } from '../chart/engine/trading/overlayLines';
 import type { BridgeSessionState } from './bridgeSession';
 
-type BridgeStreamState = Pick<BridgeSessionState, 'snapshot' | 'instrument' | 'account' | 'portfolio'> & {
+type BridgeStreamState = Pick<BridgeSessionState, 'snapshot' | 'instrument' | 'portfolio'> & {
+  /** The account's money fields alone: a balance or equity tick of it changes nothing this effect renders. */
+  account: MoneyAccount | undefined;
   quotePrecision: number | undefined;
 };
 
