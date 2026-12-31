@@ -114,6 +114,20 @@ async function mountAndResize(): Promise<void> {
   await triggerResize();
 }
 
+/**
+ * Plays the macOS fullscreen exit animation: entering fullscreen, then the DOM resize that fires while
+ * `isFullscreen()` still reports true, so the probe must stay fullscreen until the native query flips.
+ */
+async function resizeDuringFullscreenExitAnimation(): Promise<void> {
+  await triggerResize(true);
+  expect(probeState().fullscreen).toBe('true');
+
+  await triggerResize();
+  expect(probeState().fullscreen).toBe('true');
+
+  mockState.isFullscreen.mockResolvedValue(false);
+}
+
 /** A `matchMedia` whose `(display-mode: fullscreen)` query the case fires by hand. */
 function stubFullscreenQuery(): EventTarget {
   const target = new EventTarget();
@@ -174,16 +188,9 @@ test('syncs fullscreen exit from Tauri onResized and onMoved without a second DO
   const probe = screen.getByTestId('probe');
   expect(probe.dataset.fullscreen).toBe('false');
 
-  // Enter fullscreen.
-  await triggerResize(true);
-  expect(probe.dataset.fullscreen).toBe('true');
+  await resizeDuringFullscreenExitAnimation();
 
-  // Simulate macOS exit animation: DOM resize fires while isFullscreen() is still true.
-  await triggerResize();
-  expect(probe.dataset.fullscreen).toBe('true');
-
-  // windowDidExitFullScreen clears fullscreen and emits tauri://resize (onResized).
-  mockState.isFullscreen.mockResolvedValue(false);
+  // windowDidExitFullScreen emits tauri://resize, which reaches the onResized listener.
   expect(resizedHandler).toBeDefined();
   await act(async () => {
     resizedHandler?.();
@@ -217,15 +224,9 @@ test('settles fullscreen state after DOM resize without follow-up events and sch
   expect(mockState.isFullscreen).toHaveBeenCalledTimes(1);
 
   const probe = screen.getByTestId('probe');
-  await triggerResize(true);
-  expect(probe.dataset.fullscreen).toBe('true');
+  await resizeDuringFullscreenExitAnimation();
 
-  // DOM resize fires while isFullscreen() is still true.
-  await triggerResize();
-  expect(probe.dataset.fullscreen).toBe('true');
-
-  // Fullscreen clears slightly later with no further event.
-  mockState.isFullscreen.mockResolvedValue(false);
+  // Fullscreen clears slightly later, with no further event to trigger it.
   await act(async () => {
     vi.advanceTimersByTime(500);
   });

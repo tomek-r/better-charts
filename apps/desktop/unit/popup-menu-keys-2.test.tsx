@@ -2,6 +2,7 @@
 import type { KeyboardEvent } from 'react';
 import { afterEach, expect, test } from 'vitest';
 import { focusCheckedRow, focusFirstRow, handleMenuKey } from '../src/shared/ui/popup/popupMenuKeys';
+import { rowAt } from './helpers/popupMenuRows';
 
 /** One row a menu draws: the role it plays, the name it shows, and what keeps the keys off it. */
 interface RowSpec {
@@ -72,15 +73,6 @@ function drawMenu(specs: readonly RowSpec[]): DrawnMenu {
   return { menu, rows };
 }
 
-/** The row a case expects the keys to land on, named so a failure shows the position it missed. */
-function rowAt(rows: readonly HTMLButtonElement[], index: number): HTMLButtonElement {
-  const row = rows.at(index);
-  if (row === undefined) {
-    throw new Error(`the menu drew no row at ${index}`);
-  }
-  return row;
-}
-
 /** A menu of command rows, numbered in the order the keys walk them. */
 function commandRows(count: number): RowSpec[] {
   const rows: RowSpec[] = [];
@@ -111,6 +103,15 @@ function pressOn(menu: HTMLElement | null): KeyPresses {
     handleMenuKey(keyEvent(key, log), menu, onClose);
   };
   return { log, press };
+}
+
+/** Draws a three-command menu with the focus on its middle row, beside the recorder its keys answer to. */
+function drawCommandMenuOnMiddleRow(): { opened: HTMLButtonElement; presses: KeyPresses } {
+  const { menu, rows } = drawMenu(commandRows(3));
+  const opened = rowAt(rows, 1);
+  opened.focus();
+  const presses = pressOn(menu);
+  return { opened, presses };
 }
 
 /** The walks the arrow keys take in a three-row menu, one case for each side of the wrap they make. */
@@ -156,10 +157,7 @@ for (const walk of WALK_CASES) {
 }
 
 test('Escape stops the page default, closes the menu and leaves the focus on the row it was on', () => {
-  const { menu, rows } = drawMenu(commandRows(3));
-  const opened = rowAt(rows, 1);
-  opened.focus();
-  const presses = pressOn(menu);
+  const { opened, presses } = drawCommandMenuOnMiddleRow();
   presses.press('Escape');
 
   expect(presses.log).toEqual(['preventDefault', 'close']);
@@ -167,10 +165,7 @@ test('Escape stops the page default, closes the menu and leaves the focus on the
 });
 
 test('a key the menu does not answer to leaves the page default and the focus alone', () => {
-  const { menu, rows } = drawMenu(commandRows(3));
-  const opened = rowAt(rows, 1);
-  opened.focus();
-  const presses = pressOn(menu);
+  const { opened, presses } = drawCommandMenuOnMiddleRow();
   presses.press('Enter');
 
   expect(presses.log).toEqual([]);

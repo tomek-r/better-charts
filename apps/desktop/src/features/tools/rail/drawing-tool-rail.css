@@ -48,32 +48,10 @@
   width: 40px;
   /* Outside the rail the height variable is unset; the drawer strip keeps the full 40px button. */
   height: var(--tool-rail-button-height, 40px);
-  border: 1px solid transparent;
-  border-radius: var(--border-radius);
-  padding: 0;
-  color: var(--color-muted-strong);
   background: transparent;
-  cursor: pointer;
   font-size: 15px;
   line-height: 1;
   font-family: inherit;
-}
-
-.tool-rail-btn:hover {
-  border-color: var(--color-border);
-  color: var(--color-text-secondary);
-  background: var(--color-raised);
-}
-
-.tool-rail-btn:focus-visible {
-  outline: none;
-  border-color: var(--color-accent);
-}
-
-.tool-rail-btn.active {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
-  background: var(--color-accent-fill);
 }
 
 .drawing-tool-icon {
@@ -167,10 +145,6 @@
   max-height: calc(100vh - 92px - var(--tab-bar-height));
   overflow-y: auto;
   padding: 5px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--border-radius);
-  background: var(--color-panel);
-  box-shadow: 0 10px 30px var(--color-scrim);
 }
 
 /* One menu row with the star beside it, so starring never widens the row it belongs to.

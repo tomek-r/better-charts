@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
-import type { IndicatorFrame } from '../src/features/chart/engine/indicators/indicatorFrame';
 import type { SettingValues } from '../src/features/chart/engine/settings/settingInputs';
 import { DonchianIndicator } from '../src/features/indicators/donchian/donchianIndicator';
 import { donchianPlugin } from '../src/features/indicators/donchian/donchianPlugin';
@@ -12,10 +11,9 @@ import { ParabolicSarIndicator } from '../src/features/indicators/psar/psarIndic
 import { psarPlugin } from '../src/features/indicators/psar/psarPlugin';
 import { SupertrendIndicator } from '../src/features/indicators/supertrend/supertrendIndicator';
 import { supertrendPlugin } from '../src/features/indicators/supertrend/supertrendPlugin';
+import { expectPlot, plotValues } from './helpers/indicatorPlots';
 import { expectLiveTicksMatchLoad } from './helpers/indicatorParity';
 
-/** A double carries about fifteen digits, so a hand-computed fraction is compared to twelve of them. */
-const FRACTION_DIGITS = 12;
 /** 2024-01-01T00:00:00Z, a Monday, and the minute the synthetic bars start on. */
 const SERIES_START_SECONDS = 1_704_067_200;
 const BAR_INTERVAL_SECONDS = 60;
@@ -59,23 +57,6 @@ function spreadSeries(closes: readonly number[], spread: number): RenderBar[] {
   return closes.map((close, index) => priceBar(index, close, close + spread, close - spread));
 }
 
-/** One plot of every bar in a frame, in bar order. */
-function plotOf(frame: IndicatorFrame, plotIndex: number): readonly (number | null)[] {
-  return frame.bars.map((frameBar) => frameBar.values[plotIndex]);
-}
-
-/** Compares one plot bar by bar: numbers to twelve places, and a gap where the plot breaks. */
-function expectPlot(actual: readonly (number | null)[], expected: readonly (number | null)[]): void {
-  expect(actual).toHaveLength(expected.length);
-  for (const [index, value] of expected.entries()) {
-    if (value === null) {
-      expect(actual[index]).toBeNull();
-    } else {
-      expect(actual[index]).toBeCloseTo(value, FRACTION_DIGITS);
-    }
-  }
-}
-
 test('the Donchian indicator draws the highest high, the lowest low and the basis between them', () => {
   const bars = rowsOf([
     [10, 12, 8],
@@ -84,9 +65,9 @@ test('the Donchian indicator draws the highest high, the lowest low and the basi
     [9, 10, 7],
   ]);
   const frame = new DonchianIndicator().load(bars, { length: 3 });
-  expectPlot(plotOf(frame, 0), [null, null, 11.5, 11]);
-  expectPlot(plotOf(frame, 1), [null, null, 15, 15]);
-  expectPlot(plotOf(frame, 2), [null, null, 8, 7]);
+  expectPlot(plotValues(frame, 0), [null, null, 11.5, 11]);
+  expectPlot(plotValues(frame, 1), [null, null, 15, 15]);
+  expectPlot(plotValues(frame, 2), [null, null, 8, 7]);
 });
 
 test('both channel overlays fill between their upper and lower band', () => {
@@ -104,16 +85,16 @@ test('both channel overlays fill between their upper and lower band', () => {
 test('the Keltner channels band an exponential basis by a multiple of the average true range', () => {
   const bars = spreadSeries([10, 12, 14, 13], 1);
   const frame = new KeltnerIndicator().load(bars, { length: 3, atrLength: 2, mult: 2 });
-  expectPlot(plotOf(frame, 0), [null, null, 12, 12.5]);
-  expectPlot(plotOf(frame, 1), [null, null, 17.5, 17.25]);
-  expectPlot(plotOf(frame, 2), [null, null, 6.5, 7.75]);
+  expectPlot(plotValues(frame, 0), [null, null, 12, 12.5]);
+  expectPlot(plotValues(frame, 1), [null, null, 17.5, 17.25]);
+  expectPlot(plotValues(frame, 2), [null, null, 6.5, 7.75]);
 });
 
 test('the Keltner channels band a simple basis when the exponential switch is off', () => {
   const bars = spreadSeries([10, 12, 14, 13], 1);
   const frame = new KeltnerIndicator().load(bars, { length: 3, atrLength: 2, mult: 2, useExp: false });
-  expectPlot(plotOf(frame, 0), [null, null, 12, 13]);
-  expectPlot(plotOf(frame, 2), [null, null, 6.5, 8.25]);
+  expectPlot(plotValues(frame, 0), [null, null, 12, 13]);
+  expectPlot(plotValues(frame, 2), [null, null, 6.5, 8.25]);
 });
 
 test('the Supertrend indicator trails the price and flips when a bar closes through its band', () => {
@@ -127,8 +108,8 @@ test('the Supertrend indicator trails the price and flips when a bar closes thro
     [16, 17, 15],
   ]);
   const frame = new SupertrendIndicator().load(bars, { atrLength: 2, factor: 1 });
-  expectPlot(plotOf(frame, 0), [null, null, null, 13.125, 13.125, null, 10.390625]);
-  expectPlot(plotOf(frame, 1), [null, 14.5, 14.5, null, null, 14.21875, null]);
+  expectPlot(plotValues(frame, 0), [null, null, null, 13.125, 13.125, null, 10.390625]);
+  expectPlot(plotValues(frame, 1), [null, 14.5, 14.5, null, null, 14.21875, null]);
 });
 
 test('the Supertrend lines break across the bars they draw no band on', () => {
@@ -154,7 +135,7 @@ test('the Parabolic SAR indicator trails a rising price and turns over when the 
     [19, 20, 7],
   ]);
   const frame = new ParabolicSarIndicator().load(bars, SAR_INPUTS);
-  expectPlot(plotOf(frame, 0), [null, 10, 10, 11, 12.2, 13.56, 21, 21, 18.8, 16.64, 6]);
+  expectPlot(plotValues(frame, 0), [null, 10, 10, 11, 12.2, 13.56, 21, 21, 18.8, 16.64, 6]);
 });
 
 test('the Parabolic SAR indicator starts over the price when the second bar closes lower', () => {
@@ -165,7 +146,7 @@ test('the Parabolic SAR indicator starts over the price when the second bar clos
     [6, 7, 5],
   ]);
   const frame = new ParabolicSarIndicator().load(bars, SAR_INPUTS);
-  expectPlot(plotOf(frame, 0), [null, 13, 13, 11.8]);
+  expectPlot(plotValues(frame, 0), [null, 13, 13, 11.8]);
 });
 
 test('the Parabolic SAR indicator draws crosses that break across the bars without a stop', () => {
@@ -182,16 +163,16 @@ test('the Parabolic SAR indicator draws crosses that break across the bars witho
 
 test('the Ichimoku cloud draws its four lines with the leading spans displaced forward', () => {
   const frame = new IchimokuIndicator().load(ICHIMOKU_BARS, ICHIMOKU_INPUTS);
-  expectPlot(plotOf(frame, 0), [null, null, 14, 10, 9.5, 11.5]);
-  expectPlot(plotOf(frame, 1), [null, null, null, 13, 9.5, 11.5]);
-  expectPlot(plotOf(frame, 2), [null, null, null, null, 11.5, 9.5]);
-  expectPlot(plotOf(frame, 3), [null, null, null, null, null, 12.5]);
+  expectPlot(plotValues(frame, 0), [null, null, 14, 10, 9.5, 11.5]);
+  expectPlot(plotValues(frame, 1), [null, null, null, 13, 9.5, 11.5]);
+  expectPlot(plotValues(frame, 2), [null, null, null, null, 11.5, 9.5]);
+  expectPlot(plotValues(frame, 3), [null, null, null, null, null, 12.5]);
 });
 
 test('the Ichimoku cloud draws its leading spans on their own bar when the displacement is one', () => {
   const frame = new IchimokuIndicator().load(ICHIMOKU_BARS, { ...ICHIMOKU_INPUTS, displacement: 1 });
-  expectPlot(plotOf(frame, 2), [null, null, null, 11.5, 9.5, 11.5]);
-  expectPlot(plotOf(frame, 3), [null, null, null, null, 12.5, 11.5]);
+  expectPlot(plotValues(frame, 2), [null, null, null, 11.5, 9.5, 11.5]);
+  expectPlot(plotValues(frame, 3), [null, null, null, null, 12.5, 11.5]);
 });
 
 test('the Ichimoku cloud names its four lines in plot order', () => {

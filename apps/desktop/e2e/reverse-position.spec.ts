@@ -9,10 +9,9 @@ import {
   pushCommandError,
   pushCommandUpdate,
   STUB_NOW,
-  stubInvocations,
-  type RecordedInvoke,
   type TauriStubOptions,
 } from './helpers/tauriStub';
+import { invocationsOf } from './helpers/tickChartPage';
 
 // Reverse position: the chart's ⇄ chip and the portfolio's Reverse button both close the position
 // first and open the opposite side only once the close reports `filled`. Nothing is ever retried.
@@ -63,10 +62,6 @@ async function reverseChips(page: Page): Promise<Chip[]> {
       .__stagedWidgetTest;
     return probe.realTrading().posReverses;
   });
-}
-
-async function invocationsOf(page: Page, cmd: string): Promise<RecordedInvoke[]> {
-  return (await stubInvocations(page)).filter((entry) => entry.cmd === cmd);
 }
 
 async function countOf(page: Page, cmd: string): Promise<number> {

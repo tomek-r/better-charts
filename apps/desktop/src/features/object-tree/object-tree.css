@@ -119,17 +119,14 @@
   gap: 2px;
 }
 
+/* The action's quiet look is the shared icon button's in shared/styles/quiet-icon-button.css; its size, its
+   fill and the reveal the row drives are its own. */
 .object-tree-row-action {
   display: grid;
   place-items: center;
   width: 28px;
   height: 28px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--border-radius);
-  color: var(--color-muted-strong);
   background: transparent;
-  cursor: pointer;
   /* Out of sight, still focusable, until the row is hovered or holds focus. */
   opacity: 0;
   transition:

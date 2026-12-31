@@ -1,3 +1,5 @@
+// Every module states its own imports, so this block is a deliberately independent copy.
+// jscpd:ignore-start
 import { expect, test } from 'vitest';
 import type { RenderBar } from '../src/features/chart/engine/bars/renderBar';
 import type { ChartIndicator } from '../src/features/chart/engine/indicators/indicatorContract';
@@ -26,6 +28,7 @@ import { stddevPlugin } from '../src/features/indicators/stddev/stddevPlugin';
 import { trueRangeOf } from '../src/features/indicators/trueRange';
 import { windowMean, windowMeanAbsDeviation, windowPopulationStdev } from '../src/features/indicators/windowStats';
 import { WmaIndicator, wmaPlugin } from '../src/features/indicators/wma/wmaPlugin';
+// jscpd:ignore-end
 
 /** A double carries about fifteen digits, so a hand-computed fraction is compared to twelve of them. */
 const FRACTION_DIGITS = 12;
@@ -104,6 +107,14 @@ function drawWith(average: ClosedAverage, values: readonly number[]): readonly (
   });
 }
 
+/** A length-3 average draws nothing for the values 1 and 2 it takes in: neither fills its window yet. */
+function expectTwoValuesDrawNothing(average: ClosedAverage): void {
+  expect(average.valueWith(1)).toBeNull();
+  average.commit(1);
+  expect(average.valueWith(2)).toBeNull();
+  average.commit(2);
+}
+
 /**
  * A live indicator that ticks a forming bar and then sees it close must draw what a fresh load of the same
  * bars draws: a tick redraws its own bar, leaves the state alone, and the closed bar is committed once.
@@ -176,10 +187,7 @@ test('the window statistics measure the mean, the population deviation and the m
 
 test('the weighted average weights the newest value by its length', () => {
   const average = new WeightedClosedAverage(3);
-  expect(average.valueWith(1)).toBeNull();
-  average.commit(1);
-  expect(average.valueWith(2)).toBeNull();
-  average.commit(2);
+  expectTwoValuesDrawNothing(average);
   expect(average.valueWith(3)).toBeCloseTo(14 / 6, FRACTION_DIGITS);
   average.commit(3);
   expect(average.valueWith(4)).toBeCloseTo(20 / 6, FRACTION_DIGITS);
@@ -196,10 +204,7 @@ test('a weighted average reads a tick without moving its window', () => {
 
 test('the Wilder average seeds with the simple mean and leans on itself from there', () => {
   const average = new WilderClosedAverage(3);
-  expect(average.valueWith(1)).toBeNull();
-  average.commit(1);
-  expect(average.valueWith(2)).toBeNull();
-  average.commit(2);
+  expectTwoValuesDrawNothing(average);
   expect(average.valueWith(3)).toBe(2);
   average.commit(3);
   expect(average.valueWith(4)).toBeCloseTo(8 / 3, FRACTION_DIGITS);

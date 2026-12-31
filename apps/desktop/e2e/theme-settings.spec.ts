@@ -31,6 +31,20 @@ async function expectAppliedTheme(page: Page, mode: 'dark' | 'light'): Promise<v
   });
 }
 
+/**
+ * Asserts the app asked the host to set these native theme values, in any order, as the
+ * `plugin:window|set_theme` invocations record them; `null` releases the native override.
+ */
+async function expectNativeThemeRequests(page: Page, expectedThemes: ReadonlyArray<string | null>): Promise<void> {
+  await expect
+    .poll(async () => (await stubInvocations(page)).filter((entry) => entry.cmd === 'plugin:window|set_theme'))
+    .toEqual(
+      expect.arrayContaining(
+        expectedThemes.map((theme) => expect.objectContaining({ args: expect.objectContaining({ value: theme }) })),
+      ),
+    );
+}
+
 test('switches between dark and light themes live and persists across reload', async ({ page }) => {
   await gotoWithStub(page);
   await expectAppliedTheme(page, 'dark');
@@ -52,14 +66,7 @@ test('switches between dark and light themes live and persists across reload', a
   await reopened.getByRole('radio', { name: 'Dark' }).click();
   await expectAppliedTheme(page, 'dark');
   expect(await page.evaluate((key) => localStorage.getItem(key), THEME_STORAGE_KEY)).toBe('dark');
-  await expect
-    .poll(async () => (await stubInvocations(page)).filter((entry) => entry.cmd === 'plugin:window|set_theme'))
-    .toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ args: expect.objectContaining({ value: 'light' }) }),
-        expect.objectContaining({ args: expect.objectContaining({ value: 'dark' }) }),
-      ]),
-    );
+  await expectNativeThemeRequests(page, ['light', 'dark']);
 });
 
 test('System theme option follows OS color-scheme changes', async ({ page }) => {
@@ -86,9 +93,7 @@ test('System theme releases native override and follows Tauri native theme detec
   const dialog = await openAppearanceTab(page);
   await dialog.getByRole('radio', { name: 'System' }).click();
 
-  await expect
-    .poll(async () => (await stubInvocations(page)).filter((entry) => entry.cmd === 'plugin:window|set_theme'))
-    .toEqual(expect.arrayContaining([expect.objectContaining({ args: expect.objectContaining({ value: null }) })]));
+  await expectNativeThemeRequests(page, [null]);
   await expectAppliedTheme(page, 'light');
   await expect(dialog.getByText('Currently light.')).toBeVisible();
 

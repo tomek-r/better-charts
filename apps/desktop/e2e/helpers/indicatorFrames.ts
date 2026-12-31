@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { ChartIndicatorPane } from '../../src/features/chart/engine/indicators/indicatorContract';
 import type { IndicatorFrame, IndicatorPlot } from '../../src/features/chart/engine/indicators/indicatorFrame';
 import type { IndicatorLayerState } from '../../src/features/chart/engine/indicators/indicatorLayerState';
@@ -70,6 +70,11 @@ export async function showFrame(
 /** Every indicator the display layer draws, in the order it was shown. */
 export async function drawnIndicators(page: Page): Promise<IndicatorLayerState[]> {
   return page.evaluate(() => window.__chartTest!.indicators());
+}
+
+/** Waits for the first drawn indicator to show the selection handles of its plots. */
+export async function expectSelectionHandlesDrawn(page: Page): Promise<void> {
+  await expect.poll(async () => (await drawnIndicators(page))[0]?.selectionHandles).toBe(true);
 }
 
 /** The points the first plot of the first drawn indicator holds, in chart bar order. */

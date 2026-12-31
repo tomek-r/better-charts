@@ -19,9 +19,21 @@ import {
 import type { PaneArcWedge } from '../src/features/tools/geometry/arcWedge';
 import type { PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
+import { expectFibStyleDefaults } from './helpers/fibDefaultStyle';
 import {
+  BACKGROUND_ID,
+  DISTANCE_AB,
+  LEVELS_FORMAT_ID,
+  POINT_A,
+  POINT_B,
+  curveOnlySettings,
+} from './helpers/fibRingPreview';
+import {
+  ANCHOR_A_PRESS,
+  ANCHOR_B_PRESS,
   dragAnchorTo,
   hitsAt,
+  panePointOf,
   placeDrawing,
   shownRatios,
   type PressPoint,
@@ -34,13 +46,7 @@ import {
  * and the drag of each of its three handles. Pure Node, no browser.
  */
 
-/** Anchor A of a wedge placed on the preview host: bar slot 1 and price 300, at x 20 and y 100. */
-const ANCHOR_A_PRESS: PressPoint = [20, 100];
-
-/** Anchor B of that wedge: bar slot 3 and price 200, at x 60 and y 200. */
-const ANCHOR_B_PRESS: PressPoint = [60, 200];
-
-/** Anchor C of that wedge, which only aims the second edge: bar slot 3 and price 300, at x 60 and y 100. */
+/** Anchor C of a wedge placed on the preview host, which only aims the second edge: at x 60 and y 100. */
 const ANCHOR_C_PRESS: PressPoint = [60, 100];
 
 /** The three presses that place a wedge: A first, B second and the direction C last. */
@@ -49,34 +55,22 @@ const WEDGE_PRESSES: readonly PressPoint[] = [ANCHOR_A_PRESS, ANCHOR_B_PRESS, AN
 /** A press whose direction runs the same way from A as B does, out at twice its distance. */
 const ALIGNED_C_PRESS: PressPoint = [100, 300];
 
-/** The pane points those presses land on: A, B and the C that aims the second edge. */
-const POINT_A: PanePoint = { x: 20, y: 100 };
-const POINT_B: PanePoint = { x: 60, y: 200 };
-const POINT_C: PanePoint = { x: 60, y: 100 };
+/** The pane point anchor C's press lands on, which only aims the wedge's second edge. */
+const POINT_C: PanePoint = panePointOf(ANCHOR_C_PRESS);
 
 /** The anchors of the wedge those presses place, and the centre a geometry test measures from. */
 const WEDGE_ANCHORS: FibWedgeAnchors = { pointA: POINT_A, pointB: POINT_B, pointC: POINT_C };
 const ORIGIN: PanePoint = { x: 0, y: 0 };
 
-/** How long both of that wedge's edges are: the pane distance from A to B, which C only aims. */
-const DISTANCE_AB = Math.hypot(POINT_B.x - POINT_A.x, POINT_B.y - POINT_A.y);
-
 /** The pane angle the edge A-B runs at, and the bisector every arc of that wedge labels. */
 const AB_ANGLE = Math.atan2(POINT_B.y - POINT_A.y, POINT_B.x - POINT_A.x);
 const WEDGE_BISECTOR = AB_ANGLE / 2;
-
-/** The stored ids of the background row and the choice that picks the label format. */
-const BACKGROUND_ID = 'background';
-const LEVELS_FORMAT_ID = 'levelsFormat';
 
 /** The six coefficients a wedge shows at first: the rest of the ring tools' eleven stay hidden. */
 const SHOWN_RATIOS = [0.236, 0.382, 0.5, 0.618, 0.786, 1];
 
 /** The settings that show the 0.5 and 1 levels with the background off, so only arcs and trend lines answer. */
-const ARC_ONLY_SETTINGS: StoredSettings = {
-  ...shownRatios(FIB_WEDGE_LEVEL_STYLES, [0.5, 1]),
-  [settingStyleKey(BACKGROUND_ID, 'visible')]: false,
-};
+const ARC_ONLY_SETTINGS: StoredSettings = curveOnlySettings(FIB_WEDGE_LEVEL_STYLES, [0.5, 1]);
 
 /** The pane point one level's arc passes at, `angle` radians round A at a radius of that level's own. */
 function arcPointAt(radius: number, angle: number): PressPoint {
@@ -173,11 +167,8 @@ test('a wedge lists the ring tools eleven level rows, only the six up to 1 shown
 test('a wedge defaults to a solid gray trend line, six shown levels, bands a fifth strong and labels on', () => {
   const settings = readFibWedgeSettings(defaultSettingStyleValues(FIB_WEDGE_STYLES));
   expect(settings.labels).toEqual(FIB_LABEL_DEFAULTS);
-  expect(settings.bandOpacityPercent).toBe(20);
   expect(settings.levels.map((level) => level.value)).toEqual(SHOWN_RATIOS);
-  expect(settings.levels.every((level) => level.stroke.width === 2)).toBe(true);
-  expect(settings.levels.every((level) => level.stroke.style === 'solid')).toBe(true);
-  expect(settings.trendLine).toEqual({ visible: true, color: '#808080', width: 2, style: 'solid' });
+  expectFibStyleDefaults(settings, { visible: true, color: '#808080', width: 2, style: 'solid' }, 20);
 });
 
 test('a wedge reads the rows its record shows, its background strength and its label format', () => {

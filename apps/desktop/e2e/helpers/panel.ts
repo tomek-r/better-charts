@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { BrokerSymbol } from '../../src/shared/bridge/types';
-import { pushEvent, stubInvocations } from './tauriStub';
+import { brokerSymbolFixture, pushEvent, stubInvocations } from './tauriStub';
 
 /**
  * Opens the slide-out trade panel (topbar "Panel" button) and waits until the
@@ -20,6 +20,17 @@ export async function openTradePanel(page: Page): Promise<void> {
   await page.getByLabel('Toggle trade panel').click();
   await expect(page.getByLabel('Toggle trade panel')).toHaveAttribute('aria-expanded', 'true');
   await expect(panel).toBeVisible();
+}
+
+/**
+ * Opens the trade panel and returns the order ticket once its live tick value is rendered, so
+ * every scenario starts from a ticket that already follows the current quote.
+ */
+export async function openOrderTicket(page: Page): Promise<Locator> {
+  await openTradePanel(page);
+  const ticket = page.locator('section.order-ticket');
+  await expect(ticket.locator('.ticket-tick-value')).toBeVisible();
+  return ticket;
 }
 
 /** Opens the symbol-search dialog from the header button. */
@@ -50,6 +61,48 @@ export async function answerSymbolSearch(
 /** Clicks the first result row whose text contains `symbol`. */
 export async function chooseSearchResult(dialog: Locator, symbol: string): Promise<void> {
   await dialog.locator('.search-result-row').filter({ hasText: symbol }).getByRole('button').first().click();
+}
+
+/**
+ * Types `symbol` into the header search, waits until the stub's live results leave exactly one
+ * row for it and picks that row. Returns the dialog, so each caller keeps its own expectation
+ * about what the pick left on screen.
+ */
+export async function searchAndPickSymbol(page: Page, symbol: string): Promise<Locator> {
+  const { dialog, input } = await openSymbolSearch(page);
+  await input.fill(symbol);
+  await expect(dialog.locator('.search-result-row')).toHaveCount(1);
+  await chooseSearchResult(dialog, symbol);
+  return dialog;
+}
+
+/**
+ * Opens the header search, answers its first query with the NAS100 fixture and picks that
+ * result, for the specs whose subject is what the pick leaves on screen.
+ */
+export async function searchAndPickNas100(page: Page): Promise<void> {
+  const { dialog, input } = await openSymbolSearch(page);
+  await answerSymbolSearch(page, input, 'NAS100', [brokerSymbolFixture('NAS100', 'US Tech 100')]);
+  await chooseSearchResult(dialog, 'NAS100');
+}
+
+/** Clicks the ticket's buy side, opens its sizing menu and picks `sizing` from it. */
+export async function chooseTicketSizing(page: Page, sizing: string): Promise<void> {
+  await page.locator('section.order-ticket .ticket-quote-side.buy').click();
+  await page.locator('.ticket-menu-trigger').click();
+  await page.getByRole('menuitemradio', { name: sizing }).click();
+}
+
+/** Picks `side` on the ticket and switches it to a pending Limit order. */
+export async function chooseLimitOrder(ticket: Locator, side: 'buy' | 'sell'): Promise<void> {
+  await ticket.locator(`.ticket-quote-side.${side}`).click();
+  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
+}
+
+/** Picks `side` on the ticket, switches it to a pending Limit order and enters `price` as its entry. */
+export async function stageLimitOrder(page: Page, side: 'buy' | 'sell', price: string): Promise<void> {
+  await chooseLimitOrder(page.locator('section.order-ticket'), side);
+  await page.getByLabel('Order price').fill(price);
 }
 
 /** Enables a ticket exit, switches its input to price mode and enters `price`. */

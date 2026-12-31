@@ -3,6 +3,7 @@ import { Profiler, useRef } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { useDraggablePanel } from '../src/shared/ui/dialog/useDraggablePanel';
+import { sizeWindow } from './helpers/windowSize';
 
 type Placement = readonly [left: number, top: number, width: number, height: number];
 type Viewport = readonly [width: number, height: number];
@@ -16,11 +17,6 @@ interface Harness {
 }
 
 const BASE_PLACEMENT: Placement = [200, 100, 300, 200];
-
-function sizeViewport([width, height]: Viewport): void {
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
-}
 
 function placePanel(element: HTMLElement, [left, top, width, height]: Placement): void {
   element.getBoundingClientRect = () => ({
@@ -150,13 +146,13 @@ const RESIZE_CASES: readonly ResizeCase[] = [
 
 for (const resizeCase of RESIZE_CASES) {
   test(`a resize ${resizeCase.name}`, () => {
-    sizeViewport([1000, 800]);
+    sizeWindow(1000, 800);
     const harness = renderHarness();
     dragBy(harness.handle, 500, 400, 510, 430);
     expect(translateText()).toBe('10px 30px');
 
     placePanel(harness.panel, resizeCase.placement);
-    sizeViewport(resizeCase.viewport);
+    sizeWindow(...resizeCase.viewport);
     const committed = harness.probe.renders;
     emitResize();
 
@@ -176,7 +172,7 @@ const DROP_CASES: readonly { readonly name: string; readonly phase: PointerPhase
 
 for (const drop of DROP_CASES) {
   test(`${drop.name} ends the drag so a later move changes nothing`, () => {
-    sizeViewport([1000, 800]);
+    sizeWindow(1000, 800);
     const harness = renderHarness();
     firePointer(harness.handle, 'pointerdown', 500, 400);
     firePointer(harness.handle, 'pointermove', 510, 430);
@@ -193,7 +189,7 @@ for (const drop of DROP_CASES) {
 }
 
 test('unmounting while the header is held aborts the pointer listeners once', () => {
-  sizeViewport([1000, 800]);
+  sizeWindow(1000, 800);
   const abort = vi.spyOn(AbortController.prototype, 'abort');
   const harness = renderHarness();
   firePointer(harness.handle, 'pointerdown', 500, 400);

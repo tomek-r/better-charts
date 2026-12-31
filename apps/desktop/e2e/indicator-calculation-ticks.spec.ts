@@ -19,6 +19,7 @@ import { NO_FRAME_BAR } from '../src/features/indicators/indicatorFrameBars';
 import type { IndicatorTick, Candle } from '../src/shared/bridge/types';
 import { averageOf } from './helpers/averageValues';
 import { drawnTimes, drawnValues } from './helpers/indicatorFrames';
+import { FIRST_BAR_SECONDS, MILLISECONDS_PER_M5, SECONDS_PER_M5, m5Bar } from './helpers/m5Bars';
 import { EURUSD_CHART } from './helpers/savedIndicators';
 import {
   STUB_NOW,
@@ -29,7 +30,8 @@ import {
   type RecordedInvoke,
   type RecordedTicks,
 } from './helpers/tauriStub';
-import { MS_PER_MINUTE, MS_PER_SECOND, SECONDS_PER_MINUTE } from '../src/shared/time/units';
+import { tickAt } from './helpers/tickChartPage';
+import { MS_PER_MINUTE, MS_PER_SECOND } from '../src/shared/time/units';
 
 /**
  * The Calculation section's tick timeframes: the N-tick bars built from the ticks the bridge reads, how a read
@@ -37,10 +39,7 @@ import { MS_PER_MINUTE, MS_PER_SECOND, SECONDS_PER_MINUTE } from '../src/shared/
  * chart draws.
  */
 
-const SECONDS_PER_M5 = 5 * SECONDS_PER_MINUTE;
-const MILLISECONDS_PER_M5 = SECONDS_PER_M5 * MS_PER_SECOND;
-/** Nine o'clock UTC, on a five-minute boundary, so every bar of these cases starts there. */
-const FIRST_BAR_SECONDS = Date.UTC(2023, 10, 14, 9, 0) / MS_PER_SECOND;
+/** The first bar of these cases as epoch milliseconds, which is where the feed's ticks start. */
 const FIRST_BAR_MS = FIRST_BAR_SECONDS * MS_PER_SECOND;
 
 const CHART_TIMEFRAME = 'M5';
@@ -55,21 +54,11 @@ const NEWEST_M5_OPEN_MS = Math.floor(STUB_NOW / MILLISECONDS_PER_M5) * MILLISECO
 /** The M5 bar before the newest one, which the feed's first ticks fall in. */
 const PREVIOUS_M5_OPEN_MS = NEWEST_M5_OPEN_MS - MILLISECONDS_PER_M5;
 
-/** A tick of `timeMs` at `price`, quoted around it so the bid is the price a bar carries. */
-function tickAt(timeMs: number, price: number): IndicatorTick {
-  const quote = price.toFixed(2);
-  return { timeMs, bid: quote, ask: quote, last: quote, volume: 1 };
-}
-
 /** `count` ticks `spacingMs` apart from one spacing after `startMs`, each a point higher than the one before. */
 function risingTicks(count: number, startingPrice: number, startMs: number, spacingMs: number): IndicatorTick[] {
-  return Array.from({ length: count }, (_, index) => tickAt(startMs + (index + 1) * spacingMs, startingPrice + index));
-}
-
-/** An M5 chart bar `offsetBars` after the first one, flat around `close`. */
-function m5Bar(offsetBars: number, close: number): RenderBar {
-  const time = FIRST_BAR_SECONDS + offsetBars * SECONDS_PER_M5;
-  return { time, open: close, high: close, low: close, close, volume: 1 };
+  return Array.from({ length: count }, (_, index) =>
+    tickAt(startMs + (index + 1) * spacingMs, (startingPrice + index).toFixed(2)),
+  );
 }
 
 /** The chart's bar time of an epoch-millisecond instant, which a drawn point is keyed by. */
@@ -107,7 +96,7 @@ test.describe('building N-tick bars from raw ticks', () => {
 
   test('a tick without a bid takes its last price, and a tick without either is left out', () => {
     const ticks: readonly IndicatorTick[] = [
-      tickAt(FIRST_BAR_MS, 100),
+      tickAt(FIRST_BAR_MS, '100.00'),
       { timeMs: FIRST_BAR_MS + 1, bid: '0', ask: '0', last: '101.5', volume: 1 },
       { timeMs: FIRST_BAR_MS + 2, bid: '0', ask: '0', last: '0', volume: 1 },
     ];
@@ -153,7 +142,7 @@ test.describe('projecting N-tick bars onto the chart bars', () => {
       { time: FIRST_BAR_SECONDS + 900, open: 102, high: 102, low: 102, close: 102, volume: 10 },
     ];
     const ticks = [1_000, 2_500, 800_000, 1_500_000].map((offsetMs, index) =>
-      tickAt(FIRST_BAR_MS + offsetMs, 100 + index),
+      tickAt(FIRST_BAR_MS + offsetMs, (100 + index).toFixed(2)),
     );
     const tickSeries = buildTickBars(ticks, 1);
 

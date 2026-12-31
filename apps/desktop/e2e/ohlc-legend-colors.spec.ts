@@ -66,6 +66,13 @@ interface LegendWatch {
   writes: number;
 }
 
+/** The OHLC legend under test, the decimals it writes prices with and the stub bars' closes. */
+interface LegendReading {
+  legend: Locator;
+  decimals: number;
+  closes: readonly number[];
+}
+
 /** The decimals the OHLC legend writes its close price with, read from the line's own text. */
 async function legendDecimals(page: Page): Promise<number> {
   const written = /C \d+\.(\d+)/.exec((await page.getByLabel(CANDLE_LEGEND_LABEL).textContent()) ?? '');
@@ -133,9 +140,19 @@ async function openHoverLegend(page: Page): Promise<{ legend: Locator; decimals:
  * Opens the hover legend, points the pointer at bar 0 and returns that legend, the decimals it writes
  * prices with and the stub bars' closes, so a test can name the bar the legend reads.
  */
-async function hoverFirstBar(page: Page): Promise<{ legend: Locator; decimals: number; closes: readonly number[] }> {
+async function hoverFirstBar(page: Page): Promise<LegendReading> {
   const { legend, decimals } = await openHoverLegend(page);
   const closes = await hoverFromBar0(page, 0);
+  return { legend, decimals, closes };
+}
+
+/**
+ * Points the pointer at bar 0 and waits until the legend reads that bar, so a test that starts from
+ * bar 0 goes on from a legend already showing it; returns what a test needs to name any bar.
+ */
+async function hoverFirstBarReading(page: Page): Promise<LegendReading> {
+  const { legend, decimals, closes } = await hoverFirstBar(page);
+  await expect(legend).toContainText(closeText(closes[0], decimals));
   return { legend, decimals, closes };
 }
 
@@ -315,9 +332,7 @@ test('the OHLC values read the bar under the pointer in its body colour', async 
 });
 
 test('the OHLC values go back to the last bar when the pointer leaves the chart', async ({ page }) => {
-  const { legend, decimals, closes } = await hoverFirstBar(page);
-
-  await expect(legend).toContainText(closeText(closes[0], decimals));
+  const { legend, decimals, closes } = await hoverFirstBarReading(page);
 
   await page.mouse.move(0, 0);
 
@@ -333,8 +348,7 @@ test('the OHLC values keep the last bar while the pointer is over no bar', async
 });
 
 test('a move inside one bar keeps the OHLC value nodes and writes nothing into them', async ({ page }) => {
-  const { legend, decimals, closes } = await hoverFirstBar(page);
-  await expect(legend).toContainText(closeText(closes[0], decimals));
+  const { legend, decimals, closes } = await hoverFirstBarReading(page);
   await markLegendValues(page);
   const marks = await legendValueMarks(page);
   await watchLegendValues(page);

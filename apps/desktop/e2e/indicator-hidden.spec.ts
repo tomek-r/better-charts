@@ -78,6 +78,14 @@ async function openChartWithSma(page: Page): Promise<string> {
   return attachedInstanceId(page);
 }
 
+/** Attaches and hides an SMA, answering its instance id once the layer reports it hidden. */
+async function openChartWithHiddenSma(page: Page): Promise<string> {
+  const instanceId = await openChartWithSma(page);
+  await setIndicatorHidden(page, { instanceId, hidden: true });
+  await expect.poll(() => layerHidden(page)).toBe(true);
+  return instanceId;
+}
+
 test.describe('hidden indicators', () => {
   failOnPageNoise();
 
@@ -93,11 +101,8 @@ test.describe('hidden indicators', () => {
   });
 
   test('hiding and showing an attached indicator toggles its line and its row', async ({ page }) => {
-    const instanceId = await openChartWithSma(page);
+    const instanceId = await openChartWithHiddenSma(page);
 
-    await setIndicatorHidden(page, { instanceId, hidden: true });
-
-    await expect.poll(() => layerHidden(page)).toBe(true);
     await expect(hiddenLegendRows(page)).toHaveCount(1);
 
     await setIndicatorHidden(page, { instanceId, hidden: false });
@@ -107,9 +112,7 @@ test.describe('hidden indicators', () => {
   });
 
   test('a hidden indicator stays hidden when it reloads with new settings', async ({ page }) => {
-    const instanceId = await openChartWithSma(page);
-    await setIndicatorHidden(page, { instanceId, hidden: true });
-    await expect.poll(() => layerHidden(page)).toBe(true);
+    const instanceId = await openChartWithHiddenSma(page);
 
     await setIndicatorSettings(page, { instanceId, settings: { length: SHORT_SMA_LENGTH } });
 

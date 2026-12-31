@@ -6,9 +6,9 @@ import {
   type SettingInputSource,
   type SettingValues,
 } from '../chart/engine/settings/settingInputs';
-import { BarByBarIndicator } from './barByBarIndicator';
 import { bollingerStatsOf, type BollingerStats } from './bollingerStats';
-import { ClosedValueWindow, resolveWindowSettings, type WindowSettings } from './closedValueWindow';
+import type { WindowSettings } from './closedValueWindow';
+import { ClosedValueWindowIndicator } from './closedValueWindowIndicator';
 import { lengthInput, sourceInput } from './indicatorInputs';
 import { numberSetting } from './indicatorSettingValues';
 
@@ -30,16 +30,6 @@ export interface BollingerReading extends BollingerStats {
 /** What a bar measures off the window it closes: the one number it plots. */
 type WindowMeasure = (reading: BollingerReading) => number;
 
-/** The window an indicator reads from the settings: how far it spans, over which source, at which multiplier. */
-interface BollingerWindowSettings extends WindowSettings {
-  readonly mult: number;
-}
-
-function bollingerWindowOf(settings: SettingValues): BollingerWindowSettings {
-  const window = resolveWindowSettings(settings, DEFAULT_WINDOW_SETTINGS);
-  return { ...window, mult: numberSetting(settings, MULT_INPUT, DEFAULT_MULT) };
-}
-
 /** The three inputs every Bollinger-band measure asks for: the window, its source and its multiplier. */
 export function bollingerInputs(): readonly SettingInputDefinition[] {
   return [
@@ -54,26 +44,14 @@ export function bollingerInputs(): readonly SettingInputDefinition[] {
  * `mult` population deviations that measure its bands out from their mean. The state stays as of the last
  * closed bar, so a tick draws its own bar without entering the window the next one starts from.
  */
-export abstract class BollingerWindowIndicator extends BarByBarIndicator {
-  private source: SettingInputSource = DEFAULT_SOURCE;
+export abstract class BollingerWindowIndicator extends ClosedValueWindowIndicator {
+  protected readonly defaults: WindowSettings = DEFAULT_WINDOW_SETTINGS;
   private mult = DEFAULT_MULT;
-  private readonly window = new ClosedValueWindow();
 
-  /** The bars of its own timeframe the window needs before its first value is right: the whole window. */
-  warmupBars(settings: SettingValues): number {
-    return resolveWindowSettings(settings, DEFAULT_WINDOW_SETTINGS).length;
-  }
-
+  /** The multiplier the bands sit at is stored beside the window a load resets. */
   protected reset(settings: SettingValues): void {
-    const { length, source, mult } = bollingerWindowOf(settings);
-    this.source = source;
-    this.mult = mult;
-    this.window.reset(length - 1);
-  }
-
-  /** A closed bar joins the window; the bar a tick redraws never does. */
-  protected commit(bar: RenderBar): void {
-    this.window.push(sourceValue(bar, this.source));
+    super.reset(settings);
+    this.mult = numberSetting(settings, MULT_INPUT, DEFAULT_MULT);
   }
 
   /** What a bar plots: `measure` applied to the window it closes, or nothing while that window is filling. */

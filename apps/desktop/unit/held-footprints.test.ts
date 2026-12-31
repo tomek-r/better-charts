@@ -81,6 +81,15 @@ function hiddenSeriesHoldingSetAndForming() {
   return { series, footprints };
 }
 
+/** A hidden series that took one whole set holding a footprint of bars A and B. */
+function hiddenSeriesHoldingBarsAAndB() {
+  const series = fakeSeries();
+  const footprints = new HeldFootprints(series.draws);
+  footprints.setVisible(false);
+  footprints.footprints([footprintAt(BAR_A_MS, 100), footprintAt(BAR_B_MS, 100)]);
+  return { series, footprints };
+}
+
 test('a visible chart draws every footprint at once', () => {
   const series = fakeSeries();
   const footprints = new HeldFootprints(series.draws);
@@ -105,10 +114,7 @@ test('a hidden chart draws nothing and holds the whole set and the forming bars'
 });
 
 test('a whole set replaces the set and the forming footprints held before it', () => {
-  const series = fakeSeries();
-  const footprints = new HeldFootprints(series.draws);
-  footprints.setVisible(false);
-  footprints.footprints([footprintAt(BAR_A_MS, 100), footprintAt(BAR_B_MS, 100)]);
+  const { series, footprints } = hiddenSeriesHoldingBarsAAndB();
   footprints.formingFootprint(footprintAt(BAR_B_MS, 150));
   const replaced = footprintAt(BAR_A_MS, 200);
 
@@ -147,10 +153,7 @@ test('an empty set draws at once and drops every footprint held', () => {
 });
 
 test('a held set and the forming footprints after it draw as one whole set', () => {
-  const series = fakeSeries();
-  const footprints = new HeldFootprints(series.draws);
-  footprints.setVisible(false);
-  footprints.footprints([footprintAt(BAR_A_MS, 100), footprintAt(BAR_B_MS, 100)]);
+  const { series, footprints } = hiddenSeriesHoldingBarsAAndB();
   const older = footprintAt(BAR_A_MS, 200);
   const newest = footprintAt(BAR_B_MS, 300);
   footprints.formingFootprint(older);

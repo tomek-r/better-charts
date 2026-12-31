@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
-import { BridgeSessionScope } from '../src/features/bridge/BridgeSessionProvider';
-import { ChartWorkspaceScope } from '../src/features/chart/ChartWorkspaceProvider';
 import { DEFAULT_CHART_SETTINGS, withIndicators } from '../src/features/chart/chartSettings/chartSettings';
-import { ChartSettingsScope } from '../src/features/chart/chartSettings/ChartSettingsProvider';
 import {
   createChartSettingsRecord,
   type ChartSettingsRecord,
@@ -23,10 +20,10 @@ import { IndicatorActionsMenuProvider } from '../src/features/indicators/indicat
 import { IndicatorSettingsProvider } from '../src/features/indicators/IndicatorSettingsProvider';
 import { ObjectTreePanel } from '../src/features/object-tree/ObjectTreePanel';
 import { DrawingSettingsProvider } from '../src/features/tools/drawingSettings/DrawingSettingsProvider';
-import { createLockStore, LockContext } from '../src/features/tools/lock/lockSettings';
-import { ErrorNotificationsProvider } from '../src/shared/ui/notification/ErrorNotifications';
+import { createLockStore } from '../src/features/tools/lock/lockSettings';
 import { chartDrawingCommandsOf } from './helpers/chartDrawingCommands';
 import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
+import { ObjectTreeScopes } from './helpers/objectTreeScopes';
 
 afterEach(cleanup);
 
@@ -186,23 +183,15 @@ function renderPanel(options: PanelOptions): PanelRig {
 
   const session = createIsolatedBridgeSession({ workspace });
   const view = render(
-    <ErrorNotificationsProvider>
-      <ChartWorkspaceScope workspace={workspace}>
-        <BridgeSessionScope session={session}>
-          <ChartSettingsScope record={settingsRecord}>
-            <LockContext value={lockStore}>
-              <DrawingSettingsProvider>
-                <IndicatorSettingsProvider>
-                  <IndicatorActionsMenuProvider>
-                    <ObjectTreePanel />
-                  </IndicatorActionsMenuProvider>
-                </IndicatorSettingsProvider>
-              </DrawingSettingsProvider>
-            </LockContext>
-          </ChartSettingsScope>
-        </BridgeSessionScope>
-      </ChartWorkspaceScope>
-    </ErrorNotificationsProvider>,
+    <ObjectTreeScopes workspace={workspace} session={session} settingsRecord={settingsRecord} lockStore={lockStore}>
+      <DrawingSettingsProvider>
+        <IndicatorSettingsProvider>
+          <IndicatorActionsMenuProvider>
+            <ObjectTreePanel />
+          </IndicatorActionsMenuProvider>
+        </IndicatorSettingsProvider>
+      </DrawingSettingsProvider>
+    </ObjectTreeScopes>,
   );
   return { view, zOrderCalls, settingsRecord, subscriptions };
 }
@@ -225,6 +214,16 @@ function listOf(group: HTMLElement): HTMLUListElement {
 
 function rowsOf(list: HTMLElement): HTMLLIElement[] {
   return [...list.querySelectorAll<HTMLLIElement>('li.object-tree-row')];
+}
+
+/**
+ * The rows of the pane's list, once it is checked to hold drawings beside indicators and to stay out of the tab order.
+ */
+function drawingsAndIndicatorsRowsOf(paneLabel: string): HTMLLIElement[] {
+  const list = listOf(groupOf(paneLabel));
+  expect(list.getAttribute('aria-label')).toBe('Drawings and indicators');
+  expect(list.getAttribute('tabindex')).toBe('-1');
+  return rowsOf(list);
 }
 
 function rowName(row: HTMLElement): string {
@@ -253,11 +252,7 @@ test('the price pane lists its rows topmost first with the heading and the list 
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Object tree');
   expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Price pane']);
 
-  const list = listOf(groupOf('Price pane'));
-  expect(list.getAttribute('aria-label')).toBe('Drawings and indicators');
-  expect(list.getAttribute('tabindex')).toBe('-1');
-
-  const rows = rowsOf(list);
+  const rows = drawingsAndIndicatorsRowsOf('Price pane');
   expect(rows.map(rowName)).toEqual(['Trendline', SMA_NAME, 'Price bars']);
   expect(rows.map((row) => row.getAttribute('class'))).toEqual([
     'object-tree-row',
@@ -304,10 +299,7 @@ test('an own pane holding only its indicator labels the list Indicators and give
 test('an own pane holding a drawing beside its indicator lists drawings and indicators', () => {
   renderPanel({ scene: sceneOf([OWN_DRAWING]), indicators: [RSI_INDICATOR] });
 
-  const list = listOf(groupOf('Pane 2'));
-  expect(list.getAttribute('aria-label')).toBe('Drawings and indicators');
-  expect(list.getAttribute('tabindex')).toBe('-1');
-  const rows = rowsOf(list);
+  const rows = drawingsAndIndicatorsRowsOf('Pane 2');
   expect(rows.map(rowName)).toEqual(['Trendline', RSI_NAME]);
   expect(rows.map((row) => row.getAttribute('data-row-index'))).toEqual(['0', '1']);
   expect(rows.map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true']);

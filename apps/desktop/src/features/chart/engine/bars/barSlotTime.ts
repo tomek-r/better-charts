@@ -1,4 +1,5 @@
 import { timeframeBarOffset, timeframeBarTime } from '../../../../shared/bridge/timeframes';
+import type { RenderBar } from './renderBar';
 import type { TimeModel } from './timeModel';
 import { MS_PER_SECOND } from '../../../../shared/time/units';
 
@@ -24,15 +25,34 @@ export function fractionalSlotOf(barSeries: TimeModel, timeMs: number): number {
     return Number.NaN;
   }
   const time = timeMs / MS_PER_SECOND;
-  const newest = bars[bars.length - 1];
-  if (time >= newest.time) {
-    return bars.length - 1 + timeframeBarOffset(timeframe, newest.time, time);
+  const pastNewest = slotPastNewestBar(bars, timeframe, time);
+  if (pastNewest !== null) {
+    return pastNewest;
   }
   const oldest = bars[0];
   if (time < oldest.time) {
     return timeframeBarOffset(timeframe, oldest.time, time);
   }
   return slotWithinBars(barSeries, time);
+}
+
+/**
+ * The slot of a clock time at or after the newest bar: the newest bar's slot plus the timeframe steps
+ * from its open. A minute selection can lie inside the current hourly candle, and keeping the fraction
+ * holds its sub-bar time rather than collapsing both boundaries to that candle's open.
+ *
+ * Null while there are no bars or the time lies before the newest bar, which the caller places among
+ * the bars instead.
+ */
+export function slotPastNewestBar(bars: readonly RenderBar[], timeframe: string, timeSeconds: number): number | null {
+  if (bars.length === 0) {
+    return null;
+  }
+  const newest = bars[bars.length - 1];
+  if (timeSeconds < newest.time) {
+    return null;
+  }
+  return bars.length - 1 + timeframeBarOffset(timeframe, newest.time, timeSeconds);
 }
 
 /**

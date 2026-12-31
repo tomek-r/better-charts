@@ -101,6 +101,12 @@ async function expectInstallButtonsBusy(guide: Locator, pressedLabel: string): P
   await expect(buttons.nth(1)).toBeDisabled();
 }
 
+/** Both install buttons take a press again once a reopened Install step has settled its run. */
+async function expectInstallButtonsIdle(guide: Locator): Promise<void> {
+  await expect(guide.getByRole('button', { name: INSTALL_AND_RESTART_BUTTON })).toBeEnabled();
+  await expect(guide.getByRole('button', { name: INSTALL_ONLY_BUTTON })).toBeEnabled();
+}
+
 /** A compile result with nothing left to fix. */
 function cleanCompile() {
   return { errors: 0, warnings: 0, messages: [] };
@@ -292,8 +298,7 @@ test('a run refused while the guide is closed keeps its error on the reopened In
   await expectGuideOnStep(reopened, 'Install');
 
   await expect(reopened.getByRole('alert')).toHaveText(refusal);
-  await expect(reopened.getByRole('button', { name: INSTALL_AND_RESTART_BUTTON })).toBeEnabled();
-  await expect(reopened.getByRole('button', { name: INSTALL_ONLY_BUTTON })).toBeEnabled();
+  await expectInstallButtonsIdle(reopened);
 });
 
 test('a compile error found while the guide is closed reopens on the Install step with its rows', async ({ page }) => {
@@ -315,8 +320,7 @@ test('a compile error found while the guide is closed reopens on the Install ste
   await expectGuideOnStep(reopened, 'Install');
   await expect(reopened.locator('.setup-guide-install-file')).toHaveCount(2);
   await expect(reopened.locator('.setup-guide-install-file').first()).toBeVisible();
-  await expect(reopened.getByRole('button', { name: INSTALL_AND_RESTART_BUTTON })).toBeEnabled();
-  await expect(reopened.getByRole('button', { name: INSTALL_ONLY_BUTTON })).toBeEnabled();
+  await expectInstallButtonsIdle(reopened);
 });
 
 test('a retry after reopening installs again into the folder the user chose', async ({ page }) => {

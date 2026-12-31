@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { openPortfolio, portfolioSnapshot } from './helpers/portfolioPage';
-import { pushEvent, wasInvoked } from './helpers/tauriStub';
+import { confirmPositionClose, openPortfolio, portfolioSnapshot } from './helpers/portfolioPage';
+import { pushEvent } from './helpers/tauriStub';
 
 /** A `line-height: normal` line is about 1.2 font sizes tall; a wrapped value is at least two lines (~2.4). */
 const MAX_SINGLE_LINE_FONT_SIZES = 1.8;
@@ -75,9 +75,7 @@ test('a click on the grid opens the symbol chart and Close stays clickable', asy
   await page.mouse.click(grid.x + 5, grid.y + 5);
   await expect(page.locator('.chart-heading h1')).toHaveText('GBPUSD');
   await mainClose.click();
-  // One-click trading is off by default, so the close waits for the trader's confirmation.
-  await page.getByRole('button', { name: 'Close position' }).click();
-  await expect.poll(async () => (await wasInvoked(page, 'close_position')) !== undefined).toBe(true);
+  await confirmPositionClose(page);
 });
 
 test('the partial close input has the background of the order ticket inputs', async ({ page }) => {

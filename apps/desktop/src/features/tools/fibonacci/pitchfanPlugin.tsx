@@ -1,3 +1,5 @@
+// Every module states its own imports, so this block is a deliberately independent copy.
+// jscpd:ignore-start
 import type { SettingInputDefinition, SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { SettingStyleDefinition, SettingStyleLevel } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContract';
@@ -27,6 +29,7 @@ import {
   type FibFanRayStroke,
   type FibStrokedLevel,
 } from './fibToolPlugin';
+// jscpd:ignore-end
 
 /**
  * The pitchfan: three anchors A, B and C, the median ray from A through the middle of B and C with the

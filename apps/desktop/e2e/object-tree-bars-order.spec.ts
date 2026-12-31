@@ -4,6 +4,7 @@ import {
   PRICE_PANE_GROUP,
   SMA_9_CLOSE,
   openObjectTree,
+  openTreeWith,
   paneGroup,
   paneGroupNames,
   paneIndicatorRows,
@@ -16,7 +17,7 @@ import {
   seriesOrderOf,
 } from './helpers/indicatorOrder';
 import { openChart } from './helpers/openChart';
-import { latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
+import { latestSavedIndicators } from './helpers/savedIndicators';
 import { readSavedIndicators, type SavedIndicator } from '../src/features/chart/chartSettings/savedIndicators';
 import type { IndicatorPointState } from '../src/features/chart/engine/indicators/indicatorPlotState';
 
@@ -97,15 +98,20 @@ function indicatorRowName(page: Page, instanceId: string, name: string): Locator
   return indicatorRow(page, instanceId).getByRole('button', { name, exact: true });
 }
 
-/** Boots the app with the given indicators saved and opens the object tree drawer. */
-async function openTreeWith(page: Page, savedIndicators: unknown[]): Promise<void> {
-  await openWithSavedIndicators(page, savedIndicators);
-  await openObjectTree(page);
-}
-
 /** The indicators the chart's settings document holds, as the app saved them last. */
 async function savedIndicators(page: Page): Promise<readonly SavedIndicator[] | undefined> {
   return readSavedIndicators(await latestSavedIndicators(page));
+}
+
+/**
+ * Waits for the price pane to list the moving average over the bars row, for the chart to paint it over the candles,
+ * and for the settings document to hold its height above the bars.
+ */
+async function expectSmaOverBars(page: Page): Promise<void> {
+  await expect.poll(() => pricePaneRowKeys(page)).toEqual([SMA_INSTANCE_ID, BARS_ROW_KEY]);
+  await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
+  // The height is saved with the indicators, so an indicator over the candles names no side flag.
+  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1]);
 }
 
 /** A point in the price pane, in the pane's own CSS pixels. */
@@ -180,10 +186,7 @@ test('dragging the bars row under an indicator row paints it over the candles, a
 
   await barsRow(page).dragTo(indicatorRow(page, SMA_INSTANCE_ID), { targetPosition: BELOW_ROW });
 
-  await expect.poll(() => pricePaneRowKeys(page)).toEqual([SMA_INSTANCE_ID, BARS_ROW_KEY]);
-  await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
-  // The height is saved with the indicators, so an indicator over the candles names no side flag.
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1]);
+  await expectSmaOverBars(page);
 
   await page.reload();
   await openChart(page);
@@ -198,9 +201,7 @@ test('dragging an indicator row over the bars row paints it over the candles', a
 
   await indicatorRow(page, SMA_INSTANCE_ID).dragTo(barsRow(page), { targetPosition: ABOVE_ROW });
 
-  await expect.poll(() => pricePaneRowKeys(page)).toEqual([SMA_INSTANCE_ID, BARS_ROW_KEY]);
-  await expect.poll(() => paintsOverBars(page, SMA_INSTANCE_ID)).toBe(true);
-  await expect.poll(() => savedIndicators(page)).toEqual([SAVED_SMA_AT_1]);
+  await expectSmaOverBars(page);
 });
 
 test('dragging the bars row under an indicator row paints the rows under it under the candles', async ({ page }) => {

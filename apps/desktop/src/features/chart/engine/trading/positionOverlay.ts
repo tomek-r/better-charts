@@ -13,6 +13,7 @@ import type { PositionHitLists, PositionOverlayState } from './positionOverlayTy
 import type { RiskSide } from '../../../../shared/bridge/types';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS } from './tradingDisplayOptions';
 import {
+  beginPanePaint,
   bindViewportHit,
   type OverlayPass,
   type TradingHitRect,
@@ -131,12 +132,7 @@ export function createPositionOverlay(
         pnlColumnWidths,
       };
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, width, height);
-      ctx.clip();
-      ctx.textBaseline = 'middle';
-      ctx.textAlign = 'left';
+      beginPanePaint(ctx, viewport.chartRect);
 
       for (const pos of state.positions) {
         const entryY = toY(pos.entry);

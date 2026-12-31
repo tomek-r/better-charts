@@ -11,7 +11,7 @@ import {
   COORDINATES_TAB_ID,
   VISIBILITY_TAB_ID,
 } from '../src/features/chart/settingsForm/settingsTabModel';
-import { anchorFromPointer, type GeometricAnchor } from '../src/features/tools/geometry/anchorPoint';
+import type { GeometricAnchor } from '../src/features/tools/geometry/anchorPoint';
 import {
   PointDrawingTool,
   type GeometricDrawingContext,
@@ -20,7 +20,7 @@ import {
   type PlacementStep,
 } from '../src/features/tools/geometry/pointDrawingTool';
 import type { BodyDragStartSeam, PlacementStartSeam } from './helpers/drawingToolSeams';
-import { createPreviewToolHost } from './helpers/fakeToolHost';
+import { anchorAt, createPreviewToolHost } from './helpers/fakeToolHost';
 
 /** A point in pane CSS px. */
 interface PanePoint {
@@ -55,14 +55,6 @@ function seamSpec(overrides: SeamSpecOverrides): GeometricToolSpec {
     hitTest: () => false,
     ...overrides,
   };
-}
-
-function anchorAt(host: ChartToolHost, point: PanePoint): GeometricAnchor {
-  const anchor = anchorFromPointer(host, point.x, point.y, 'timePrice');
-  if (anchor === null) {
-    throw new Error('the preview host maps every pane point');
-  }
-  return anchor;
 }
 
 function pressAndRelease(tool: PointDrawingTool, point: PanePoint): void {

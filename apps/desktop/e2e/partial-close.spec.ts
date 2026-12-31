@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openPortfolio } from './helpers/portfolioPage';
-import { wasInvoked } from './helpers/tauriStub';
+import { closePositionVolume } from './helpers/tauriStub';
 import { seedOneClickTradingOn } from './helpers/oneClickTrading';
+import { confirmCustomVolumeClose, expectPresetMenuForTenthLot } from './helpers/partialCloseMenu';
 
 // One-click trading on for the whole file: plain Close and the presets are what these specs
 // measure, and the confirmation the default off setting adds is covered by
@@ -10,15 +11,16 @@ test.beforeEach(async ({ page }) => {
   await seedOneClickTradingOn(page);
 });
 
-async function lastCloseVolume(page: Page) {
-  await expect.poll(async () => (await wasInvoked(page, 'close_position')) !== undefined).toBe(true);
-  return (await wasInvoked(page, 'close_position'))?.args.volume;
-}
-
 async function openCustomPopover(page: Page, menuButton: Locator) {
   await menuButton.click();
   await page.getByRole('menuitem', { name: 'Custom volume…' }).click();
   return page.getByRole('form', { name: 'Close part of EURUSD BUY' });
+}
+
+/** Confirms the popover's Close and asserts the app sent a full close, which names no volume. */
+async function confirmFullClose(page: Page, popover: Locator) {
+  await popover.getByRole('button', { name: 'Close', exact: true }).click();
+  expect(await closePositionVolume(page)).toBeNull();
 }
 
 test.describe('split button geometry', () => {
@@ -112,7 +114,7 @@ test.describe('split button visibility', () => {
     const { mainClose, menuButton } = await openPortfolio(page);
     await expect(menuButton).toBeVisible();
     await mainClose.click();
-    expect(await lastCloseVolume(page)).toBeNull();
+    expect(await closePositionVolume(page)).toBeNull();
   });
 });
 
@@ -120,15 +122,9 @@ test.describe('preset menu', () => {
   test('shows rounded lot sizes and sends the chosen volume immediately', async ({ page }) => {
     const { menuButton } = await openPortfolio(page, { volume: '0.10' });
     await menuButton.click();
-    const items = page.getByRole('menuitem');
-    await expect(items).toHaveText([
-      'Close 25%0.02 units',
-      'Close 50%0.05 units',
-      'Close 75%0.07 units',
-      'Custom volume…',
-    ]);
+    await expectPresetMenuForTenthLot(page.getByRole('menuitem'));
     await page.getByRole('menuitem', { name: /Close 75%/ }).click();
-    expect(await lastCloseVolume(page)).toBe('0.07');
+    expect(await closePositionVolume(page)).toBe('0.07');
   });
 
   test('displays the EA 8-decimal volumes without trailing zeros', async ({ page }) => {
@@ -140,21 +136,13 @@ test.describe('preset menu', () => {
     await expect(page.locator('.portfolio-open')).toContainText(/long\s*0\.1 units/);
     await expect(page.locator('.portfolio-open')).not.toContainText('0.10000000');
     await menuButton.click();
-    await expect(page.getByRole('menuitem')).toHaveText([
-      'Close 25%0.02 units',
-      'Close 50%0.05 units',
-      'Close 75%0.07 units',
-      'Custom volume…',
-    ]);
+    await expectPresetMenuForTenthLot(page.getByRole('menuitem'));
     await page.getByRole('menuitem', { name: 'Custom volume…' }).click();
     const popover = page.getByRole('form', { name: 'Close part of EURUSD BUY' });
     await expect(popover).toContainText('of 0.1 units');
     await expect(popover.getByLabel('Volume to close')).toHaveValue('0.05');
     await expect(popover.locator('.partial-bar-labels')).toHaveText('Close 0.05Keep 0.05');
-    await popover.getByRole('button', { name: 'Close', exact: true }).click();
-    const sent = await lastCloseVolume(page);
-    expect(sent).toMatch(/^\d+(\.\d+)?$/);
-    expect(Number(sent)).toBe(0.05);
+    await confirmCustomVolumeClose(page, popover, 0.05);
   });
 
   test('hides presets that are not a valid partial volume', async ({ page }) => {
@@ -228,7 +216,7 @@ test.describe('custom volume popover', () => {
     await popover.getByRole('button', { name: '25%' }).click();
     await expect(input).toHaveValue('0.25');
     await popover.getByRole('button', { name: 'Close', exact: true }).click();
-    expect(await lastCloseVolume(page)).toBe('0.25');
+    expect(await closePositionVolume(page)).toBe('0.25');
     await expect(popover).toHaveCount(0);
   });
 
@@ -263,8 +251,7 @@ test.describe('custom volume popover', () => {
     await page.keyboard.press('End');
     await expect(input).toHaveValue('1');
     await expect(labels).toHaveText('Close 1Keep 0');
-    await popover.getByRole('button', { name: 'Close', exact: true }).click();
-    expect(await lastCloseVolume(page)).toBeNull();
+    await confirmFullClose(page, popover);
   });
 
   test('the slider never selects a remainder below the minimum and sends its volume', async ({ page }) => {
@@ -283,15 +270,14 @@ test.describe('custom volume popover', () => {
     await expect(popover.getByRole('alert')).toHaveCount(0);
     await expect(popover.getByRole('button', { name: 'Close', exact: true })).toBeEnabled();
     await popover.getByRole('button', { name: 'Close', exact: true }).click();
-    expect(await lastCloseVolume(page)).toBe('0.06');
+    expect(await closePositionVolume(page)).toBe('0.06');
   });
 
   test('All performs a full close', async ({ page }) => {
     const { menuButton } = await openPortfolio(page, { volume: '1.00' });
     const popover = await openCustomPopover(page, menuButton);
     await popover.getByRole('button', { name: 'All' }).click();
-    await popover.getByRole('button', { name: 'Close', exact: true }).click();
-    expect(await lastCloseVolume(page)).toBeNull();
+    await confirmFullClose(page, popover);
   });
 
   test('disables the row Close while open and re-enables it on Cancel and Escape', async ({ page }) => {

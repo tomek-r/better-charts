@@ -1,6 +1,7 @@
 import { withOpacityPercent } from '../../../shared/theme/hexColor';
 import { arcWedgeOf, edgeEnd, edgeLengthOf, nearArcWedge, type PaneArcWedge } from '../geometry/arcWedge';
 import type { PanePoint } from '../geometry/lineGeometry';
+import { fibBandLevelsOf } from './fibBandLevels';
 
 /**
  * The pane geometry of the Fib wedge: the length both of its edges share, the arc each level draws round A,
@@ -68,10 +69,7 @@ export function fibWedgeLabelPoint(arc: PaneArcWedge): PanePoint {
  * no slice, so only a shaded slice is ever hit.
  */
 export function fibWedgeSlicesOf(levels: readonly PaneFibWedgeLevel[], bandOpacityPercent: number): FibWedgeSlice[] {
-  if (bandOpacityPercent <= 0) {
-    return [];
-  }
-  const ordered = [...levels].sort((left, right) => Math.abs(left.value) - Math.abs(right.value));
+  const ordered = fibBandLevelsOf(levels, bandOpacityPercent);
   return ordered.map((level, index) => ({
     wedge: { ...level.arc, innerRadius: sliceInnerRadiusOf(ordered, index) },
     color: withOpacityPercent(level.color, bandOpacityPercent),

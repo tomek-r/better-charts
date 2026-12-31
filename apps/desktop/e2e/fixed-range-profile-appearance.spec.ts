@@ -72,6 +72,15 @@ function paint(stored?: SettingValues, newestBarX = NEWEST_BAR_X): Painted {
 const widthOf = (op: PaintOp) => op.maxX - op.minX;
 const withColor = (rows: PaintOp[], color: string) => rows.filter((row) => row.style === color);
 
+// The three fixture bins paint a down and an up bar each: six bars in all.
+const HISTOGRAM_BAR_COUNT = 6;
+
+/** Asserts a transparent histogram box paints the bars only and reports no box. */
+function expectNoHistogramBox({ ops, hit }: Painted) {
+  expect(ops.filter((op) => op.kind === 'fillRect')).toHaveLength(HISTOGRAM_BAR_COUNT);
+  expect(hit.boxLeft).toBeUndefined();
+}
+
 test('no stored settings paint exactly what the defaults paint, and what the tool always painted', () => {
   const defaults = paint();
   expect(paint({}).ops).toEqual(defaults.ops);
@@ -140,9 +149,7 @@ test('a row with equal down and up volume has no delta bar', () => {
 
 test('the histogram box is the raised colour at alpha 00 by default, so it paints nothing', () => {
   expect(readFixedRangeProfileSettings(undefined).appearance.histogramBoxColor).toBe(`${palette.raised}00`);
-  const { ops, hit } = paint();
-  expect(ops.filter((op) => op.kind === 'fillRect')).toHaveLength(6);
-  expect(hit.boxLeft).toBeUndefined();
+  expectNoHistogramBox(paint());
 });
 
 test('the histogram box takes a stored #rrggbbaa colour and falls back to the default for an invalid one', () => {
@@ -172,9 +179,7 @@ test('under Extend Right the histogram box reaches the newest bar and is painted
 });
 
 test('a fully transparent histogram box paints nothing and reports no box', () => {
-  const { ops, hit } = paint({ 'histogramBox.color': '#ffffff00' });
-  expect(ops.filter((op) => op.kind === 'fillRect')).toHaveLength(6);
-  expect(hit.boxLeft).toBeUndefined();
+  expectNoHistogramBox(paint({ 'histogramBox.color': '#ffffff00' }));
 });
 
 test('there is no histogram box without bins, and none while previewing', () => {
@@ -365,6 +370,15 @@ function paintValues(stored: SettingValues, bins: TickProfileBin[] = BINS) {
   };
 }
 
+/** One paint of the values column, as the column tests read it. */
+type PaintedValues = ReturnType<typeof paintValues>;
+
+/** Asserts the labels, headers and reported column of a paint all sit on the anchor line, centre-aligned. */
+function expectValuesCentredOnAnchorLine({ texts, headers, hit }: PaintedValues) {
+  expect([...texts, ...headers].every((text) => text.x === START_X)).toBe(true);
+  expect(hit).toMatchObject({ valueLabelX: START_X, valueLabelAlign: 'center' });
+}
+
 test('Values is off by default: no row labels', () => {
   expect(readFixedRangeProfileSettings(undefined).appearance.valuesVisible).toBe(false);
   expect(readFixedRangeProfileSettings(undefined).appearance.valuesColor).toBe(palette.text);
@@ -425,9 +439,7 @@ test('Values Position Right keeps the labels right of the anchor line in every v
 });
 
 test('with Values on and no Values Position stored, the labels and headers centre on the anchor line', () => {
-  const { texts, headers, hit } = paintValues({ 'values.visible': true });
-  expect([...texts, ...headers].every((text) => text.x === START_X)).toBe(true);
-  expect(hit).toMatchObject({ valueLabelX: START_X, valueLabelAlign: 'center' });
+  expectValuesCentredOnAnchorLine(paintValues({ 'values.visible': true }));
 });
 
 test('Left ends the label column 4 px left of the anchor line, texts centred in it', () => {
@@ -465,9 +477,7 @@ test('the column is as wide as the widest text of the mode: Total centres on 73 
 });
 
 test('Center puts the labels and the headers on the anchor line, centre-aligned', () => {
-  const { texts, headers, hit } = paintValues({ ...VALUES_ON, valuesPosition: 'Center' });
-  expect([...texts, ...headers].every((text) => text.x === START_X)).toBe(true);
-  expect(hit).toMatchObject({ valueLabelX: START_X, valueLabelAlign: 'center' });
+  expectValuesCentredOnAnchorLine(paintValues({ ...VALUES_ON, valuesPosition: 'Center' }));
 });
 
 test('in Up/Down two Bid×Ask headers frame the labels: one above the highest row, one under the lowest row', () => {

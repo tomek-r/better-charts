@@ -110,6 +110,12 @@ function sameFootprints(first: BarFootprints, second: BarFootprints): boolean {
   return true;
 }
 
+/** The series in place and the appearance it draws, which together are what a point write goes to. */
+interface DrawnSeries {
+  readonly series: ISeriesApi<SeriesType>;
+  readonly appearance: DrawnBarStyleAppearance;
+}
+
 /**
  * The second series that draws the chart's bars while the bar style is not candles. The anchor series
  * stays the one every primitive, the price format and the price fit read, so this series draws the bars
@@ -154,29 +160,27 @@ export class BarStyleSeries {
 
   /** Rewrites every point, which is what a replaced window of bars needs. */
   replaceBars(bars: readonly RenderBar[]): void {
-    const series = this.series;
-    const appearance = this.drawnAppearance();
-    if (series === null || appearance === null) {
+    const drawn = this.drawnSeries();
+    if (drawn === null) {
       return;
     }
     // Heikin Ashi rewrites every bar onto the ones before it; every other style plots the bars it got.
-    const plotted = appearance.style === 'heikinAshi' ? this.heikinAshiChain.rebuild(bars) : bars;
+    const plotted = drawn.appearance.style === 'heikinAshi' ? this.heikinAshiChain.rebuild(bars) : bars;
     this.baselineLevel?.setLastBar(plotted[plotted.length - 1]);
-    this.writePoints(series, barStylePoints(appearance, plotted, this.footprints));
+    this.writePoints(drawn.series, barStylePoints(drawn.appearance, plotted, this.footprints));
   }
 
   /** Writes one bar; `previous` is the bar before it, which the colour rules read. */
   updateBar(bar: RenderBar, previous: RenderBar | undefined): void {
-    const series = this.series;
-    const appearance = this.drawnAppearance();
-    if (series === null || appearance === null) {
+    const drawn = this.drawnSeries();
+    if (drawn === null) {
       return;
     }
     // A Heikin Ashi bar chains on the Heikin Ashi bar before it; every other style writes the bar given.
-    const plotted = appearance.style === 'heikinAshi' ? this.heikinAshiChain.advance(bar) : { bar, previous };
+    const plotted = drawn.appearance.style === 'heikinAshi' ? this.heikinAshiChain.advance(bar) : { bar, previous };
     this.baselineLevel?.setLastBar(plotted.bar);
     const footprint = this.footprints.get(plotted.bar.time);
-    this.writePoint(series, barStylePoint(appearance, plotted.bar, plotted.previous, footprint));
+    this.writePoint(drawn.series, barStylePoint(drawn.appearance, plotted.bar, plotted.previous, footprint));
   }
 
   /** The footprint held for the bar at `barTime`, in seconds; none for a bar the host read only part way. */
@@ -207,9 +211,8 @@ export class BarStyleSeries {
   applyFormingFootprint(footprint: BarFootprint, bars: readonly RenderBar[]): void {
     const seconds = footprintSeconds(footprint.openMs);
     this.footprints = new Map(this.footprints).set(seconds, footprint);
-    const series = this.series;
-    const appearance = this.drawnAppearance();
-    if (series === null || appearance === null || appearance.style !== 'volumeFootprint') {
+    const drawn = this.drawnSeries();
+    if (drawn === null || drawn.appearance.style !== 'volumeFootprint') {
       // No drawn point holds a footprint, so the map alone is everything this write had to change.
       return;
     }
@@ -220,7 +223,7 @@ export class BarStyleSeries {
       this.replaceBars(bars);
       return;
     }
-    this.writePoint(series, barStylePoint(appearance, newest, bars[bars.length - 2], footprint));
+    this.writePoint(drawn.series, barStylePoint(drawn.appearance, newest, bars[bars.length - 2], footprint));
   }
 
   /**
@@ -334,6 +337,16 @@ export class BarStyleSeries {
   private drawnAppearance(): DrawnBarStyleAppearance | null {
     const appearance = this.appearance;
     return appearance.style === 'candles' ? null : appearance;
+  }
+
+  /** The series in place and the appearance it draws, or null while no point can be written to it. */
+  private drawnSeries(): DrawnSeries | null {
+    const series = this.series;
+    const appearance = this.drawnAppearance();
+    if (series === null || appearance === null) {
+      return null;
+    }
+    return { series, appearance };
   }
 
   /**

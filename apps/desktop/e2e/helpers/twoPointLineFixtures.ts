@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test';
 import type { SettingInputDefinition, SettingValues } from '../../src/features/chart/engine/settings/settingInputs';
 import { resolveSettingValues } from '../../src/features/chart/engine/settings/settingsSchema';
 import type { ChartToolHost } from '../../src/features/chart/engine/tools/toolContract';
@@ -52,6 +53,20 @@ export function settingsOf(plugin: ChartToolPlugin<string>, overrides: SettingVa
 /** The trend line's resolved defaults, which every case starts from, with the values it gives on top. */
 export function trendLineSettingsOf(overrides: SettingValues): SettingValues {
   return settingsOf(trendlinePlugin, overrides);
+}
+
+/** The two values a trend line stored before any of its newer options existed. */
+const SAVED_TREND_LINE_SETTINGS: SettingValues = { extendLeft: true, text: 'Breakout' };
+
+/**
+ * A trend line drawing saved before the newer options existed, resolved against its plugin: the two values
+ * it was saved with are kept, and every option it never stored resolves to its default.
+ */
+export function resolvedSavedTrendLineSettings(): SettingValues {
+  const values = resolveSettingValues(trendlinePlugin, SAVED_TREND_LINE_SETTINGS);
+  expect(values.extendLeft).toBe(true);
+  expect(values.text).toBe('Breakout');
+  return values;
 }
 
 /** A host with only what building a tool touches: the repaint its drawings ask for. */

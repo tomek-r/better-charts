@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type {
+  AccountSnapshot,
   BridgeStatus,
   BrokerSymbol,
   Candle,
@@ -325,6 +326,29 @@ export type StubInternals = {
   __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
 };
 
+/**
+ * The contract figures a standard 5-digit FX instrument ships with: every fixture starts from
+ * them, so a spec overrides only what its money math pins.
+ */
+export const SYMBOL_CONTRACT_FIGURES = {
+  tickSize: '0.00001',
+  pointSize: '0.00001',
+  contractSize: '100000',
+  tickValueProfit: '1.00000',
+  tickValueLoss: '1.00000',
+  tickValueCurrency: 'USD',
+  volumeMin: '0.01',
+  volumeMax: '100',
+  volumeStep: '0.01',
+  stopsLevel: 0,
+  freezeLevel: 0,
+  fillingMode: 0,
+  orderMode: 0,
+  expirationMode: 0,
+  tradeExecution: 0,
+  tradeMode: 0,
+};
+
 /** A standard 5-digit FX instrument; `overrides` adjusts only what a spec cares about. */
 export function brokerSymbolFixture(
   symbol: string,
@@ -335,12 +359,7 @@ export function brokerSymbolFixture(
     symbol,
     description,
     digits: 5,
-    tickSize: '0.00001',
-    pointSize: '0.00001',
-    contractSize: '100000',
-    tickValueProfit: '1.00000',
-    tickValueLoss: '1.00000',
-    tickValueCurrency: 'USD',
+    ...SYMBOL_CONTRACT_FIGURES,
     currencyProfit: 'USD',
     currencyBase: 'USD',
     exchange: null,
@@ -348,16 +367,6 @@ export function brokerSymbolFixture(
     calcMode: 0,
     sector: null,
     priceBasis: 'bid',
-    volumeMin: '0.01',
-    volumeMax: '100',
-    volumeStep: '0.01',
-    stopsLevel: 0,
-    freezeLevel: 0,
-    fillingMode: 0,
-    orderMode: 0,
-    expirationMode: 0,
-    tradeExecution: 0,
-    tradeMode: 0,
     ...overrides,
   };
 }
@@ -381,6 +390,33 @@ export function openPositionFixture(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+/**
+ * The account the stub answers `get_account_snapshot` with, which a spec also seeds an
+ * `account-snapshot` event with. Passed into the page rather than closed over, because the stub
+ * function is serialized and cannot see module constants.
+ */
+export const STUB_ACCOUNT_SNAPSHOT: AccountSnapshot = {
+  accountLogin: '50123456',
+  brokerServer: 'Broker-Demo',
+  accountTradeMode: 0,
+  accountTradeModeName: 'demo',
+  currency: 'USD',
+  currencyDigits: 2,
+  balance: '10000.00',
+  equity: '10000.00',
+  margin: '500.00',
+  freeMargin: '9500.00',
+  marginLevel: '2000.00',
+  leverage: 100,
+  marginMode: 2,
+  tradeAllowed: true,
+  expertAllowed: true,
+  marginCallLevel: '100.00',
+  stopOutLevel: '50.00',
+  marginLevelsMode: 0,
+  marginLevelsUnit: 'percent',
+};
 
 /** camelCase payload of `execution-command-update` (shared/bridge/types.ts with the ids/timestamps optional). */
 export type CommandUpdateInput = Omit<CommandUpdate, 'commandId' | 'updatedAtMs' | 'atUpdate'> &
@@ -406,8 +442,9 @@ export async function installTauriStub(
       settingOverrides: STUB_CHART_SETTING_OVERRIDES_KEY,
       groups: STUB_CHART_GROUPS_KEY,
     },
+    accountSnapshot: STUB_ACCOUNT_SNAPSHOT,
   };
-  await page.addInitScript(({ opts, now: NOW, stubChartId, chartStorage }: typeof stubArgument) => {
+  await page.addInitScript(({ opts, now: NOW, stubChartId, chartStorage, accountSnapshot }: typeof stubArgument) => {
     const w = window as unknown as Record<string, unknown>;
 
     /** The most charts one saved group holds: one per pane of the widest layout, as the app's own bound. */
@@ -634,28 +671,7 @@ export async function installTauriStub(
         volumeReal: '0',
         flags: 0,
       },
-      get_account_snapshot: {
-        accountLogin: '50123456',
-        brokerServer: 'Broker-Demo',
-        accountTradeMode: 0,
-        accountTradeModeName: 'demo',
-        currency: 'USD',
-        currencyDigits: 2,
-        balance: '10000.00',
-        equity: '10000.00',
-        margin: '500.00',
-        freeMargin: '9500.00',
-        marginLevel: '2000.00',
-        leverage: 100,
-        marginMode: 2,
-        tradeAllowed: true,
-        expertAllowed: true,
-        marginCallLevel: '100.00',
-        stopOutLevel: '50.00',
-        marginLevelsMode: 0,
-        marginLevelsUnit: 'percent',
-        ...opts.accountOverrides,
-      },
+      get_account_snapshot: { ...accountSnapshot, ...opts.accountOverrides },
       get_portfolio_snapshot: { accountLogin: '50123456', capturedAtMs: NOW, positions: [], orders: [] },
       get_execution_safety_status: safety,
       get_reconciliation_status: {
@@ -2693,10 +2709,25 @@ export async function stubInvocations(page: Page): Promise<RecordedInvoke[]> {
   );
 }
 
+/** How many times the app invoked `cmd` on the stub, so a command that must not run is visible. */
+export async function stubInvocationCount(page: Page, cmd: string): Promise<number> {
+  const invocations = await stubInvocations(page);
+  return invocations.filter((entry) => entry.cmd === cmd).length;
+}
+
 /** First recorded invoke of `cmd`, or undefined if it never ran. */
 export async function wasInvoked(page: Page, cmd: string): Promise<RecordedInvoke | undefined> {
   const all = await stubInvocations(page);
   return all.find((entry) => entry.cmd === cmd);
+}
+
+/**
+ * The volume the recorded `close_position` carried, once the app has issued it: null for a full
+ * close, which names no volume.
+ */
+export async function closePositionVolume(page: Page): Promise<unknown> {
+  await expect.poll(async () => (await wasInvoked(page, 'close_position')) !== undefined).toBe(true);
+  return (await wasInvoked(page, 'close_position'))?.args.volume;
 }
 
 /**
@@ -2724,8 +2755,7 @@ export async function storedDrawingIds(page: Page, accountKey: string, symbol: s
 
 /** How many `save_chart_drawings` calls the app sent, so a save that must not happen is visible. */
 export async function chartDrawingSaveCount(page: Page): Promise<number> {
-  const all = await stubInvocations(page);
-  return all.filter((entry) => entry.cmd === 'save_chart_drawings').length;
+  return stubInvocationCount(page, 'save_chart_drawings');
 }
 
 /**

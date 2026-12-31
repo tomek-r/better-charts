@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoRiskBandStub } from './helpers/riskBandStub';
-import { fillExitPrice, openTradePanel } from './helpers/panel';
+import { chooseTicketSizing, fillExitPrice, openTradePanel } from './helpers/panel';
 import { seedOneClickTradingOn } from './helpers/oneClickTrading';
 import {
   expectNoOrderCommand,
+  expectSingleModifyOrder,
   readyWithTradingLines,
   sentOrderCommands,
   slLinePoint,
@@ -69,8 +70,7 @@ test.describe('trading line drag', () => {
     await readyWithTradingLines(page);
     await holdSlLineDrag(page);
     await page.mouse.up();
-    await expect.poll(async () => (await sentOrderCommands(page)).length).toBe(1);
-    expect(await sentOrderCommands(page)).toEqual(['modify_order']);
+    await expectSingleModifyOrder(page);
   });
 
   for (const abort of ['pointercancel', 'lostpointercapture'] as const) {
@@ -97,8 +97,7 @@ test.describe('trading line drag', () => {
     await readyWithTradingLines(page);
     const { x, y } = await dragSlLineByTouch(page);
     await dispatchTouch(page, 'touchend', x, y + 24);
-    await expect.poll(async () => (await sentOrderCommands(page)).length).toBe(1);
-    expect(await sentOrderCommands(page)).toEqual(['modify_order']);
+    await expectSingleModifyOrder(page);
   });
 
   test('touchcancel during a drag sends no command and restores the line', async ({ page }) => {
@@ -134,11 +133,17 @@ for (const action of ['close', 'cancel'] as const) {
       });
     }
 
-    test('pointerup on a still press sends exactly one command', async ({ page }) => {
+    /** Readies the desk, then brings the mouse down on the chip and leaves the button held. */
+    async function holdChipPress(page: Page) {
       await readyWithTradingLines(page);
       const chip = await chipOf(page);
       await page.mouse.move(chip.x, chip.y);
       await page.mouse.down();
+      return chip;
+    }
+
+    test('pointerup on a still press sends exactly one command', async ({ page }) => {
+      await holdChipPress(page);
       expect(await sentOrderCommands(page)).toEqual([]);
       await page.mouse.up();
       await expect.poll(async () => await sentOrderCommands(page)).toEqual([command]);
@@ -146,10 +151,7 @@ for (const action of ['close', 'cancel'] as const) {
 
     for (const abort of ['pointercancel', 'lostpointercapture'] as const) {
       test(`${abort} before release sends no command`, async ({ page }) => {
-        await readyWithTradingLines(page);
-        const chip = await chipOf(page);
-        await page.mouse.move(chip.x, chip.y);
-        await page.mouse.down();
+        await holdChipPress(page);
         await dispatchOnHost(page, abort);
         await page.mouse.up();
         await expectNoOrderCommand(page);
@@ -157,20 +159,14 @@ for (const action of ['close', 'cancel'] as const) {
     }
 
     test('Escape before release sends no command', async ({ page }) => {
-      await readyWithTradingLines(page);
-      const chip = await chipOf(page);
-      await page.mouse.move(chip.x, chip.y);
-      await page.mouse.down();
+      await holdChipPress(page);
       await page.keyboard.press('Escape');
       await page.mouse.up();
       await expectNoOrderCommand(page);
     });
 
     test('a press dragged off the chip is abandoned', async ({ page }) => {
-      await readyWithTradingLines(page);
-      const chip = await chipOf(page);
-      await page.mouse.move(chip.x, chip.y);
-      await page.mouse.down();
+      const chip = await holdChipPress(page);
       await page.mouse.move(chip.x - 40, chip.y - 40, { steps: 6 });
       await page.mouse.up();
       await expectNoOrderCommand(page);
@@ -251,6 +247,11 @@ test.describe('trading chip hints', () => {
     }
     return { x: box.x + box.width / 2, y: box.y + box.height + 1 };
   }
+  /** Moves the pointer to `point`, then waits for the chip hint to clear. */
+  async function moveToAndExpectHintCleared(page: Page, point: { x: number; y: number }) {
+    await page.mouse.move(point.x, point.y);
+    await expect.poll(async () => await hintOf(page)).toBeNull();
+  }
 
   test.beforeEach(async ({ page }) => {
     await readyWithTradingLines(page);
@@ -273,17 +274,13 @@ test.describe('trading chip hints', () => {
   test('moving to an empty part of the chart removes the hint', async ({ page }) => {
     await hoverChip(page, 'posCloses');
     await expect.poll(async () => await hintOf(page)).toBe('Close position');
-    const point = await emptyPoint(page);
-    await page.mouse.move(point.x, point.y);
-    await expect.poll(async () => await hintOf(page)).toBeNull();
+    await moveToAndExpectHintCleared(page, await emptyPoint(page));
   });
 
   test('leaving the chart removes the hint', async ({ page }) => {
     await hoverChip(page, 'posCloses');
     await expect.poll(async () => await hintOf(page)).toBe('Close position');
-    const point = await outsidePoint(page);
-    await page.mouse.move(point.x, point.y);
-    await expect.poll(async () => await hintOf(page)).toBeNull();
+    await moveToAndExpectHintCleared(page, await outsidePoint(page));
   });
 
   test('a press on the chip removes the hint', async ({ page }) => {
@@ -301,9 +298,7 @@ test.describe('staged stop-loss handle drag', () => {
   async function stageUnitsOrder(page: Page) {
     await gotoRiskBandStub(page);
     await openTradePanel(page);
-    await page.locator('section.order-ticket .ticket-quote-side.buy').click();
-    await page.locator('.ticket-menu-trigger').click();
-    await page.getByRole('menuitemradio', { name: 'Units' }).click();
+    await chooseTicketSizing(page, 'Units');
     await fillExitPrice(page, 'Stop loss', '1.0840');
   }
   async function handleCentre(page: Page) {

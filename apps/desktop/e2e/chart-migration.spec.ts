@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { observeFillRect } from './helpers/canvasFillRect';
 import { profileBoundaries as boundaries, profileDrawings } from './helpers/chartTest';
 import {
   commitProfile,
@@ -13,6 +14,7 @@ import {
   select,
 } from './helpers/fixedRangeProfilePage';
 import { openTradePanel } from './helpers/panel';
+import { switchIntervalOnWindow } from './helpers/tickChartPage';
 import { pickRailTool } from './helpers/toolRailPage';
 import {
   DEFAULT_PROFILE_REQUEST_PARAMS,
@@ -139,13 +141,18 @@ for (const reversed of [false, true]) {
   });
 }
 
+/** Selects the profile tool and clicks bar 2, the first boundary of the two-click gesture. */
+async function startProfileGesture(page: Page) {
+  await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
+  const boundary = await position(page, 2);
+  await page.mouse.click(boundary.x, boundary.y);
+}
+
 test('switching tools mid-gesture cancels the pending profile selection', async ({ page }) => {
   await gotoWithStub(page);
   await ready(page);
   // One click starts the two-click gesture, so the first boundary is pending.
-  await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
-  const first = await position(page, 2);
-  await page.mouse.click(first.x, first.y);
+  await startProfileGesture(page);
   // Switching tools must cancel that pending gesture rather than leave it behind.
   await page.getByRole('button', { name: 'Pointer tools', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Arrow pointer' }).click();
@@ -328,8 +335,7 @@ test('late history from another timeframe is discarded after returning to the in
 test('history timeout releases loading after ten seconds without retrying automatically', async ({ page }) => {
   await page.clock.install();
   await gotoWithStub(page, { responses: { request_history: null } });
-  await expect.poll(async () => (await data(page)).length).toBe(10);
-  await page.getByRole('button', { name: '1m', exact: true }).click();
+  await switchIntervalOnWindow(page, '1m');
   await expect
     .poll(
       async () =>
@@ -441,6 +447,19 @@ test('drawer resize preserves a panned logical right edge and candle distance fr
   await expect.poll(async () => (await view()).candleFromRight).toBeCloseTo(before.candleFromRight, 0);
 });
 
+/** The selection the profile tool reports, as the page reads it back. */
+type ProfileSelection = Awaited<ReturnType<typeof profileState>>;
+
+/**
+ * Answers the pending profile request and proves its result painted nothing: a result arriving for a
+ * request that failed or was cancelled is stale, and the range the trader committed stays as it was.
+ */
+async function expectIgnoredProfileResult(page: Page, range: ProfileSelection['range']) {
+  await respond(page);
+  expect((await profileState(page)).range).toEqual(range);
+  expect((await profileState(page)).hasProfile).toBe(false);
+}
+
 for (const event of ['tick-profile-error', 'tick-profile-cancelled']) {
   test(`${event} invalidates the outstanding result while retaining its committed selection`, async ({ page }) => {
     await requestProfile(page);
@@ -452,9 +471,7 @@ for (const event of ['tick-profile-error', 'tick-profile-cancelled']) {
       endMs: request.args.endMs,
       message: 'Stub profile failure',
     });
-    await respond(page);
-    expect((await profileState(page)).range).toEqual(range);
-    expect((await profileState(page)).hasProfile).toBe(false);
+    await expectIgnoredProfileResult(page, range);
   });
 }
 
@@ -529,42 +546,36 @@ test('a rejected request_tick_profile surfaces an error and leaves no profile pe
   const range = (await profileState(page)).range;
   expect(range).not.toBeNull();
   // The failed request was abandoned: a result arriving for it later is stale and is not painted.
-  await respond(page);
-  expect((await profileState(page)).range).toEqual(range);
-  expect((await profileState(page)).hasProfile).toBe(false);
+  await expectIgnoredProfileResult(page, range);
 });
 
 test('a profile request pending for 6 seconds shows an animated profile loader that disappears once the result arrives', async ({
   page,
 }) => {
   // The loader is the only full-alpha red/teal fillRect of its row height and width range; record those draws.
-  await page.addInitScript(
+  await observeFillRect(
+    page,
     ({ bidColor, askColor, rowHeight, maxWidth, washColor, washAlpha, barsPerLoader }) => {
       const probe = { bars: 0, washes: 0, washBeforeBars: true, bidWidths: [] as number[] };
       (window as unknown as { loaderProbe: typeof probe }).loaderProbe = probe;
-      const fillRect = CanvasRenderingContext2D.prototype.fillRect;
-      CanvasRenderingContext2D.prototype.fillRect = function (
-        this: CanvasRenderingContext2D,
-        ...args: Parameters<typeof fillRect>
-      ) {
+      return (context, { width, height }) => {
         // The wash is the only fillRect in the loading-wash colour and alpha.
-        if (this.fillStyle === washColor && Math.abs(this.globalAlpha - washAlpha) < 1e-6) {
+        if (context.fillStyle === washColor && Math.abs(context.globalAlpha - washAlpha) < 1e-6) {
           probe.washes += 1;
         }
         const isLoaderBar =
-          (this.fillStyle === bidColor || this.fillStyle === askColor) &&
-          this.globalAlpha === 1 &&
-          args[3] === rowHeight &&
-          args[2] <= maxWidth;
+          (context.fillStyle === bidColor || context.fillStyle === askColor) &&
+          context.globalAlpha === 1 &&
+          height === rowHeight &&
+          width <= maxWidth;
         if (isLoaderBar) {
           probe.bars += 1;
-          if (this.fillStyle === bidColor) {
-            probe.bidWidths.push(args[2]);
+          if (context.fillStyle === bidColor) {
+            probe.bidWidths.push(width);
           }
           // Each loader frame must follow a wash draw of that frame.
           probe.washBeforeBars &&= probe.washes * barsPerLoader >= probe.bars;
         }
-        return fillRect.apply(this, args);
       };
     },
     {
@@ -618,19 +629,15 @@ test('a profile request pending for 6 seconds shows an animated profile loader t
 test('the loading wash of a range ending in the empty area reaches the right handle, not the newest bar', async ({
   page,
 }) => {
-  await page.addInitScript(
+  await observeFillRect(
+    page,
     ({ washColor, washAlpha }) => {
       const washes: Array<{ x: number; width: number }> = [];
       (window as unknown as { lastWashes: typeof washes }).lastWashes = washes;
-      const fillRect = CanvasRenderingContext2D.prototype.fillRect;
-      CanvasRenderingContext2D.prototype.fillRect = function (
-        this: CanvasRenderingContext2D,
-        ...args: Parameters<typeof fillRect>
-      ) {
-        if (this.fillStyle === washColor && Math.abs(this.globalAlpha - washAlpha) < 1e-6) {
-          washes.push({ x: args[0], width: args[2] });
+      return (context, { x, width }) => {
+        if (context.fillStyle === washColor && Math.abs(context.globalAlpha - washAlpha) < 1e-6) {
+          washes.push({ x, width });
         }
-        return fillRect.apply(this, args);
       };
     },
     { washColor: palette.raised, washAlpha: LOADING_WASH_ALPHA },
@@ -758,6 +765,18 @@ async function expectEndLineAt(page: Page, timeMs: number) {
   await expect.poll(() => endLineGap(page, timeMs)).toBeLessThan(0.001);
 }
 
+/** Long enough for the profile's live refresh timer to fire after the ticks that earned it. */
+const REFRESH_SETTLE_MS = 2100;
+/** How long the app may take to send the refresh that wait earned. */
+const REFRESH_POLL_TIMEOUT_MS = 5000;
+
+/** Advances the fake clock past the refresh timer and waits until the profile sent `requestCount` requests. */
+async function expectProfileRefresh(page: Page, requestCount: number) {
+  await page.clock.fastForward(REFRESH_SETTLE_MS);
+  const countRequests = async () => (await requests(page)).length;
+  await expect.poll(countRequests, { timeout: REFRESH_POLL_TIMEOUT_MS }).toBe(requestCount);
+}
+
 test('fixed range volume profile: end placed in the empty area stays on that future slot and requests up to the quote time', async ({
   page,
 }) => {
@@ -783,8 +802,7 @@ test('fixed range volume profile: a new bar before the end line keeps the line a
   await commitFutureRangeWithProfile(page);
   const quoteMs = STUB_NOW + 120_000;
   await pushLiveTick(page, quoteMs, STUB_NOW);
-  await page.clock.fastForward(2100);
-  await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(2);
+  await expectProfileRefresh(page, 2);
   expect((await requests(page))[1].args).toMatchObject({
     fromMs: STUB_NOW - 8 * INTERVAL,
     endMs: quoteMs,
@@ -803,19 +821,16 @@ test('fixed range volume profile: bars passing the end line trigger exactly one 
   await commitFutureRange(page);
   await respond(page, 0);
   await pushLiveTick(page, STUB_NOW + 20_000, STUB_NOW);
-  await page.clock.fastForward(2100);
-  await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(2);
+  await expectProfileRefresh(page, 2);
   await respond(page, 1);
   // Bars open up to the line's own slot: its bar is still forming, so the range stays open.
   await pushLiveTick(page, STUB_NOW + INTERVAL + 5_000, STUB_NOW + INTERVAL);
   await pushLiveTick(page, FUTURE_LINE_MS + 5_000, FUTURE_LINE_MS);
-  await page.clock.fastForward(2100);
-  await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(3);
+  await expectProfileRefresh(page, 3);
   await respond(page, 2);
   // A bar opens at the range end: the line's bar closed, one more refresh covers its last ticks.
   await pushLiveTick(page, FUTURE_END_MS + 10_000, FUTURE_END_MS);
-  await page.clock.fastForward(2100);
-  await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(4);
+  await expectProfileRefresh(page, 4);
   expect((await requests(page))[3].args).toMatchObject({ fromMs: STUB_NOW - 8 * INTERVAL, endMs: FUTURE_END_MS });
   await respond(page, 3);
   await pushLiveTick(page, FUTURE_END_MS + 20_000, FUTURE_END_MS);
@@ -836,13 +851,11 @@ test('fixed range volume profile: end exactly on the newest bar refreshes while 
   expect((await boundaries(page))!.range.endMs).toBe(STUB_NOW);
   await respond(page, 0);
   await pushLiveTick(page, STUB_NOW + 20_000, NEWEST_BAR_MS);
-  await page.clock.fastForward(2100);
-  await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(2);
+  await expectProfileRefresh(page, 2);
   expect((await requests(page))[1].args).toMatchObject({ fromMs: STUB_NOW - 8 * INTERVAL, endMs: STUB_NOW });
   await respond(page, 1);
   await pushLiveTick(page, STUB_NOW + 40_000, STUB_NOW);
-  await page.clock.fastForward(2100);
-  await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(3);
+  await expectProfileRefresh(page, 3);
   await respond(page, 2);
   await pushLiveTick(page, STUB_NOW + 60_000, STUB_NOW);
   await pushLiveTick(page, STUB_NOW + 80_000, STUB_NOW);
@@ -891,8 +904,7 @@ test('fixed range volume profile: dragging a fixed end into the empty area opens
   await expectEndLineAt(page, FUTURE_LINE_MS);
   await respond(page, 1);
   await pushLiveTick(page, STUB_NOW + 20_000, STUB_NOW);
-  await page.clock.fastForward(2100);
-  await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(3);
+  await expectProfileRefresh(page, 3);
   await expectEndLineAt(page, FUTURE_LINE_MS);
 });
 
@@ -905,8 +917,7 @@ test('fixed range volume profile: refresh waits for a pending request, then foll
   await page.clock.fastForward(3000);
   expect(await requests(page)).toHaveLength(1);
   await respond(page);
-  await page.clock.fastForward(2100);
-  await expect.poll(async () => (await requests(page)).length, { timeout: 5000 }).toBe(2);
+  await expectProfileRefresh(page, 2);
 });
 
 test('fixed range volume profile: reversed two clicks, first in the empty area then on an older bar, end on the future slot', async ({
@@ -1033,9 +1044,7 @@ test('fixed range volume profile: keeps a pending first click and a future end o
 }) => {
   await gotoWithStub(page);
   await ready(page);
-  await pickRailTool(page, FORECAST_MEASURE_RAIL_GROUP, 'Fixed range volume profile');
-  const first = await position(page, 2);
-  await page.mouse.click(first.x, first.y);
+  await startProfileGesture(page);
 
   await pushLiveTick(page, STUB_NOW, STUB_NOW);
   await expect.poll(async () => (await data(page)).length).toBe(11);

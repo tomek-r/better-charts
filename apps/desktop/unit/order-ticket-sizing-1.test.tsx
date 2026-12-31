@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Profiler } from 'react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import type { BridgeSessionStores } from '../src/features/bridge/bridgeSessionStores';
 import type { OrderTicketDraftStore, OrderTicketStores } from '../src/features/order-ticket/draft/orderTicketStores';
 import { OrderTicketSizing } from '../src/features/order-ticket/sizing/OrderTicketSizing';
 import type { UnitsMode } from '../src/features/order-ticket/sizing/unitsMode';
 import type { AccountSnapshot, BrokerSymbol } from '../src/shared/bridge/types';
 import { ErrorNotifications } from '../src/shared/ui/notification/ErrorNotifications';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { registerPerCaseTauriHost } from './helpers/tauriHost';
 import { createTicketTree } from './helpers/ticketTree';
 import { accountOf, brokerSymbolOf } from './helpers/tradingData';
 
@@ -53,17 +53,8 @@ interface SizingRig {
   setSizingMounted(mounted: boolean): void;
 }
 
-/** The host each case runs against; the ticket renders without talking to it. */
-let host: TauriHost;
-
-beforeEach(() => {
-  host = createTauriHost();
-});
-
-afterEach(() => {
-  cleanup();
-  host.restore();
-});
+/** Each case runs against a host of its own; the ticket renders without talking to it. */
+registerPerCaseTauriHost();
 
 /** Mounts the sizing component in the real ticket, chart and bridge providers with the notices on screen. */
 function renderSizing(): SizingRig {

@@ -18,6 +18,7 @@ import {
 import { gannFanPlugin } from '../src/features/tools/gann/gannFanPlugin';
 import { CHART_TOOL_PLUGINS } from '../src/features/tools/registry';
 import {
+  ANCHOR_A_PRESS,
   dragAnchorTo,
   hitsAt,
   placeDrawing,
@@ -32,9 +33,6 @@ import {
  * presses a drawing takes on a line, in a shaded stretch and beside its box, the corner handle that moves
  * two edges at once, the defaults its rows hold and the rail it is listed in. Pure Node, no browser.
  */
-
-/** Anchor A of a box placed on the preview host: bar slot 1 and price 300, at x 20 and y 100. */
-const ANCHOR_A_PRESS: PressPoint = [20, 100];
 
 /** Anchor B of a box placed on the preview host: bar slot 6 and price 200, at x 120 and y 200. */
 const ANCHOR_B_PRESS: PressPoint = [120, 200];

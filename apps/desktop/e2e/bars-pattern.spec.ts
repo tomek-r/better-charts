@@ -29,15 +29,24 @@ import {
 } from '../src/features/tools/geometry/pointDrawingTool';
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
 import { MS_PER_SECOND } from '../src/shared/time/units';
-import { createBarToolSession, paneSeriesOf, placeDrawingOnSlots, type PlacedDrawing } from './helpers/barToolSession';
+import {
+  SERIES_BAR_SECONDS,
+  barAtSlot,
+  barTimeMs,
+  createBarToolSession,
+  paneSeriesOf,
+  placeDrawingOnSlots,
+  seriesOf,
+  type BarPrices,
+  type PlacedDrawing,
+} from './helpers/barToolSession';
 import { createPreviewToolHost, expectEachPluginBuildsItsTool } from './helpers/fakeToolHost';
 import { withMeasuringDocument } from './helpers/measuringDocument';
 import {
-  PANE_HEIGHT_PX,
+  PANE_PRICE_AXIS,
   SLOT_WIDTH_PX,
+  paneY,
   recordingCanvas,
-  type PaneBar,
-  type PanePriceAxis,
   type PaneSeries,
   type RecordedPaint,
 } from './helpers/positionPane';
@@ -47,16 +56,6 @@ import {
  * the two handles that place and stretch it, and the card of a source that is not loaded. Pure Node, no
  * browser: every check drives the tool, its paint or its pure geometry.
  */
-
-/** The pane's price mapping: prices span 0 to the pane's height, so a price sits that many pixels above its bottom. */
-const PANE_PRICE_AXIS: PanePriceAxis = {
-  priceToY: (price: number) => PANE_HEIGHT_PX - price,
-  yToPrice: (y: number) => PANE_HEIGHT_PX - y,
-};
-
-/** The first bar's instant and the bar length of the test's series. */
-const FIRST_BAR_SECONDS = 1_700_000_000;
-const BAR_SECONDS = 60;
 
 /** The first slot of the gapped series that stands a weekend after the bar before it. */
 const GAP_START_SLOT = 3;
@@ -83,14 +82,6 @@ const TEST_DRAWING_ID = 'bars-pattern-1';
 
 /** The session the checks drive the bars pattern with: the host it sits on, its defaults and its contexts. */
 const BARS_PATTERN_SESSION = createBarToolSession(barsPatternPlugin, PANE_PRICE_AXIS, TEST_DRAWING_ID);
-
-/** The prices of one source bar. */
-interface BarPrices {
-  readonly open: number;
-  readonly high: number;
-  readonly low: number;
-  readonly close: number;
-}
 
 /** The four source bars every hand-computed check reads, one per slot from the first bar on. */
 const FOUR_BARS: readonly BarPrices[] = [
@@ -128,16 +119,6 @@ interface ExpectedBox {
   readonly low: number;
 }
 
-/** The instant the bar at a slot of the test's series prints at, in whole milliseconds. */
-function barTimeMs(slot: number): number {
-  return (FIRST_BAR_SECONDS + slot * BAR_SECONDS) * MS_PER_SECOND;
-}
-
-/** Where a price sits on the test's pane. */
-function paneY(price: number): number {
-  return PANE_PRICE_AXIS.priceToY(price);
-}
-
 /** The pane's height in CSS px, which a placement raises the copy by a twentieth of. */
 function paneHeightOf(host: ChartToolHost): number {
   return host.geometry.viewport().chartRect.height;
@@ -148,26 +129,13 @@ function raisedBy(firstPrice: number, host: ChartToolHost): number {
   return firstPrice + paneHeightOf(host) * PLACEMENT_RAISE_SHARE;
 }
 
-/** One bar of the test's series at a bar slot. */
-function barAt(slot: number, prices: BarPrices): PaneBar {
-  return { time: FIRST_BAR_SECONDS + slot * BAR_SECONDS, volume: 1, ...prices };
-}
-
-/** A chart series of the test's bars, a bar length apart from its first bar's instant. */
-function seriesOf(prices: readonly BarPrices[]): PaneSeries {
-  return paneSeriesOf(
-    prices.map((barPrices, slot) => barAt(slot, barPrices)),
-    BAR_SECONDS,
-  );
-}
-
 /** A chart series whose bars from the gap on stand a weekend later than the slots they hold. */
 function gappedSeriesOf(prices: readonly BarPrices[]): PaneSeries {
   const bars = prices.map((barPrices, slot) => {
-    const bar = barAt(slot, barPrices);
+    const bar = barAtSlot(slot, barPrices);
     return slot < GAP_START_SLOT ? bar : { ...bar, time: bar.time + WEEKEND_GAP_SECONDS };
   });
-  return paneSeriesOf(bars, BAR_SECONDS);
+  return paneSeriesOf(bars, SERIES_BAR_SECONDS);
 }
 
 /** The instant the bar at a slot of a series prints at, in whole milliseconds. */

@@ -1,15 +1,8 @@
 /* Select: an app-styled drop-down. The list is fixed to the window and placed by usePopupPlacement. */
 
-/* The date field's input reads as the same control as the select's button, so both share its look. */
 .select-button,
 .date-picker-input {
-  box-sizing: border-box;
   width: 100%;
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  color: var(--color-text);
-  background: var(--color-surface);
-  font: inherit;
 }
 
 .select-button {

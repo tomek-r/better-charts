@@ -162,6 +162,12 @@ function dragFrom(tool: PointDrawingTool, from: PanePoint, to: PanePoint): void 
   expect(tool.pointerMove(to.x, to.y)).toBe(true);
 }
 
+/** One whole edit gesture: a drag across the drawing, then the release that commits it. */
+function dragAndRelease(tool: PointDrawingTool, from: PanePoint, to: PanePoint): void {
+  dragFrom(tool, from, to);
+  tool.pointerUp('released');
+}
+
 /** Paints one placement preview on the pane of the preview host. */
 function paintPreview(tool: PointDrawingTool): void {
   tool.draw({
@@ -193,6 +199,14 @@ function soleDrawing(tool: PointDrawingTool): {
   return { anchors: entry.drawing.anchors(), settings: entry.settings };
 }
 
+/** Checks the drawing a released drag leaves: the dragged anchor a bar past the untouched second press. */
+function expectDraggedDrawing(tool: PointDrawingTool, settings: SettingValues): void {
+  expect(soleDrawing(tool)).toEqual({
+    anchors: [{ timeMs: SECOND_PRESS_TIME_MS }, { timeMs: HANDLED_TIME_MS }],
+    settings,
+  });
+}
+
 test('a placed drawing takes the settings its spec puts at the spot of its last press', () => {
   const run = placedRun(heightAtSpot);
 
@@ -212,21 +226,16 @@ test('the preview paints with the settings of the pointer spot, merged into the 
 
 test('a body drag grabbed off the pivot sets the height at the pivot it grabbed plus the travel', () => {
   const run = placedRun(heightAtSpot);
-  dragFrom(run.tool, GRAB_POINT, BODY_DRAG_TO);
-  run.tool.pointerUp('released');
+  dragAndRelease(run.tool, GRAB_POINT, BODY_DRAG_TO);
 
   // The pointer ends at y 266, and the height is the pivot the grab found travelled by the same 30 px.
-  expect(soleDrawing(run.tool)).toEqual({
-    anchors: [{ timeMs: SECOND_PRESS_TIME_MS }, { timeMs: HANDLED_TIME_MS }],
-    settings: settingsFor(BODY_DRAG_HEIGHT),
-  });
+  expectDraggedDrawing(run.tool, settingsFor(BODY_DRAG_HEIGHT));
   expect(run.changeCount()).toBe(1);
 });
 
 test('a drag that moves no anchor still sets the height and reports the change once', () => {
   const run = placedRun(heightAtSpot);
-  dragFrom(run.tool, GRAB_POINT, SAME_BAR_DRAG_TO);
-  run.tool.pointerUp('released');
+  dragAndRelease(run.tool, GRAB_POINT, SAME_BAR_DRAG_TO);
 
   expect(soleDrawing(run.tool)).toEqual({
     anchors: [{ timeMs: FIRST_PRESS_TIME_MS }, { timeMs: SECOND_PRESS_TIME_MS }],
@@ -237,8 +246,7 @@ test('a drag that moves no anchor still sets the height and reports the change o
 
 test('a handle drag sets the height at the pointer beside the anchor the handle drives', () => {
   const run = placedRun(heightAtSpot);
-  dragFrom(run.tool, HANDLE_POINT, HANDLE_DRAG_TO);
-  run.tool.pointerUp('released');
+  dragAndRelease(run.tool, HANDLE_POINT, HANDLE_DRAG_TO);
 
   expect(soleDrawing(run.tool)).toEqual({
     anchors: [{ timeMs: HANDLED_TIME_MS }, { timeMs: SECOND_PRESS_TIME_MS }],
@@ -266,10 +274,6 @@ test('a spec without the hook paints the defaults and lets the pointer set no se
   placeAnchorAt(run.tool, SECOND_PRESS);
   expect(soleDrawing(run.tool).settings).toEqual(defaultSettings());
 
-  dragFrom(run.tool, FIRST_PRESS, BODY_DRAG_TO);
-  run.tool.pointerUp('released');
-  expect(soleDrawing(run.tool)).toEqual({
-    anchors: [{ timeMs: SECOND_PRESS_TIME_MS }, { timeMs: HANDLED_TIME_MS }],
-    settings: defaultSettings(),
-  });
+  dragAndRelease(run.tool, FIRST_PRESS, BODY_DRAG_TO);
+  expectDraggedDrawing(run.tool, defaultSettings());
 });

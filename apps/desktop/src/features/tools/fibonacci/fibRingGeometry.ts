@@ -1,5 +1,6 @@
 import { withOpacityPercent } from '../../../shared/theme/hexColor';
 import { distanceToSegment, HIT_TOLERANCE_PX, type PanePoint } from '../geometry/lineGeometry';
+import { fibBandLevelsOf } from './fibBandLevels';
 
 /**
  * The pane geometry the two ring tools share: the ellipse a Fib circle draws around the middle of the box
@@ -100,10 +101,7 @@ export function fibArcLabelPoint(curve: PaneFibRingCurve, side: FibRingSide): Pa
  * only a painted band is ever hit.
  */
 export function fibRingBandsOf(levels: readonly PaneFibRingLevel[], bandOpacityPercent: number): FibRingBand[] {
-  if (bandOpacityPercent <= 0) {
-    return [];
-  }
-  const ordered = [...levels].sort((left, right) => Math.abs(left.value) - Math.abs(right.value));
+  const ordered = fibBandLevelsOf(levels, bandOpacityPercent);
   const bands: FibRingBand[] = [];
   for (let index = 0; index < ordered.length; index += 1) {
     const level = ordered[index];

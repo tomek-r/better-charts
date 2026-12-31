@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { expect, test } from 'vitest';
 import type { OrderTicketDraftStore } from '../src/features/order-ticket/draft/orderTicketStores';
 import { OrderTicketExits } from '../src/features/order-ticket/exits/OrderTicketExits';
 import type { AccountSnapshot, RiskPreview } from '../src/shared/bridge/types';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { registerPerCaseTauriHost, type TauriHost } from './helpers/tauriHost';
 import {
   arrangeExitsScene,
   PREVIEW,
@@ -33,13 +33,8 @@ interface ExitsRig extends ExitsStores {
 /** The host each case runs against; the exits panel asks nothing of it. */
 let host: TauriHost;
 
-beforeEach(() => {
-  host = createTauriHost();
-});
-
-afterEach(() => {
-  cleanup();
-  host.restore();
+registerPerCaseTauriHost((caseHost) => {
+  host = caseHost;
 });
 
 /** Mounts the exits panel in the ticket the app mounts it in, and hands back the stores the panel reads. */

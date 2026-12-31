@@ -5,6 +5,7 @@ import type { ExecutionStoreState } from '../src/features/execution/useExecution
 import type { CommandUpdate, OpenPosition } from '../src/shared/bridge/types';
 import type { FieldStore } from '../src/shared/store/fieldStore';
 import { createTauriHost, type TauriHost, type TauriReplies } from './helpers/tauriHost';
+import { expectCommandSurfaceIdle } from './helpers/executionStoreAssertions';
 import { mountReverseHook } from './helpers/reverseRig';
 import { accountOf, connectedStatusOf, orderCheckOf, positionOf, quoteOf } from './helpers/tradingData';
 
@@ -267,6 +268,5 @@ test('a filled close opens, checks and submits the opposite side in order', asyn
     { ...ORDER_FIELDS, draftVersion: 0 },
     { ...ORDER_FIELDS, draftId: CHECK.draftId },
   ]);
-  expect(rig.store.getState().closeCancelStatus).toBeUndefined();
-  expect(rig.store.getState().closingTarget).toBeUndefined();
+  expectCommandSurfaceIdle(rig.store);
 });

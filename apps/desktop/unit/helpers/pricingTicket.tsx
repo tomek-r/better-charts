@@ -1,10 +1,8 @@
-import { render } from '@testing-library/react';
 import type { BridgeSession } from '../../src/features/bridge/bridgeSession';
 import type { OrderTicketStores } from '../../src/features/order-ticket/draft/orderTicketStores';
 import { OrderTicketPricing } from '../../src/features/order-ticket/pricing/OrderTicketPricing';
 import type { BrokerSymbol, QuoteSnapshot } from '../../src/shared/bridge/types';
-import { ErrorNotifications } from '../../src/shared/ui/notification/ErrorNotifications';
-import { createTicketTree } from './ticketTree';
+import { createTicketTree, renderTicketWithNotices } from './ticketTree';
 
 /** What the chart holds when the pricing screen mounts: the symbol's info and the live quote, each optional. */
 export interface PricingTicketSetup {
@@ -26,12 +24,6 @@ export function renderPricingTicket(setup: PricingTicketSetup = {}): PricingTick
   const tree = createTicketTree();
   tree.session.setInstrument(setup.instrument);
   tree.session.setQuote(setup.quote);
-  const { container } = render(
-    <>
-      <OrderTicketPricing />
-      <ErrorNotifications />
-    </>,
-    { wrapper: tree.Providers },
-  );
+  const container = renderTicketWithNotices(tree, <OrderTicketPricing />);
   return { stores: tree.stores, session: tree.session, container };
 }

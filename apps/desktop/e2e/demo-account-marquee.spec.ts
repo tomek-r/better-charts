@@ -25,11 +25,21 @@ const READABLE_NOTICE = NOTICE_SENTENCES.join(' ');
 const STRIP_HEIGHT = 14;
 /** The bar's own height, which the feature must leave exactly as it was. */
 const TOP_BAR_HEIGHT = 68;
+/** How far a centred copy's midpoint may sit from the strip's midpoint, in CSS pixels. */
+const CENTER_TOLERANCE = 2;
 
 const noticeStrip = (page: Page): Locator => page.locator('.demo-notice');
 
 const columnGap = (copy: Locator): Promise<number> =>
   copy.evaluate((element) => Number.parseFloat(getComputedStyle(element).columnGap));
+
+/** The notice's copy rests centred in the strip instead of sliding across it. */
+async function expectCenteredInStrip(centred: Locator, strip: Locator): Promise<void> {
+  const centredBox = (await centred.boundingBox())!;
+  const band = (await strip.boundingBox())!;
+  const midpointOffset = Math.abs(centredBox.x + centredBox.width / 2 - (band.x + band.width / 2));
+  expect(midpointOffset).toBeLessThanOrEqual(CENTER_TOLERANCE);
+}
 
 /** The one decorative copy of the notice: all three sentences share a single element that never moves. */
 async function expectOneStaticNotice(strip: Locator): Promise<Locator> {
@@ -52,9 +62,7 @@ async function expectFirstSentenceCentered(strip: Locator): Promise<void> {
   await expect(sentences.nth(0)).toBeVisible();
   await expect(sentences.nth(1)).toBeHidden();
   await expect(sentences.nth(2)).toBeHidden();
-  const first = (await sentences.nth(0).boundingBox())!;
-  const band = (await strip.boundingBox())!;
-  expect(Math.abs(first.x + first.width / 2 - (band.x + band.width / 2))).toBeLessThanOrEqual(2);
+  await expectCenteredInStrip(sentences.nth(0), strip);
 }
 
 // The owner's feedback: the strip overlays the bar instead of reserving a band in it, so the notice
@@ -76,9 +84,7 @@ test('a demo account shows a static centered notice inside the top bar', async (
   expect(band.height).toBe(STRIP_HEIGHT);
   // Anchored to the bar's bottom edge, inside the bar rather than below it.
   expect(Math.abs(band.y + band.height - (bar.y + bar.height))).toBeLessThanOrEqual(1);
-  // The copy rests centred in the strip instead of sliding across it.
-  const { x, width } = (await copy.boundingBox())!;
-  expect(Math.abs(x + width / 2 - (band.x + band.width / 2))).toBeLessThanOrEqual(2);
+  await expectCenteredInStrip(copy, strip);
   // And there it stays clear of the bar's controls, so it can never cover a click target.
   const actions = (await page.locator('.topbar-actions').boundingBox())!;
   expect(actions.y + actions.height).toBeLessThanOrEqual(band.y);
@@ -102,8 +108,7 @@ test('at a 2000px wide window all three sentences sit centred in one static copy
   await expect(sentences.nth(0)).toBeVisible();
   await expect(sentences.nth(1)).toBeVisible();
   await expect(sentences.nth(2)).toBeVisible();
-  const { x, width } = (await copy.boundingBox())!;
-  expect(Math.abs(x + width / 2 - (band.x + band.width / 2))).toBeLessThanOrEqual(2);
+  await expectCenteredInStrip(copy, strip);
 });
 
 // A narrow window keeps the first sentence only: the follow-on sentences would run past the strip's

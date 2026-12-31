@@ -8,6 +8,7 @@ import {
   gotoWithStub,
   pausePageClockAhead,
   STUB_NOW,
+  stubInvocationCount,
   stubInvocations,
   type TauriStubOptions,
 } from './helpers/tauriStub';
@@ -52,10 +53,6 @@ const ORDER_KIND_TAB_LABELS: Record<OrderKind, string> = {
 const ticket = (page: Page) => page.locator('section.order-ticket');
 const cta = (page: Page) => ticket(page).locator('.ticket-cta');
 const alerts = (page: Page) => page.locator('.notification-region [role=alert]');
-
-async function invocationCount(page: Page, cmd: string): Promise<number> {
-  return (await stubInvocations(page)).filter((entry) => entry.cmd === cmd).length;
-}
 
 /** Waits until the symbol metadata sized the ticket, so no draft field moves under a one-click send. */
 async function waitForTicketVolume(page: Page): Promise<void> {
@@ -105,8 +102,8 @@ async function expectOneClickRefused(
     responses: { get_execution_queue_status: queueStatus },
   });
   await expect(alerts(page)).toHaveText(expectedText);
-  expect(await invocationCount(page, 'request_order_check')).toBe(0);
-  expect(await invocationCount(page, 'submit_order')).toBe(0);
+  expect(await stubInvocationCount(page, 'request_order_check')).toBe(0);
+  expect(await stubInvocationCount(page, 'submit_order')).toBe(0);
   expectNoErrors(collected);
 }
 
@@ -119,7 +116,7 @@ for (const order of ORDER_KIND_CASES) {
     await expect(cta(page)).toHaveText(order.side === 'sell' ? 'Sell' : 'Buy');
     await expect(cta(page)).toBeEnabled();
     await cta(page).click();
-    await expect.poll(() => invocationCount(page, 'submit_order')).toBe(1);
+    await expect.poll(() => stubInvocationCount(page, 'submit_order')).toBe(1);
     await expect(page.getByText('Review order', { exact: true })).toHaveCount(0);
     const invocations = await stubInvocations(page);
     const check = invocations.filter((entry) => entry.cmd === 'request_order_check').at(-1);
@@ -135,7 +132,7 @@ test('a failed OrderCheck refuses the one-click send and shows the broker commen
     orderCheckResult: { checkPassed: false, retcode: 10019, comment: 'No money' },
   });
   await expect(alerts(page).filter({ hasText: 'No money' })).toBeVisible();
-  expect(await invocationCount(page, 'submit_order')).toBe(0);
+  expect(await stubInvocationCount(page, 'submit_order')).toBe(0);
   await expect(page.getByText('Review order', { exact: true })).toHaveCount(0);
   expectNoErrors(collected);
 });
@@ -161,7 +158,7 @@ test('one-click refuses to send into a closed market session', async ({ page }) 
     },
   });
   await expect(alerts(page).filter({ hasText: 'Market is closed' })).toBeVisible();
-  expect(await invocationCount(page, 'submit_order')).toBe(0);
+  expect(await stubInvocationCount(page, 'submit_order')).toBe(0);
   expectNoErrors(collected);
 });
 
@@ -178,7 +175,7 @@ test('editing the draft while the OrderCheck is pending cancels the one-click se
   await fillExitPrice(page, 'Take profit', '1.0900');
   await expect(page.getByText('Checking with MT5…', { exact: true })).toHaveCount(0);
   await page.clock.runFor(ORDER_CHECK_ANSWER_MS + 1);
-  expect(await invocationCount(page, 'submit_order')).toBe(0);
+  expect(await stubInvocationCount(page, 'submit_order')).toBe(0);
   await expect(alerts(page)).toHaveCount(0);
   expectNoErrors(collected);
 });

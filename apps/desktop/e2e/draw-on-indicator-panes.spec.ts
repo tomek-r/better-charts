@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { drawingToolbar, savedDrawings, selectedDrawing } from './helpers/drawingToolbarPage';
 import { panePoint, pickTool } from './helpers/drawingToolsPage';
 import { FAST_PLOT, frameOf, openChartTimes, showFrame } from './helpers/indicatorFrames';
+import { dragBetween } from './helpers/railModeSwitchPage';
 
 /**
  * Drawings placed inside an indicator's own pane: every anchor is clicked over that pane's row, so the record
@@ -34,9 +35,8 @@ const TRENDLINE_POINT_COUNT = 2;
 const LINE_SLOT = 5;
 const EMPTY_SPOT_SLOT = 1;
 const EMPTY_SPOT_DOWN = 0.9;
-/** How far up the horizontal line is dragged, and in how many pointer steps. */
+/** How far up the horizontal line is dragged. */
 const DRAGGED_DOWN = 0.2;
-const DRAG_STEPS = 8;
 /** How many drawings the backend holds once a single one of these cases has placed it. */
 const SAVED_DRAWING_COUNT = 1;
 /** The band the oscillator's own values fall in, and how far a placed or dragged price must rise. */
@@ -200,10 +200,7 @@ test('a line on an indicator pane is selected and dragged there', async ({ page 
 
   const from = await indicatorPanePoint(page, LINE_SLOT, MID_DOWN);
   const to = await indicatorPanePoint(page, LINE_SLOT, DRAGGED_DOWN);
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(to.x, to.y, { steps: DRAG_STEPS });
-  await page.mouse.up();
+  await dragBetween(page, from, to);
 
   await expect.poll(() => firstSavedPrice(page)).toBeGreaterThan(placedPrice + MIN_PRICE_RISE);
   await expect

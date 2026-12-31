@@ -113,13 +113,26 @@ async function gotoWithSavedProfiles(page: Page, records: readonly SavedProfile[
   await openObjectTree(page);
 }
 
+/** Asserts the tree lists the price bars as its only row, with no placeholder for missing drawings. */
+async function expectTreeListsOnlyBars(page: Page): Promise<void> {
+  await expect(drawingRows(page)).toHaveCount(1);
+  await expect(barsRow(page)).toBeVisible();
+  await expect(page.getByText('No drawings yet')).toHaveCount(0);
+}
+
+/** Seeds one editable profile, opens the tree and hovers its row, which reveals the row actions. */
+async function hoverEditableRow(page: Page): Promise<Locator> {
+  await gotoWithSavedProfiles(page, [savedProfile('first', EDITABLE)]);
+  const row = drawingRow(page, 'first');
+  await row.hover();
+  return row;
+}
+
 test('a chart without drawings lists only the price bars', async ({ page }) => {
   await gotoWithStub(page);
   await openObjectTree(page);
 
-  await expect(drawingRows(page)).toHaveCount(1);
-  await expect(barsRow(page)).toBeVisible();
-  await expect(page.getByText('No drawings yet')).toHaveCount(0);
+  await expectTreeListsOnlyBars(page);
 });
 
 test('two saved profiles list as rows, the topmost drawing first and the price bars last', async ({ page }) => {
@@ -246,9 +259,7 @@ test('clicking a row selects its drawing and shows the toolbar', async ({ page }
 });
 
 test('the row lock button locks the drawing, saves it and stays in sight', async ({ page }) => {
-  await gotoWithSavedProfiles(page, [savedProfile('first', EDITABLE)]);
-  const row = drawingRow(page, 'first');
-  await row.hover();
+  const row = await hoverEditableRow(page);
 
   await rowAction(row, 'Lock drawing').click();
   // Pointer and focus leave the row, so only the pressed toggle can keep the button in sight.
@@ -262,9 +273,7 @@ test('the row lock button locks the drawing, saves it and stays in sight', async
 });
 
 test('hiding from the tree saves the drawing hidden, and the row shows it again', async ({ page }) => {
-  await gotoWithSavedProfiles(page, [savedProfile('first', EDITABLE)]);
-  const row = drawingRow(page, 'first');
-  await row.hover();
+  const row = await hoverEditableRow(page);
 
   await rowAction(row, 'Hide drawing').click();
 
@@ -296,9 +305,7 @@ test('Delete on a focused row removes its drawing', async ({ page }) => {
   await name.click();
   await name.press('Delete');
 
-  await expect(drawingRows(page)).toHaveCount(1);
-  await expect(barsRow(page)).toBeVisible();
-  await expect(page.getByText('No drawings yet')).toHaveCount(0);
+  await expectTreeListsOnlyBars(page);
   await expect(barsName(page)).toBeFocused();
   await expect.poll(async () => (await savedDrawings(page)).length).toBe(0);
 });
@@ -320,9 +327,7 @@ test('a hovered row offers settings, lock, hide and remove, in the floating tool
 });
 
 test('the row settings button opens the settings of its drawing', async ({ page }) => {
-  await gotoWithSavedProfiles(page, [savedProfile('first', EDITABLE)]);
-  const row = drawingRow(page, 'first');
-  await row.hover();
+  const row = await hoverEditableRow(page);
 
   await rowAction(row, 'Drawing settings').click();
 

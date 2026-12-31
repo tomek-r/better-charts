@@ -20,38 +20,17 @@
   box-shadow: 0 6px 18px var(--color-scrim);
 }
 
+/* The button's quiet look, its hover and its focus ring are the shared quiet icon button's in
+   shared/styles/quiet-icon-button.css; its size and the transitions it keeps are its own. */
 .drawing-toolbar-button {
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--border-radius);
-  color: var(--color-muted-strong);
   background: transparent;
-  cursor: pointer;
   transition:
     background-color 120ms ease-out,
     border-color 120ms ease-out;
-}
-
-.drawing-toolbar-button:hover {
-  border-color: var(--color-border);
-  color: var(--color-text-secondary);
-  background: var(--color-raised);
-}
-
-.drawing-toolbar-button:focus-visible {
-  outline: none;
-  border-color: var(--color-accent);
-}
-
-/* The drawing is locked: the button stays lit, like a held toggle. */
-.drawing-toolbar-button[aria-pressed='true'] {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
-  background: var(--color-accent-fill);
 }
 
 .drawing-toolbar-grip {

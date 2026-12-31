@@ -270,6 +270,13 @@ function expectStaleWindowSettled(rig: MarketRig, symbol: string, timeframe: str
   expect(rig.acceptedWindows).toStrictEqual([{ symbol, timeframe }]);
 }
 
+/** Publishes one complete EURUSD M5 window of `candles` and asserts the market store drew exactly it. */
+function expectWindowDrawn(rig: MarketRig, candles: Candle[]): void {
+  rig.runtime.onMarketSnapshot({ payload: windowOf('EURUSD', 'M5', candles) });
+
+  expect(rig.stores.market.getState().snapshot).toStrictEqual(windowOf('EURUSD', 'M5', candles));
+}
+
 /** Lets the tick read the runtime opened reach the bridge door. */
 async function settleBridge(): Promise<void> {
   for (let turn = 0; turn < 8; turn += 1) {
@@ -470,9 +477,8 @@ test('a window of the expected selection replaces the series and records the sel
   rig.stores.market.setters.setHistoryUnavailable({ symbol: 'EURUSD', timeframe: 'M5' });
   const candles = [candleAt(2 * MINUTE_MS), candleAt(3 * MINUTE_MS)];
 
-  rig.runtime.onMarketSnapshot({ payload: windowOf('EURUSD', 'M5', candles) });
+  expectWindowDrawn(rig, candles);
 
-  expect(rig.stores.market.getState().snapshot).toStrictEqual(windowOf('EURUSD', 'M5', candles));
   expect(rig.stores.market.getState().latestCandle).toStrictEqual(candles[1]);
   expect(rig.stores.market.getState()).toMatchObject({
     historyWaitStartedAtMs: undefined,
@@ -508,9 +514,8 @@ test('a window of another symbol is drawn even when its bars are older', () => {
   rig.stores.market.setters.setTickPickPending(true);
   const candles = [candleAt(2 * MINUTE_MS)];
 
-  rig.runtime.onMarketSnapshot({ payload: windowOf('EURUSD', 'M5', candles) });
+  expectWindowDrawn(rig, candles);
 
-  expect(rig.stores.market.getState().snapshot).toStrictEqual(windowOf('EURUSD', 'M5', candles));
   expect(rig.refs.latestCandleRef.current).toStrictEqual(candles[0]);
   expect(rig.stores.market.getState().symbolLoading).toBe(false);
   expect(rig.stores.market.getState().tickPickPending).toBe(false);
@@ -603,9 +608,8 @@ test('a window of an unset selection keeps the timeframe the bridge sent', () =>
   const rig = createMarketRig({ symbol: 'EURUSD' });
   const candles = [candleAt(MINUTE_MS)];
 
-  rig.runtime.onMarketSnapshot({ payload: windowOf('EURUSD', 'M5', candles) });
+  expectWindowDrawn(rig, candles);
 
-  expect(rig.stores.market.getState().snapshot).toStrictEqual(windowOf('EURUSD', 'M5', candles));
   expect(rig.refs.currentTimeframe.current).toBe('M5');
   expect(rig.refs.dataKeyRef.current).toBe('EURUSD:M5');
 });

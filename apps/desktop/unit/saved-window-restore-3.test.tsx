@@ -122,6 +122,13 @@ async function startHostReopenedSession(rig: RestoreRig): Promise<void> {
   expect(searchCalls(rig.host)).toEqual([]);
 }
 
+/** A rig whose session watches the saved window the host reopened, and has asked for nothing yet. */
+async function hostReopenedRig(): Promise<RestoreRig> {
+  const rig = createRestoreRig({ [SAVED_ACCOUNT_KEY]: SAVED });
+  await startHostReopenedSession(rig);
+  return rig;
+}
+
 test('a saved window the host does not reopen is looked up and then asked for on its saved series', async () => {
   const rig = createRestoreRig({ [SAVED_ACCOUNT_KEY]: SAVED });
   const restoring = rig.restore.restoreForAccount();
@@ -213,8 +220,7 @@ test('a waived session still owes the window it starts on when it restores again
 });
 
 test('a host-reopened window is watched, and its failure is asked for again on the sync pace', async () => {
-  const rig = createRestoreRig({ [SAVED_ACCOUNT_KEY]: SAVED });
-  await startHostReopenedSession(rig);
+  const rig = await hostReopenedRig();
 
   expect(rig.restore.onWindowFailed('EURUSD', 'M15')).toBe(true);
   expect(rig.session.stores.market.getState().retriedSavedSymbol).toBe('EURUSD');
@@ -232,8 +238,7 @@ test('a host-reopened window is watched, and its failure is asked for again on t
 });
 
 test('an accepted window of the host ask retries the watch, and the watched series ends it', async () => {
-  const rig = createRestoreRig({ [SAVED_ACCOUNT_KEY]: SAVED });
-  await startHostReopenedSession(rig);
+  const rig = await hostReopenedRig();
   expect(rig.restore.onWindowFailed('EURUSD', 'M15')).toBe(true);
 
   rig.restore.onWindowAccepted('GBPUSD', 'M5');

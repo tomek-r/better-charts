@@ -5,15 +5,12 @@ import {
   MORE_ACTIONS_LABEL,
   SEND_BACKWARD_LABEL,
 } from '../src/features/tools/drawingToolbar/drawingCommandLabels';
-import { chartDrawings, drawingToolbar, savedDrawings, selectedDrawing } from './helpers/drawingToolbarPage';
-import { PRICE_PANE_GROUP, openObjectTree, paneGroup } from './helpers/indicatorObjectTree';
+import { drawingToolbar, savedDrawings, selectedDrawing } from './helpers/drawingToolbarPage';
+import { PRICE_PANE_GROUP, openTreeWithIndicatorAndProfile, paneGroup } from './helpers/indicatorObjectTree';
 import { seriesOrderOf } from './helpers/indicatorOrder';
-import { openChart } from './helpers/openChart';
 import { failOnPageNoise } from './helpers/pageNoise';
-import { savedProfile } from './helpers/savedProfile';
-import { EURUSD_CHART, openWithSavedIndicators, storedIndicators } from './helpers/savedIndicators';
+import { openWithSavedIndicators, storedIndicators } from './helpers/savedIndicators';
 import { placeDrawing, type AnchorClick } from './helpers/drawingToolsPage';
-import { gotoWithStub } from './helpers/tauriStub';
 
 failOnPageNoise();
 
@@ -88,19 +85,8 @@ async function savedOverEma(page: Page, drawingId: string): Promise<boolean> {
   return drawing !== null && ema !== null && drawing > ema && ema > 0;
 }
 
-/** Boots the chart with the saved EMA and profile and opens the object tree drawer on their rows. */
-async function openTreeWithEmaAndProfile(page: Page): Promise<void> {
-  await gotoWithStub(page, {
-    chartSettingOverrides: { [EURUSD_CHART]: { indicators: [SAVED_EMA_9] } },
-    chartDrawings: { [EURUSD_CHART]: [savedProfile(PROFILE_DRAWING_ID, EDITABLE_PROFILE)] },
-  });
-  await openChart(page);
-  await expect.poll(async () => (await chartDrawings(page)).length).toBe(1);
-  await openObjectTree(page);
-}
-
 test('a drawing row moved past an indicator row paints the drawing under it and back over it', async ({ page }) => {
-  await openTreeWithEmaAndProfile(page);
+  await openTreeWithIndicatorAndProfile(page, SAVED_EMA_9, PROFILE_DRAWING_ID, EDITABLE_PROFILE);
 
   // The profile was saved before drawings had heights, so it paints a legacy step over the bars, above the EMA.
   await expect(listedRows(page).first()).toHaveAttribute(DRAWING_ID_ATTRIBUTE, PROFILE_DRAWING_ID);

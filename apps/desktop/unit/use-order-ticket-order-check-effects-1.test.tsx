@@ -255,6 +255,33 @@ function stagePendingCheck(stores: OrderTicketStores, staging: PendingStaging): 
   return pending;
 }
 
+/** The state the check a review waits for is in when a case mounts the ticket in the review stage. */
+interface ReviewCheckStaging {
+  /** False for the case that watches a review which already holds its answer instead of loading one. */
+  readonly loading?: boolean;
+}
+
+/** A ticket in the review stage with a check in flight, and the pending request its timeout was armed for. */
+interface PendingReview extends TimedTicket {
+  /** The pending request the review's timeout was armed for. */
+  readonly pending: PendingCheck;
+  /** The answer the ticket keeps holding while the fresh check loads. */
+  readonly shown: OrderCheckResult;
+}
+
+/** Mounts a ticket in the review stage with a check in flight and returns what the case's assertions watch. */
+function mountPendingReview(staging: ReviewCheckStaging = {}): PendingReview {
+  const { rig, clock } = mountTimedTicket();
+  const shown = checkAnswer();
+  const pending = stagePendingCheck(rig.stores, {
+    generation: 5,
+    stage: 'review',
+    check: shown,
+    loading: staging.loading ?? true,
+  });
+  return { rig, clock, pending, shown };
+}
+
 /** The state the ticket shows when an armed timeout must not have fired. */
 interface KeptCheck {
   readonly generation: number;
@@ -439,11 +466,8 @@ test('a loading check the edit stage no longer waits for is dropped at once, wit
 });
 
 test('a review that is loading with no armed send waits the full timeout before it is discarded', () => {
-  const { rig, clock } = mountTimedTicket();
+  const { rig, clock, pending, shown } = mountPendingReview();
   const stores = rig.stores;
-  const shown = checkAnswer();
-
-  const pending = stagePendingCheck(stores, { generation: 5, stage: 'review', check: shown });
 
   expect(stores.coordination.orderCheckGeneration.current, 'generation').toBe(5);
   expect(stores.broker.getState().orderCheckLoading).toBe(true);
@@ -479,11 +503,9 @@ test('the timeout is abandoned when the pending request it was armed for was rep
 });
 
 test('a ticket that is not loading arms no timeout, however long the review stays open', () => {
-  const { rig, clock } = mountTimedTicket();
+  const { rig, clock, pending, shown } = mountPendingReview({ loading: false });
   const stores = rig.stores;
-  const shown = checkAnswer();
 
-  const pending = stagePendingCheck(stores, { generation: 5, stage: 'review', check: shown, loading: false });
   expect(clock.armed()).toEqual([]);
 
   clock.advance(CHECK_TIMEOUT_MS);
@@ -512,10 +534,7 @@ test('a loading check with an armed one-click send in the edit stage still waits
 });
 
 test('leaving the ticket before the timeout clears the timer the review armed', () => {
-  const { rig, clock } = mountTimedTicket();
-  const shown = checkAnswer();
-
-  const pending = stagePendingCheck(rig.stores, { generation: 5, stage: 'review', check: shown });
+  const { rig, clock, pending, shown } = mountPendingReview();
   expect(clock.armed()).toHaveLength(1);
 
   act(() => {

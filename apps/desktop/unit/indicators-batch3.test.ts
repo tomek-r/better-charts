@@ -22,9 +22,8 @@ import { StochRsiIndicator } from '../src/features/indicators/stochrsi/stochRsiI
 import { stochRsiPlugin } from '../src/features/indicators/stochrsi/stochRsiPlugin';
 import { WillrIndicator } from '../src/features/indicators/willr/willrIndicator';
 import { willrPlugin } from '../src/features/indicators/willr/willrPlugin';
+import { expectPlot, plotValues } from './helpers/indicatorPlots';
 
-/** A double carries about fifteen digits, so a hand-computed fraction is compared to twelve of them. */
-const FRACTION_DIGITS = 12;
 /** 2024-01-01T00:00:00Z, a Monday, and the minute the synthetic bars start on. */
 const SERIES_START_SECONDS = 1_704_067_200;
 const BAR_INTERVAL_SECONDS = 60;
@@ -57,23 +56,6 @@ function closeSeries(closes: readonly number[]): RenderBar[] {
 /** Four bars that never move, so every span an indicator closes over them reads flat. */
 function flatBars(): RenderBar[] {
   return closeSeries([10, 10, 10, 10]);
-}
-
-/** One plot of every bar in a frame, in bar order. */
-function plotValues(frame: IndicatorFrame, plotIndex: number): readonly (number | null)[] {
-  return frame.bars.map((frameBar) => frameBar.values[plotIndex]);
-}
-
-/** Compares a plot bar by bar: numbers to twelve places, and a gap where the plot breaks. */
-function expectPlot(actual: readonly (number | null)[], expected: readonly (number | null)[]): void {
-  expect(actual).toHaveLength(expected.length);
-  for (const [index, wanted] of expected.entries()) {
-    if (wanted === null) {
-      expect(actual[index]).toBeNull();
-    } else {
-      expect(actual[index]).toBeCloseTo(wanted, FRACTION_DIGITS);
-    }
-  }
 }
 
 /** The prices of the levels a frame draws, in the order the frame lists them. */

@@ -13,6 +13,7 @@ import type { FieldStore } from '../src/shared/store/fieldStore';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
 import { executionAccountOf } from './helpers/executionFixtures';
 import { mountExecutionCommandsRig } from './helpers/executionCommandsRig';
+import { expectCommandSurfaceIdle } from './helpers/executionStoreAssertions';
 
 /** The account snapshot every command is addressed to. */
 const ACCOUNT: AccountSnapshot = executionAccountOf();
@@ -122,8 +123,7 @@ test('a close addressed to the account snapshot sends that identity and clears t
       },
     },
   ]);
-  expect(rig.store.getState().closeCancelStatus).toBeUndefined();
-  expect(rig.store.getState().closingTarget).toBeUndefined();
+  expectCommandSurfaceIdle(rig.store);
 });
 
 test('a command turned away while another is in flight stays silent when it acts on no draft', async () => {

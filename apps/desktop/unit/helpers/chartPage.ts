@@ -245,7 +245,8 @@ function idleMarketDataPort(): MarketDataPort {
   };
 }
 
-function overlayState(): ChartOverlayState {
+/** The overlay state of a chart with no draft, no position and no quote yet. */
+export function emptyOverlayState(): ChartOverlayState {
   return {
     positions: { positions: [], orders: [], digits: 2, drag: null, hit: {} },
     staged: { order: null, digits: 2, hit: {} },
@@ -449,7 +450,7 @@ export function mountChartController(page: ChartPage, options: MountChartControl
   if (cleanups === undefined) {
     throw new Error('mountChartController needs a page from installChartPage');
   }
-  const controller = new ChartController(page.host, overlayState(), controllerOptions(options));
+  const controller = new ChartController(page.host, emptyOverlayState(), controllerOptions(options));
   cleanups.push(() => controller.destroy());
   return controller;
 }

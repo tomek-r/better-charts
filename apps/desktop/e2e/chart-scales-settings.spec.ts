@@ -5,6 +5,8 @@ import type {
   ChartScalesState,
 } from '../src/features/chart/engine/surface/chartScalesAppearance';
 import { palette } from '../src/shared/theme/palette';
+import { hoverPriceAxis } from './helpers/libraryPriceScale';
+import { openChart } from './helpers/openChart';
 import { chartScopeKey, expectNoErrors, gotoWithStub } from './helpers/tauriStub';
 
 /**
@@ -18,8 +20,6 @@ import { chartScopeKey, expectNoErrors, gotoWithStub } from './helpers/tauriStub
 const ACCOUNT_KEY = '50123456@Broker-Demo';
 /** One chart is one account and one symbol, so the backend keys its settings that way. */
 const EURUSD_CHART = chartScopeKey(ACCOUNT_KEY, 'EURUSD');
-/** The bars the stub's snapshot holds. */
-const STUB_BAR_COUNT = 10;
 /** Where the pointer rests in the pane, as fractions of it: over the bars, clear of both axes. */
 const PANE_POINTER_X = 0.45;
 const PANE_POINTER_Y = 0.4;
@@ -37,9 +37,9 @@ async function readout(page: Page): Promise<PointerReadout | null> {
   return page.evaluate(() => window.__chartTest!.pointerReadout());
 }
 
-/** Waits for the stub's ten bars and shows them, so a pointer at the pane's middle is over data. */
-async function openChart(page: Page): Promise<void> {
-  await expect.poll(() => page.evaluate(() => window.__chartTest?.data().length ?? 0)).toBe(STUB_BAR_COUNT);
+/** Waits for the stub's bars and scrolls them into view, so a pointer at the pane's middle is over data. */
+async function openChartWithBarsInView(page: Page): Promise<void> {
+  await openChart(page);
   await page.evaluate(() => window.__chartTest!.scrollToRange({ from: 0, to: 14 }));
 }
 
@@ -54,7 +54,7 @@ async function openChartWithQuotes(
   const collected = await gotoWithStub(page, {
     chartSettingOverrides: { [EURUSD_CHART]: { scales: { bidAsk } } },
   });
-  await openChart(page);
+  await openChartWithBarsInView(page);
   return collected;
 }
 
@@ -66,12 +66,6 @@ function priceScaleRow(page: Page): Locator {
 /** How opaque the row is drawn: the CSS fades it in, so this is polled rather than read once. */
 async function rowOpacity(page: Page): Promise<string> {
   return priceScaleRow(page).evaluate((row) => getComputedStyle(row).opacity);
-}
-
-/** Moves the pointer onto the right price scale, where the A/L row is revealed by default. */
-async function hoverPriceAxis(page: Page): Promise<void> {
-  const host = (await page.locator('.chart-host').boundingBox())!;
-  await page.mouse.move(host.x + host.width - 20, host.y + host.height / 2);
 }
 
 /** The pointer's time label once the pointer rests on the bars. */
@@ -86,7 +80,7 @@ test('a default chart keeps the scale modes, the countdown, the quote and the la
   page,
 }) => {
   const collected = await gotoWithStub(page);
-  await openChart(page);
+  await openChartWithBarsInView(page);
 
   await expect
     .poll(() => scales(page))
@@ -105,7 +99,7 @@ test('a default chart keeps the scale modes, the countdown, the quote and the la
 
 test('a default chart reveals the A and L row only while the pointer is over the price axis', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await openChart(page);
+  await openChartWithBarsInView(page);
 
   await expect.poll(() => rowOpacity(page)).toBe('0');
   await hoverPriceAxis(page);
@@ -119,7 +113,7 @@ test('a chart whose scale modes are kept on screen shows the A and L row with no
   const collected = await gotoWithStub(page, {
     chartSettingOverrides: { [EURUSD_CHART]: { scales: { scaleModeButtons: 'always' } } },
   });
-  await openChart(page);
+  await openChartWithBarsInView(page);
 
   await expect.poll(() => rowOpacity(page)).toBe('1');
   expectNoErrors(collected);
@@ -129,7 +123,7 @@ test('a chart whose scale modes are hidden shows no A and L row, even over the p
   const collected = await gotoWithStub(page, {
     chartSettingOverrides: { [EURUSD_CHART]: { scales: { scaleModeButtons: 'hidden' } } },
   });
-  await openChart(page);
+  await openChartWithBarsInView(page);
 
   await expect(priceScaleRow(page)).toBeHidden();
   await hoverPriceAxis(page);
@@ -141,7 +135,7 @@ test('a chart whose countdown is off draws no bar countdown tag', async ({ page 
   const collected = await gotoWithStub(page, {
     chartSettingOverrides: { [EURUSD_CHART]: { scales: { countdown: false } } },
   });
-  await openChart(page);
+  await openChartWithBarsInView(page);
 
   await expect.poll(async () => (await scales(page)).countdownVisible).toBe(false);
   expectNoErrors(collected);
@@ -179,7 +173,7 @@ test('a chart whose hours are 12-hour writes the footer clock and the pointer la
   const collected = await gotoWithStub(page, {
     chartSettingOverrides: { [EURUSD_CHART]: { scales: { hourFormat: 'h12' } } },
   });
-  await openChart(page);
+  await openChartWithBarsInView(page);
 
   await expect(page.getByRole('button', { name: 'Time zone' })).toHaveText(/\d{1,2}:\d{2}:\d{2} (AM|PM) UTC\+3$/);
   expect(await timeLabel(page)).toMatch(/^[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} '\d{2} {2}\d{1,2}:\d{2} (AM|PM)$/);
@@ -190,7 +184,7 @@ test('a chart whose dates are ISO writes the pointer label year first', async ({
   const collected = await gotoWithStub(page, {
     chartSettingOverrides: { [EURUSD_CHART]: { scales: { dateFormat: 'iso' } } },
   });
-  await openChart(page);
+  await openChartWithBarsInView(page);
 
   await expect
     .poll(async () => (await scales(page)).timeLabels)

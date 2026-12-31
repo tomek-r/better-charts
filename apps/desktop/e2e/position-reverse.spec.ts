@@ -12,6 +12,7 @@ import {
   type AnchorClick,
 } from './helpers/drawingToolsPage';
 import { ready } from './helpers/fixedRangeProfilePage';
+import { positionAnchors } from './helpers/positionAnchors';
 import { gotoWithStub } from './helpers/tauriStub';
 import { pickRailTool } from './helpers/toolRailPage';
 
@@ -52,12 +53,11 @@ const LONG_POSITION_RECORD: ChartDrawingRecord = {
   timeframeVisibility: DEFAULT_TIMEFRAME_VISIBILITY,
   paneId: 'pane-1',
   settings: { 'line.width': 2 },
-  points: [
-    { timeMs: ENTRY_TIME_MS, price: ENTRY_PRICE },
-    { timeMs: RIGHT_EDGE_TIME_MS, price: ENTRY_PRICE },
-    { timeMs: ENTRY_TIME_MS, price: STOP_PRICE },
-    { timeMs: ENTRY_TIME_MS, price: TARGET_PRICE },
-  ],
+  points: positionAnchors(ENTRY_TIME_MS, RIGHT_EDGE_TIME_MS, {
+    entry: ENTRY_PRICE,
+    stop: STOP_PRICE,
+    target: TARGET_PRICE,
+  }),
 };
 
 /** The one press a position places with, over a bar in the middle of the stub's ten-bar window. */

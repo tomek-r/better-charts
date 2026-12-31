@@ -1,7 +1,9 @@
 import { expect } from '@playwright/test';
 import type { MarketDataPort } from '../../src/features/bridge/marketDataPort';
-import type { ChartToolHost } from '../../src/features/chart/engine/tools/toolContract';
+import type { ChartTool, ChartToolHost } from '../../src/features/chart/engine/tools/toolContract';
 import type { ChartToolPlugin } from '../../src/features/tools/chartToolPlugin';
+import { anchorFromPointer, type GeometricAnchor } from '../../src/features/tools/geometry/anchorPoint';
+import type { PanePoint } from '../../src/features/tools/geometry/lineGeometry';
 
 /** The symbol every fake host reports. */
 export const FAKE_SYMBOL = 'DEMO.TEST';
@@ -127,6 +129,33 @@ export function createPreviewToolHost(): ChartToolHost {
     // Shift is let go: a spec that holds it spreads this host with its own `isShiftHeld`.
     isShiftHeld: () => false,
   } as unknown as ChartToolHost;
+}
+
+/** The pane point a preview case clicks its first anchor at: the preview host's 1080 s bar, at price 300. */
+const FIRST_ANCHOR_PRESS = { x: 20, y: 100 };
+
+/** Where the pointer moves next: the preview host's last bar, a hundred of price below the first anchor. */
+const PREVIEW_HOVER_POINT = { x: 60, y: 200 };
+
+/**
+ * A tool of `plugin` with its first anchor clicked and the pointer moved on, so its draw previews the first
+ * segment of the drawing it has yet to place.
+ */
+export function createHalfPlacedTool(plugin: ChartToolPlugin): ChartTool {
+  const tool = new plugin.toolClass(createPreviewToolHost());
+  tool.pointerDown?.(FIRST_ANCHOR_PRESS.x, FIRST_ANCHOR_PRESS.y, 'startNewDrawing');
+  tool.pointerUp?.('released');
+  tool.pointerHover?.(PREVIEW_HOVER_POINT.x, PREVIEW_HOVER_POINT.y);
+  return tool;
+}
+
+/** The time and price anchor a host's pane maps a point to, failing loudly while it maps none. */
+export function anchorAt(host: ChartToolHost, point: PanePoint): GeometricAnchor {
+  const anchor = anchorFromPointer(host, point.x, point.y, 'timePrice');
+  if (anchor === null) {
+    throw new Error('The host maps no time and price anchor at that pane point.');
+  }
+  return anchor;
 }
 
 /** Checks that each plugin builds a working tool from a bare chart host. */

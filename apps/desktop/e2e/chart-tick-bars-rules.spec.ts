@@ -338,15 +338,26 @@ function tickReadOf(options: TickReadOptions = {}): TickReadRig {
   };
 }
 
+/** Shows the read on the tick interval and publishes the host's opening draw of `openingBars` in answer. */
+function showOpeningDraw(rig: TickReadRig, openingBars: readonly ChartTickBar[]): void {
+  rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
+  rig.publish(drawOf('opening', openingBars, false));
+}
+
+/** A rig whose read asked for its tick interval and was handed the host's opening draw of `openingBars`. */
+function openedReadOf(openingBars: readonly ChartTickBar[] = OPENING_BARS): TickReadRig {
+  const rig = tickReadOf();
+  showOpeningDraw(rig, openingBars);
+  return rig;
+}
+
 /**
  * Opens the read on bars and re-shows it on an opening that found no tick: the pane keeps the bars it drew, and
  * the read's paging stands open with no draw awaited, as it does once a draw's bars are laid out.
  */
 function openForPaging(rig: TickReadRig, openingBars: readonly ChartTickBar[] = OPENING_BARS): void {
-  rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-  rig.publish(drawOf('opening', openingBars, false));
-  rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-  rig.publish(drawOf('opening', [], false));
+  showOpeningDraw(rig, openingBars);
+  showOpeningDraw(rig, []);
 }
 
 /** Opens the read on a pane that misses `missingBars` older bars, with its paging open to a scroll's ask. */
@@ -434,6 +445,37 @@ function withAnimationFrames(run: (frames: AnimationFrames) => void): void {
     globals.requestAnimationFrame = browserFrames.request;
     globals.cancelAnimationFrame = browserFrames.cancel;
   }
+}
+
+/** Asks for one chunk of the older bars within frames the case lent, and lands the page the ask drew. */
+function asksOlderPageWithin(rig: TickReadRig, frames: AnimationFrames, missingBars: number): void {
+  rig.tickBars.requestOlderTicks();
+  olderPageLands(rig, frames, missingBars);
+}
+
+/** Asks for one chunk of the older bars, lending the read the animation frames the fill check asks for. */
+function asksOlderPage(rig: TickReadRig, missingBars: number): void {
+  withAnimationFrames((frames) => {
+    asksOlderPageWithin(rig, frames, missingBars);
+  });
+}
+
+/** Asks for the older bars with no fill to report: the ask takes the fewest bars a chunk can. */
+function requestOlderBarsWithoutFill(rig: TickReadRig): void {
+  rig.tickBars.requestOlderTicks();
+
+  expect(rig.olderAsks).toEqual([MIN_OLDER_CHUNK_BARS]);
+  expect(rig.fillReports).toEqual([]);
+}
+
+/**
+ * Asserts a live draw changed nothing: it updated no bar, and the newest candle the session was told of and the
+ * ref it keeps stand as they were.
+ */
+function expectLiveDrawChangedNothing(rig: TickReadRig): void {
+  expect(rig.liveUpdates).toEqual([]);
+  expect(rig.latestCandles).toEqual([OPENING_NEWEST_CANDLE]);
+  expect(rig.session.latestCandleRef.current).toEqual(OPENING_NEWEST_CANDLE);
 }
 
 /** The bars a chart holds before a read's window replaces them with the read's own. */
@@ -529,9 +571,7 @@ test('an opening that found no tick reports it and leaves its interval pickable 
 });
 
 test('a read does not take the bars another interval of its symbol drew for its own', () => {
-  const rig = tickReadOf();
-  rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-  rig.publish(drawOf('opening', OPENING_BARS, false));
+  const rig = openedReadOf();
 
   expect(rig.tickBars.isShowing(READ_SYMBOL, READ_INTERVAL)).toBe(true);
 
@@ -574,9 +614,7 @@ test('a stop settles the opening read that was still waiting for its draw', () =
 });
 
 test('a stop drops the read, its bars and the listener the host publishes to', () => {
-  const rig = tickReadOf();
-  rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-  rig.publish(drawOf('opening', OPENING_BARS, false));
+  const rig = openedReadOf();
 
   rig.tickBars.stop();
 
@@ -625,20 +663,14 @@ test('an older ask takes a chunk of the bars the pane misses and reports the sha
 test('a pane that misses no older bar reports no fill', () => {
   const rig = openPagingRead(0);
 
-  rig.tickBars.requestOlderTicks();
-
-  expect(rig.olderAsks).toEqual([MIN_OLDER_CHUNK_BARS]);
-  expect(rig.fillReports).toEqual([]);
+  requestOlderBarsWithoutFill(rig);
 });
 
 test('a fill reports the share each ask loaded, never less than the share before', () => {
   const rig = openPagingRead(MISSING_BARS);
 
-  withAnimationFrames((frames) => {
-    rig.tickBars.requestOlderTicks();
-    // The older page the ask drew carries the pane past four of the ten bars it missed.
-    olderPageLands(rig, frames, MISSING_BARS_AFTER_PAGE);
-  });
+  // The older page the ask drew carries the pane past four of the ten bars it missed.
+  asksOlderPage(rig, MISSING_BARS_AFTER_PAGE);
 
   expect(rig.olderAsks).toEqual([MIN_OLDER_CHUNK_BARS, MIN_OLDER_CHUNK_BARS]);
   expect(rig.fillReports).toEqual([0, 0.6]);
@@ -789,10 +821,7 @@ test.describe('the reads a pick starts', () => {
 
 test.describe('the draws a read takes', () => {
   test('an opening draw puts the host’s bars on the chart as candles of no spread and no real volume', () => {
-    const rig = tickReadOf();
-
-    rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-    rig.publish(drawOf('opening', OPENING_BARS, false));
+    const rig = openedReadOf();
 
     expect(rig.snapshots).toEqual([
       {
@@ -845,9 +874,7 @@ test.describe('the draws a read takes', () => {
   });
 
   test('a live draw replaces the newest bar drawn through the chart’s own live update', () => {
-    const rig = tickReadOf();
-    rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-    rig.publish(drawOf('opening', OPENING_BARS, false));
+    const rig = openedReadOf();
 
     rig.publish(drawOf('live', [LIVE_NEWEST_BAR], false));
 
@@ -860,9 +887,7 @@ test.describe('the draws a read takes', () => {
   });
 
   test('a live draw of several bars updates each in turn and records only its newest candle', () => {
-    const rig = tickReadOf();
-    rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-    rig.publish(drawOf('opening', THREE_BARS, false));
+    const rig = openedReadOf(THREE_BARS);
     const revisedNewest = hostBar(OPENING_MS + 2 * MS_PER_SECOND, '1.0890');
     const followingBar = hostBar(OPENING_MS + 3 * MS_PER_SECOND, '1.0900');
 
@@ -880,9 +905,7 @@ test.describe('the draws a read takes', () => {
   });
 
   test('a live draw that reached back past the newest bar redraws the whole series', () => {
-    const rig = tickReadOf();
-    rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-    rig.publish(drawOf('opening', THREE_BARS, false));
+    const rig = openedReadOf(THREE_BARS);
     const live = drawOf('live', [THREE_BARS[1], hostBar(OPENING_MS + 2 * MS_PER_SECOND, '1.0875')], false);
 
     rig.publish(live);
@@ -897,29 +920,21 @@ test.describe('the draws a read takes', () => {
   });
 
   test('a live draw with no bars leaves the bars on screen and the newest candle as they stand', () => {
-    const rig = tickReadOf();
-    rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-    rig.publish(drawOf('opening', OPENING_BARS, false));
+    const rig = openedReadOf();
 
     rig.publish(drawOf('live', [], false));
 
-    expect(rig.liveUpdates).toEqual([]);
-    expect(rig.latestCandles).toEqual([OPENING_NEWEST_CANDLE]);
-    expect(rig.session.latestCandleRef.current).toEqual(OPENING_NEWEST_CANDLE);
+    expectLiveDrawChangedNothing(rig);
     expect(rig.snapshots).toHaveLength(1);
   });
 
   test('a live draw with no chart to update touches no bar and reports no newest candle', () => {
-    const rig = tickReadOf();
-    rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-    rig.publish(drawOf('opening', OPENING_BARS, false));
+    const rig = openedReadOf();
 
     rig.chartRef.current = null;
     rig.publish(drawOf('live', [LIVE_NEWEST_BAR], false));
 
-    expect(rig.liveUpdates).toEqual([]);
-    expect(rig.latestCandles).toEqual([OPENING_NEWEST_CANDLE]);
-    expect(rig.session.latestCandleRef.current).toEqual(OPENING_NEWEST_CANDLE);
+    expectLiveDrawChangedNothing(rig);
   });
 
   test('a live draw for an interval whose bars are not on screen changes nothing', () => {
@@ -942,9 +957,7 @@ test.describe('the draws a read takes', () => {
   });
 
   test('a read of another symbol drops the bars on screen at once', () => {
-    const rig = tickReadOf();
-    rig.tickBars.show(READ_SYMBOL, READ_INTERVAL);
-    rig.publish(drawOf('opening', OPENING_BARS, false));
+    const rig = openedReadOf();
 
     rig.tickBars.show(OTHER_SYMBOL, READ_INTERVAL);
     rig.publish(drawOf('live', [LIVE_NEWEST_BAR], false));
@@ -986,10 +999,7 @@ test.describe('the older bars a read asks for', () => {
     const rig = openPagingRead(MISSING_BARS);
     rig.chartRef.current = null;
 
-    rig.tickBars.requestOlderTicks();
-
-    expect(rig.olderAsks).toEqual([MIN_OLDER_CHUNK_BARS]);
-    expect(rig.fillReports).toEqual([]);
+    requestOlderBarsWithoutFill(rig);
   });
 
   test('an older ask is refused while the read drew no bar, is opening, or still lays bars out', () => {
@@ -1055,10 +1065,7 @@ test.describe('the older bars a read asks for', () => {
   test('an older page of bars joins the bars drawn, so the next ask sizes from them', () => {
     const rig = openPagingReadOfBars(WIDE_OPENING_BARS, WIDE_OPENING_BARS);
 
-    withAnimationFrames((frames) => {
-      rig.tickBars.requestOlderTicks();
-      olderPageLands(rig, frames, WIDE_OPENING_BARS);
-    });
+    asksOlderPage(rig, WIDE_OPENING_BARS);
 
     // The page joins the four hundred bars drawn, so the next chunk is a quarter of four hundred and one.
     expect(rig.olderAsks).toEqual([WIDE_CHUNK_BARS, 101]);
@@ -1102,9 +1109,8 @@ test.describe('the fill a read reports', () => {
     const rig = openPagingRead(MISSING_BARS);
 
     withAnimationFrames((frames) => {
-      rig.tickBars.requestOlderTicks();
       // The page the ask drew carries the pane past four of the ten bars it missed: a loaded share of 0.6.
-      olderPageLands(rig, frames, MISSING_BARS_AFTER_PAGE);
+      asksOlderPageWithin(rig, frames, MISSING_BARS_AFTER_PAGE);
       // The host has nothing older: its answer completes the fill, and the next scroll starts a fill of its own.
       rig.publish(drawOf('older', [], true));
       olderPageLands(rig, frames, MISSING_BARS);
@@ -1121,10 +1127,7 @@ test.describe('the fill a read reports', () => {
   test('a fill the read stops ends unfinished, and the fill after it starts from zero', () => {
     const rig = openPagingRead(MISSING_BARS);
 
-    withAnimationFrames((frames) => {
-      rig.tickBars.requestOlderTicks();
-      olderPageLands(rig, frames, MISSING_BARS_AFTER_PAGE);
-    });
+    asksOlderPage(rig, MISSING_BARS_AFTER_PAGE);
     rig.tickBars.stop();
     rig.pane.missingBars = MISSING_BARS;
     openForPaging(rig);

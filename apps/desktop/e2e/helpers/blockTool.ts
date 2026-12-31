@@ -146,3 +146,18 @@ export function placeAnchorAt(tool: PointDrawingTool, point: PanePoint): void {
 export function pressDrawingAt(tool: PointDrawingTool, point: PanePoint): void {
   expect(tool.pointerDown(point.x, point.y, 'editExistingDrawing')).toBe(true);
 }
+
+/** A spec's drawing locked, with the run the case reads and the id the tool gave the drawing. */
+export interface LockedBlockToolRun {
+  readonly run: BlockToolRun;
+  readonly drawingId: string;
+}
+
+/** Places the one drawing the spec makes at that point and locks it, as a case about a locked drawing asks. */
+export function placeLockedDrawing(spec: GeometricToolSpec, point: PanePoint): LockedBlockToolRun {
+  const run = blockToolRun(spec);
+  placeAnchorAt(run.tool, point);
+  const [drawingId] = run.tool.drawings.drawingIds();
+  expect(run.tool.drawings.setLocked(drawingId, true)).toBe(true);
+  return { run, drawingId };
+}

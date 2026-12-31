@@ -204,7 +204,7 @@ tool self-tests. Any failure aborts the commit.
 
 The duplicate gate is `pnpm --filter better-charts dup` (config:
 `apps/desktop/.jscpd.json`; scans `apps/desktop/src`, `e2e`, `unit`, `scripts` and
-the root `scripts/`). It allows zero clones: any block of 6+ lines and 50+ tokens
+the root `scripts/`). It allows zero clones: any block of 6+ lines and 40+ tokens
 repeated anywhere fails the run. Fix a clone by extracting a helper or shared
 fixture; only a deliberately independent copy may be wrapped in
 `// jscpd:ignore-start` / `// jscpd:ignore-end` with a one-line reason. Never

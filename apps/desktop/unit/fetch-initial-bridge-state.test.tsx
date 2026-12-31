@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import { createChartBridge } from '../src/features/bridge/chartBridge';
 import { fetchChartBridgeState, fetchSharedBridgeState } from '../src/features/bridge/fetchInitialBridgeState';
 import type { AccountSnapshot, PendingOrder, PortfolioSnapshot, QuoteSnapshot } from '../src/shared/bridge/types';
-import { createTauriHost, type TauriCall, type TauriHost } from './helpers/tauriHost';
+import { registerPerCaseTauriHost, type TauriCall, type TauriHost } from './helpers/tauriHost';
 import { TRADED_ACCOUNT } from './helpers/tradedAccount';
 import { candleOf, connectedStatusOf, marketSnapshotOf, portfolioOf, positionOf, quoteOf } from './helpers/tradingData';
 
@@ -129,13 +128,8 @@ const CHART_SCOPES: readonly {
 /** The host each case talks to; its audit trail holds every command the startup sent. */
 let host: TauriHost;
 
-beforeEach(() => {
-  host = createTauriHost();
-});
-
-afterEach(() => {
-  cleanup();
-  host.restore();
+registerPerCaseTauriHost((caseHost) => {
+  host = caseHost;
 });
 
 /** Arms the host with the three answers the shared startup asks for; null where it holds no snapshot. */

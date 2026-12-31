@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { EURUSD_CHART_ID, chartTab, openThreeTabs } from './helpers/chartTabsPage';
+import { EURUSD_CHART_ID, chartTab, openThreeTabs, openThreeTabsShowingGbpUsd } from './helpers/chartTabsPage';
 import { expectChartsDrawn } from './helpers/chartGridPage';
 import { clearPriceAxisPaints, recordPriceAxisText } from './helpers/canvasText';
 import { countdownTexts } from './helpers/tickChartPage';
@@ -36,10 +36,7 @@ const highestCountdownSeconds = async (page: Page): Promise<number> => {
 };
 
 test('a chart on a hidden tab catches up when its tab returns', async ({ page }) => {
-  await openThreeTabs(page);
-  await expectChartsDrawn(page, 1);
-  await chartTab(page, 'GBPUSD').click();
-  await expectChartsDrawn(page, 1);
+  await openThreeTabsShowingGbpUsd(page);
 
   const nextBarTimeMs = eurusdFormingBar.timeMs + STUB_M5_INTERVAL_MS;
   const candles = [

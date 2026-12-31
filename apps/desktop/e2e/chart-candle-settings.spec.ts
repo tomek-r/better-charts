@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openChart, STUB_BAR_COUNT } from './helpers/openChart';
 import { chartScopeKey, expectNoErrors, gotoWithStub } from './helpers/tauriStub';
 
 /**
@@ -11,8 +12,6 @@ import { chartScopeKey, expectNoErrors, gotoWithStub } from './helpers/tauriStub
 const ACCOUNT_KEY = '50123456@Broker-Demo';
 /** One chart is one account and one symbol, which is how the backend keys its settings. */
 const EURUSD_CHART = chartScopeKey(ACCOUNT_KEY, 'EURUSD');
-/** The bars the stub's snapshot holds. */
-const STUB_BAR_COUNT = 10;
 /** The palette pair every candle defaults to. */
 const UP_COLOR = '#26a69a';
 const DOWN_COLOR = '#f7525f';
@@ -27,11 +26,6 @@ interface PointDirection {
   readonly previousClose: number | null;
   readonly open: number;
   readonly close: number;
-}
-
-/** Waits for the stub's ten bars, so the candle series has points whose colours can be read. */
-async function openChart(page: Page): Promise<void> {
-  await expect.poll(() => page.evaluate(() => window.__chartTest?.data().length ?? 0)).toBe(STUB_BAR_COUNT);
 }
 
 /** The candle series' colour options, read back from the series itself. */

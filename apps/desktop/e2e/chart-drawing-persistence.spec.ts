@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { accountSnapshotFixture, connectBridgeSession } from './helpers/bridgeConnect';
 import { drawingToolbar } from './helpers/drawingToolbarPage';
 import { position, profileState, ready, requests, respond, select } from './helpers/fixedRangeProfilePage';
-import { chooseSearchResult, openSymbolSearch } from './helpers/panel';
+import { searchAndPickSymbol } from './helpers/panel';
 import { savedProfile } from './helpers/savedProfile';
 import {
   brokerSymbolFixture,
@@ -58,10 +58,7 @@ async function placeProfile(page: Page): Promise<void> {
 
 /** Picks a symbol through the header search, which is how the bridge is asked for another window. */
 async function switchSymbol(page: Page, symbol: string): Promise<void> {
-  const { dialog, input } = await openSymbolSearch(page);
-  await input.fill(symbol);
-  await expect(dialog.locator('.search-result-row')).toHaveCount(1);
-  await chooseSearchResult(dialog, symbol);
+  const dialog = await searchAndPickSymbol(page, symbol);
   await expect(dialog).toBeHidden();
   await expect(page.locator('.chart-heading h1')).toHaveText(symbol);
 }

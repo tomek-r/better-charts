@@ -6,10 +6,20 @@ import { resolveSettingValues } from '../../src/features/chart/engine/settings/s
 import type { ChartTool, ChartToolHost } from '../../src/features/chart/engine/tools/toolContract';
 import type { GeometricAnchor } from '../../src/features/tools/geometry/anchorPoint';
 import type { GeometricDrawingContext } from '../../src/features/tools/geometry/pointDrawingTool';
+import { MS_PER_SECOND } from '../../src/shared/time/units';
 import { SLOT_WIDTH_PX, paneHostAxesOf, type PaneBar, type PanePriceAxis, type PaneSeries } from './positionPane';
 
 /** The settings rules a plugin declares, which the default settings of its tool resolve from. */
 type SettingsRules = Parameters<typeof resolveSettingValues>[0];
+
+/** The instant the series of a bar-tool spec starts at, and how many seconds one of its bars spans. */
+export const SERIES_FIRST_BAR_SECONDS = 1_700_000_000;
+export const SERIES_BAR_SECONDS = 60;
+
+/** The instant the bar at a slot of a spec's series prints at, in whole milliseconds. */
+export function barTimeMs(slot: number): number {
+  return (SERIES_FIRST_BAR_SECONDS + slot * SERIES_BAR_SECONDS) * MS_PER_SECOND;
+}
 
 /** A session over one bar tool: the host over a series, the defaults of its plugin and the context it draws in. */
 export interface BarToolSession {
@@ -34,6 +44,14 @@ export interface PlacedDrawing {
   readonly points: readonly ChartDrawingPoint[];
 }
 
+/** The four prices of one bar of a spec's series. */
+export interface BarPrices {
+  readonly open: number;
+  readonly high: number;
+  readonly low: number;
+  readonly close: number;
+}
+
 /** The session of one bar tool: its plugin's defaults, its pane's price axis and the id its drawing stores under. */
 export function createBarToolSession(
   plugin: Partial<SettingsRules>,
@@ -55,6 +73,19 @@ export function paneSeriesOf(bars: readonly PaneBar[], intervalSeconds: number):
     throw new Error('A series of the test holds at least one bar.');
   }
   return { bars, intervalSeconds, firstBarSeconds: first.time };
+}
+
+/** One bar of a spec's series at a bar slot, a bar length on from the first bar's instant, with a volume of one. */
+export function barAtSlot(slot: number, prices: BarPrices): PaneBar {
+  return { time: SERIES_FIRST_BAR_SECONDS + slot * SERIES_BAR_SECONDS, volume: 1, ...prices };
+}
+
+/** A chart series of bars given by their prices, a bar length apart from the first bar's instant. */
+export function seriesOf(prices: readonly BarPrices[]): PaneSeries {
+  return paneSeriesOf(
+    prices.map((barPrices, slot) => barAtSlot(slot, barPrices)),
+    SERIES_BAR_SECONDS,
+  );
 }
 
 /** Places one drawing with a press on each bar slot, failing loudly while the presses placed none. */

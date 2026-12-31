@@ -7,7 +7,7 @@ import { RESIZE_HANDLE_SELECTOR, paneSeparatorCenter } from './helpers/chartHost
 import { openScalesAndLinesMenu } from './helpers/chartMenu';
 import { chartScalesState } from './helpers/chartScalesState';
 import { chartSettingsDialog } from './helpers/chartSettingsDialog';
-import { holdPriceScale, libraryPriceScale } from './helpers/libraryPriceScale';
+import { holdPriceScale, hoverPriceAxis, libraryPriceScale } from './helpers/libraryPriceScale';
 import { openChart } from './helpers/openChart';
 import { savedOverrides } from './helpers/savedOverrides';
 import { chartScopeKey, expectNoErrors, gotoWithStub, stubChartSettingOverrides } from './helpers/tauriStub';
@@ -61,12 +61,6 @@ const gear = (page: Page) => page.getByRole('button', { name: 'Chart settings', 
 /** The auto scale as the scale holds it, which the chart opens with on. */
 async function autoScale(page: Page): Promise<boolean> {
   return (await libraryPriceScale(page)).autoScale;
-}
-
-/** Moves the pointer onto the right price axis, which reveals the A and L toggles. */
-async function hoverPriceAxis(page: Page): Promise<void> {
-  const host = (await page.locator('.chart-host').boundingBox())!;
-  await page.mouse.move(host.x + host.width - 20, host.y + host.height / 2);
 }
 
 /** A place on the screen and the room it takes, in page pixels. */
@@ -129,6 +123,31 @@ async function openLabelsSubmenu(page: Page): Promise<Locator> {
   return submenu;
 }
 
+/** Opens the chart and the menu the gear draws, and finds the row the Labels submenu hangs beside. */
+async function openChartAtLabelsRow(page: Page): Promise<{ menu: Locator; labelsRow: Locator }> {
+  await openChart(page);
+  const menu = await openScalesAndLinesMenu(page);
+  return { menu, labelsRow: menu.getByRole('menuitem', { name: 'Labels' }) };
+}
+
+/** The four rows of the menu that read and set the price scale itself: its fitting, its direction and its mode. */
+interface ScaleRows {
+  readonly autoRow: Locator;
+  readonly invertRow: Locator;
+  readonly regularRow: Locator;
+  readonly logarithmicRow: Locator;
+}
+
+/** Finds the four price scale rows of an open menu by the role and the label each one draws. */
+function scaleRows(menu: Locator): ScaleRows {
+  return {
+    autoRow: menu.getByRole('menuitemcheckbox', { name: AUTO_ROW_LABEL }),
+    invertRow: menu.getByRole('menuitemcheckbox', { name: /^Invert scale/ }),
+    regularRow: menu.getByRole('menuitemradio', { name: 'Regular' }),
+    logarithmicRow: menu.getByRole('menuitemradio', { name: /^Logarithmic/ }),
+  };
+}
+
 /** How many line boxes a label's text covers: one line unless the row wrapped it onto a second. */
 function textLineCount(label: Locator): Promise<number> {
   return label.evaluate((element) => {
@@ -177,10 +196,7 @@ test('the gear opens the menu above itself, in the price scale order', async ({ 
     'Lines',
     'More settings',
   ]);
-  const autoRow = menu.getByRole('menuitemcheckbox', { name: AUTO_ROW_LABEL });
-  const invertRow = menu.getByRole('menuitemcheckbox', { name: /^Invert scale/ });
-  const regularRow = menu.getByRole('menuitemradio', { name: 'Regular' });
-  const logarithmicRow = menu.getByRole('menuitemradio', { name: /^Logarithmic/ });
+  const { autoRow, invertRow, regularRow, logarithmicRow } = scaleRows(menu);
   await expect(autoRow).toHaveAttribute('aria-checked', 'true');
   await expect(invertRow).toHaveAttribute('aria-checked', 'false');
   await expect(regularRow).toHaveAttribute('aria-checked', 'true');
@@ -339,10 +355,8 @@ test('the logarithmic row saves the mode the L toggle then shows', async ({ page
 
 test('the Labels submenu opens to the left of the menu', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await openChart(page);
 
-  const menu = await openScalesAndLinesMenu(page);
-  const labelsRow = menu.getByRole('menuitem', { name: 'Labels' });
+  const { menu, labelsRow } = await openChartAtLabelsRow(page);
   await labelsRow.click();
   const submenu = page.getByRole('menu', { name: 'Labels', exact: true });
   await expect(submenu).toBeVisible();
@@ -362,9 +376,7 @@ test('the Labels submenu opens to the left of the menu', async ({ page }) => {
 
 test('hovering another row closes the open submenu, and the other submenu row takes over', async ({ page }) => {
   const collected = await gotoWithStub(page);
-  await openChart(page);
-  const menu = await openScalesAndLinesMenu(page);
-  const labelsRow = menu.getByRole('menuitem', { name: 'Labels' });
+  const { menu, labelsRow } = await openChartAtLabelsRow(page);
   const linesRow = menu.getByRole('menuitem', { name: 'Lines' });
   const labelsSubmenu = page.getByRole('menu', { name: 'Labels', exact: true });
   const linesSubmenu = page.getByRole('menu', { name: 'Lines', exact: true });
@@ -502,10 +514,7 @@ test('the arrow keys walk the menu and Escape closes back to the gear', async ({
   const collected = await gotoWithStub(page);
   await openChart(page);
   const menu = await openScalesAndLinesMenu(page);
-  const autoRow = menu.getByRole('menuitemcheckbox', { name: AUTO_ROW_LABEL });
-  const invertRow = menu.getByRole('menuitemcheckbox', { name: /^Invert scale/ });
-  const regularRow = menu.getByRole('menuitemradio', { name: 'Regular' });
-  const logarithmicRow = menu.getByRole('menuitemradio', { name: /^Logarithmic/ });
+  const { autoRow, invertRow, regularRow, logarithmicRow } = scaleRows(menu);
   const labelsRow = menu.getByRole('menuitem', { name: 'Labels' });
   const settingsRow = menu.getByRole('menuitem', { name: 'More settings' });
 

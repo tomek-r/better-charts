@@ -34,6 +34,9 @@ async function barStyle(page: Page) {
   return page.evaluate(() => window.__chartTest!.barStyle());
 }
 
+/** The bar style series' whole state, as the hook reports it right after the chart opens. */
+type BarStyleState = Awaited<ReturnType<typeof barStyle>>;
+
 /** Waits for the bar style series to be the one the library draws `seriesType` with. */
 async function waitForSeriesType(page: Page, seriesType: string): Promise<void> {
   await expect.poll(async () => (await barStyle(page)).seriesType).toBe(seriesType);
@@ -339,17 +342,20 @@ async function openHeikinAshi(
   return { collected, bars, state: await barStyle(page) };
 }
 
+/** Expects the series itself to label nothing on the price scale and the legend to print `lastClose`. */
+async function expectLegendPrintsLastClose(page: Page, state: BarStyleState, lastClose: number): Promise<void> {
+  expect(state.options.lastValueVisible).toBe(false);
+  expect(state.options.priceLineVisible).toBe(false);
+  await expect(page.getByLabel(CANDLE_LEGEND_LABEL)).toContainText(await legendCloseText(page, lastClose));
+}
+
 test('the heikin ashi legend prints the drawn prices while real prices are off the price scale', async ({ page }) => {
   const { collected, bars, state } = await openHeikinAshi(page);
   const drawn = heikinAshiPrices(bars);
 
   // Unticked by default, so the legend prints the drawn bar. The series labels nothing itself: the Bid tag
   // and its line mark the Heikin Ashi close instead.
-  expect(state.options.lastValueVisible).toBe(false);
-  expect(state.options.priceLineVisible).toBe(false);
-  await expect(page.getByLabel(CANDLE_LEGEND_LABEL)).toContainText(
-    await legendCloseText(page, drawn[drawn.length - 1]!.close),
-  );
+  await expectLegendPrintsLastClose(page, state, drawn[drawn.length - 1]!.close);
   expectNoErrors(collected);
 });
 
@@ -357,11 +363,7 @@ test('the heikin ashi legend prints the real prices once the real prices are on 
   const { collected, bars, state } = await openHeikinAshi(page, { realPricesOnPriceScale: true });
 
   // Ticked: the price scale and the line keep the real MT5 prices.
-  expect(state.options.lastValueVisible).toBe(false);
-  expect(state.options.priceLineVisible).toBe(false);
-  await expect(page.getByLabel(CANDLE_LEGEND_LABEL)).toContainText(
-    await legendCloseText(page, bars[bars.length - 1]!.close),
-  );
+  await expectLegendPrintsLastClose(page, state, bars[bars.length - 1]!.close);
   expectNoErrors(collected);
 });
 
@@ -385,10 +387,16 @@ async function expectQuoteOnRealPrices(page: Page): Promise<void> {
   expect({ bid: drawn.bid, ask: drawn.ask }).toEqual({ bid: real.bid, ask: real.ask });
 }
 
+/** Opens the chart on Heikin Ashi with the saved Bid and ask setting, and reads what the stub collected. */
+async function openHeikinAshiWithSavedQuote(page: Page) {
+  const { collected } = await openHeikinAshi(page, {}, { scales: { bidAsk: SAVED_QUOTE } });
+  return collected;
+}
+
 test('a heikin ashi chart draws the Bid and Ask on its own close while real prices are off the scale', async ({
   page,
 }) => {
-  const { collected } = await openHeikinAshi(page, {}, { scales: { bidAsk: SAVED_QUOTE } });
+  const collected = await openHeikinAshiWithSavedQuote(page);
 
   // Both are drawn, in the colours the saved Bid and ask setting gives them.
   expect(await drawnQuote(page)).toMatchObject({
@@ -424,7 +432,7 @@ test('the Bid and Ask lines and tags come back once the real prices are on the p
 });
 
 test('the Bid and Ask return to the real prices when the chart stops drawing Heikin Ashi', async ({ page }) => {
-  const { collected } = await openHeikinAshi(page, {}, { scales: { bidAsk: SAVED_QUOTE } });
+  const collected = await openHeikinAshiWithSavedQuote(page);
   // The Heikin Ashi chart draws both, marking its own close rather than the real Bid and Ask.
   expect(await drawnQuote(page)).toMatchObject({ linesVisible: true, labelsVisible: true });
 

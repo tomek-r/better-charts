@@ -18,10 +18,10 @@ export function pressOutsidePane(host: ChartToolHost, x: number, y: number): boo
 
 /** What a tool does with the press the chart offers it: place an anchor, or edit the committed drawing. */
 export interface PressBranches {
-  /** The press starts a new drawing at the pointer. */
-  readonly place: () => boolean;
-  /** The press edits the committed drawing under the pointer. */
-  readonly edit: () => boolean;
+  /** The press starts a new drawing at the pointer's pane point. */
+  readonly place: (x: number, y: number) => boolean;
+  /** The press edits the committed drawing at the pointer's pane point. */
+  readonly edit: (x: number, y: number) => boolean;
 }
 
 /**
@@ -40,5 +40,5 @@ export function routePress(
   if (pressOutsidePane(host, x, y)) {
     return false;
   }
-  return purpose === 'startNewDrawing' ? branches.place() : branches.edit();
+  return purpose === 'startNewDrawing' ? branches.place(x, y) : branches.edit(x, y);
 }

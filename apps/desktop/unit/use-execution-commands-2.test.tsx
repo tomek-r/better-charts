@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup } from '@testing-library/react';
-import { afterEach, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import type { ChartController } from '../src/features/chart/engine/surface/chartController';
 import type { PositionDrag, PositionOverlayState } from '../src/features/chart/engine/trading/positionOverlayTypes';
 import {
@@ -11,9 +10,11 @@ import {
 } from '../src/features/execution/useExecutionCommands';
 import type { PendingModification } from '../src/shared/bridge/types';
 import type { FieldStore } from '../src/shared/store/fieldStore';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
-import { executionAccountOf } from './helpers/executionFixtures';
-import { mountExecutionCommandsRig } from './helpers/executionCommandsRig';
+import { registerPerCaseTauriHost, type TauriHost } from './helpers/tauriHost';
+import { stubChartController } from './helpers/chartControllerStub';
+import { executionAccountOf, type ModifyOrderCase } from './helpers/executionFixtures';
+import { mountExecutionCommandsRig, type StagedDraftState } from './helpers/executionCommandsRig';
+import { liveStopLossDrag, positionStopLossDraft } from './helpers/tradingData';
 
 /** The account every command is addressed to while it runs. */
 const ACCOUNT = executionAccountOf({
@@ -24,12 +25,7 @@ const ACCOUNT = executionAccountOf({
 });
 
 /** The position SL drag the chart auto-dispatched as a draft. */
-const POSITION_DRAFT: PendingModification = {
-  kind: 'positionModify',
-  summary: 'position 1001 stop loss → 1.0840',
-  targetId: '1001',
-  stopLoss: '1.0840',
-};
+const POSITION_DRAFT: PendingModification = positionStopLossDraft();
 
 /** The same drag after an earlier rejection marked it NOT SENT. */
 const FAILED_DRAFT: PendingModification = { ...POSITION_DRAFT, sendFailed: true };
@@ -50,7 +46,7 @@ const UNTARGETED_DRAFT: PendingModification = {
 };
 
 /** The SL drag the overlay held in flight, which a rejected command must drop. */
-const LIVE_DRAG: PositionDrag = { kind: 'sl', id: '1001', price: 1.084, money: '-$10.00' };
+const LIVE_DRAG: PositionDrag = liveStopLossDrag();
 
 /** The command state of a store no command touched. */
 const IDLE_STATE: ExecutionStoreState = {
@@ -59,28 +55,12 @@ const IDLE_STATE: ExecutionStoreState = {
   closeCancelStatus: undefined,
 };
 
-/** The staged draft the hook's pending setter writes. */
-interface PendingStoreState {
-  pendingModification: PendingModification | undefined;
-}
+/** The host the running case talks to; it answers only the commands the case scripts. */
+let host: TauriHost;
 
-/** The host the rig of the current test created, taken down after the test. */
-let activeHost: TauriHost | undefined;
-
-afterEach(() => {
-  cleanup();
-  activeHost?.restore();
-  activeHost = undefined;
+registerPerCaseTauriHost((caseHost) => {
+  host = caseHost;
 });
-
-/** A chart controller whose one recorded work is the overlay repaint a command asks for. */
-function countingChart(repaints: { count: number }): ChartController {
-  return {
-    refreshOverlays: () => {
-      repaints.count += 1;
-    },
-  } as unknown as ChartController;
-}
 
 /** The overlay state of a chart that holds no positions, no orders and no live drag. */
 function emptyOverlay(): PositionOverlayState {
@@ -94,7 +74,7 @@ interface ExecutionRig {
   /** The command state store the hook writes. */
   readonly store: FieldStore<ExecutionStoreState>;
   /** The staged draft the hook's pending setter writes. */
-  readonly pending: FieldStore<PendingStoreState>;
+  readonly pending: FieldStore<StagedDraftState>;
   /** The overlay state the chart draws its drag from. */
   readonly overlay: { current: PositionOverlayState };
   /** The chart the commands repaint; a case may close it by setting the ref to null. */
@@ -111,7 +91,7 @@ interface ExecutionRig {
 function renderExecutionRig(): ExecutionRig {
   const overlay = { current: emptyOverlay() };
   const repaints = { count: 0 };
-  const chart: { current: ChartController | null } = { current: countingChart(repaints) };
+  const chart: { current: ChartController | null } = { current: stubChartController(repaints) };
   const { store, pending, commands } = mountExecutionCommandsRig({
     account: ACCOUNT,
     draft: undefined,
@@ -123,8 +103,9 @@ function renderExecutionRig(): ExecutionRig {
     inFlight.push(store.getState().closingTarget);
     return undefined;
   };
-  const host = createTauriHost({ close_position: reply, cancel_order: reply, modify_order: reply });
-  activeHost = host;
+  host.replies.close_position = reply;
+  host.replies.cancel_order = reply;
+  host.replies.modify_order = reply;
   return { host, store, pending, overlay, chart, repaints, inFlight, commands };
 }
 
@@ -164,15 +145,8 @@ test('requestCancelOrder sends cancel_order with the account and the order', asy
   expect(rig.store.getState().closingTarget).toBeUndefined();
 });
 
-interface ModifyCase {
-  readonly name: string;
-  readonly draft: PendingModification;
-  readonly key: string;
-  readonly payload: Record<string, unknown>;
-}
-
 /** What one staged drag asks the backend to modify, and the target it holds while it runs. */
-const MODIFY_CASES: readonly ModifyCase[] = [
+const MODIFY_CASES: readonly ModifyOrderCase[] = [
   {
     name: 'a position SL drag is sent as a position modify carrying its levels',
     draft: POSITION_DRAFT,

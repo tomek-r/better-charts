@@ -1,20 +1,15 @@
 // @vitest-environment jsdom
 import { act } from '@testing-library/react';
 import { expect, test } from 'vitest';
-import type { ExecutionQueueView } from '../src/shared/bridge/types';
 import {
   ACCEPTED_MARKET_ORDER_FIELDS,
+  IDLE_LOCKED_QUEUE_VIEW,
+  IDLE_OPEN_QUEUE_VIEW,
   renderBrokerActionsRig,
   seedAcceptedMarketTicket,
   settleAction,
 } from './helpers/brokerActionsWorld';
 import { installTauriHostPerTest } from './helpers/tauriHostPerTest';
-
-/** The queue view of an idle broker: no work pending and dispatch open. */
-const OPEN_QUEUE: ExecutionQueueView = { pending: 0, inFlight: null, dispatchEnabled: true };
-
-/** The same idle broker with the owner's dispatch gate switched off. */
-const LOCKED_QUEUE: ExecutionQueueView = { pending: 0, inFlight: null, dispatchEnabled: false };
 
 /** The host every case runs against; a command a case did not script is one that should never have been sent. */
 const currentHost = installTauriHostPerTest();
@@ -22,7 +17,7 @@ const currentHost = installTauriHostPerTest();
 test('a one-click submit of a blocked ticket reports the ticket wording and sends nothing', () => {
   const rig = renderBrokerActionsRig();
   seedAcceptedMarketTicket(rig.bridge, rig.stores);
-  rig.queue(OPEN_QUEUE);
+  rig.queue(IDLE_OPEN_QUEUE_VIEW);
   act(() => {
     rig.stores.draft.setState({ stagedOnChart: false });
   });
@@ -41,7 +36,7 @@ test('a one-click submit of a blocked ticket reports the ticket wording and send
 test('a one-click submit of a submittable ticket sends the accepted check draft', async () => {
   const rig = renderBrokerActionsRig();
   seedAcceptedMarketTicket(rig.bridge, rig.stores);
-  rig.queue(OPEN_QUEUE);
+  rig.queue(IDLE_OPEN_QUEUE_VIEW);
   currentHost().replies.submit_order = () => undefined;
 
   await settleAction(() => rig.submitOneClickOrder('buy'));
@@ -83,7 +78,7 @@ test('a submit with no order check resolves and sends nothing', async () => {
 test('one-click with dispatch disabled reports the dispatch gate and requests no check', () => {
   const rig = renderBrokerActionsRig();
   seedAcceptedMarketTicket(rig.bridge, rig.stores);
-  rig.queue(LOCKED_QUEUE);
+  rig.queue(IDLE_LOCKED_QUEUE_VIEW);
 
   act(() => {
     rig.startOneClickOrder();
@@ -100,7 +95,7 @@ test('one-click with dispatch disabled reports the dispatch gate and requests no
 test('one-click with an idle open queue arms the next generation and requests the check', async () => {
   const rig = renderBrokerActionsRig();
   seedAcceptedMarketTicket(rig.bridge, rig.stores);
-  rig.queue(OPEN_QUEUE);
+  rig.queue(IDLE_OPEN_QUEUE_VIEW);
   currentHost().replies.request_order_check = () => undefined;
 
   await settleAction(() => rig.startOneClickOrder());

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { act } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
 import { createSharedBridgeStores, type SharedBridgeStores } from '../src/features/bridge/bridgeSessionStores';
 import {
   expectRiskPreviewAnswered,
@@ -15,7 +15,7 @@ import type {
   RiskPreview,
   RiskPreviewError,
 } from '../src/shared/bridge/types';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { registerPerCaseTauriHost, type TauriHost } from './helpers/tauriHost';
 import { accountOf, connectedStatusOf, portfolioOf, riskPreviewOf } from './helpers/tradingData';
 
 /** The account the host sends over the wire at startup; the stores hold it normalized. */
@@ -142,13 +142,11 @@ const STALE_CHECKS: readonly StaleCheckCase[] = [
 /** The host each case talks to; every answer is scripted by the case itself. */
 let host: TauriHost;
 
-beforeEach(() => {
-  host = createTauriHost();
+registerPerCaseTauriHost((caseHost) => {
+  host = caseHost;
 });
 
 afterEach(() => {
-  cleanup();
-  host.restore();
   vi.restoreAllMocks();
 });
 

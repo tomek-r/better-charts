@@ -29,6 +29,7 @@ import {
   trendBasedFibTimePlugin,
 } from '../src/features/tools/fibonacci/trendBasedFibTimePlugin';
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
+import { expectFibStyleDefaults } from './helpers/fibDefaultStyle';
 import { dragAnchorTo, hitsAt, placeDrawing, shownRatios, type PressPoint } from './helpers/toolPreview';
 
 /**
@@ -124,10 +125,7 @@ test('a Fib time zone defaults to eleven shown Fibonacci bars, no band and a one
     '#2962ff',
     '#2962ff',
   ]);
-  expect(settings.levels.every((level) => level.stroke.width === 2)).toBe(true);
-  expect(settings.levels.every((level) => level.stroke.style === 'solid')).toBe(true);
-  expect(settings.trendLine).toEqual({ visible: true, color: '#808080', width: 1, style: 'dashed' });
-  expect(settings.bandOpacityPercent).toBe(0);
+  expectFibStyleDefaults(settings, { visible: true, color: '#808080', width: 1, style: 'dashed' }, 0);
   expect(settings.labels.hAlign).toBe('right');
   expect(settings.labels.vAlign).toBe('bottom');
   expect(settings.labels.fontSize).toBe(12);
@@ -148,10 +146,7 @@ test('a trend-based Fib time defaults to ten shown levels with the half hidden a
     '#9c27b0',
     '#673ab7',
   ]);
-  expect(settings.levels.every((level) => level.stroke.width === 2)).toBe(true);
-  expect(settings.levels.every((level) => level.stroke.style === 'solid')).toBe(true);
-  expect(settings.trendLine).toEqual({ visible: true, color: '#808080', width: 2, style: 'dashed' });
-  expect(settings.bandOpacityPercent).toBe(20);
+  expectFibStyleDefaults(settings, { visible: true, color: '#808080', width: 2, style: 'dashed' }, 20);
   expect(settings.labels.hAlign).toBe('right');
   expect(settings.labels.vAlign).toBe('bottom');
 });

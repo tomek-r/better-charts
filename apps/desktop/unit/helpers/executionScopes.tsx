@@ -6,10 +6,38 @@ import type { ChartWorkspace } from '../../src/features/chart/workspace/chartWor
 import { ExecutionProvider } from '../../src/features/execution/ExecutionProvider';
 import { ErrorNotificationsProvider } from '../../src/shared/ui/notification/ErrorNotifications';
 
+export interface ExecutionSurfaceScopesProps {
+  readonly workspace: ChartWorkspace;
+  readonly session: BridgeSession;
+  readonly children: ReactNode;
+  readonly beside?: ReactNode;
+}
+
 /**
- * The wrapper the execution surface mounts under, outermost first: notifications, chart workspace, bridge session,
- * execution. `beside` renders inside the execution scope, after the case's own children.
+ * The providers the execution surface mounts under, outermost first: notifications, chart workspace, bridge session,
+ * execution. `beside` renders inside the execution scope, after `children`.
  */
+export function ExecutionSurfaceScopes({
+  workspace,
+  session,
+  children,
+  beside,
+}: ExecutionSurfaceScopesProps): ReactElement {
+  return (
+    <ErrorNotificationsProvider>
+      <ChartWorkspaceScope workspace={workspace}>
+        <BridgeSessionScope session={session}>
+          <ExecutionProvider>
+            {children}
+            {beside}
+          </ExecutionProvider>
+        </BridgeSessionScope>
+      </ChartWorkspaceScope>
+    </ErrorNotificationsProvider>
+  );
+}
+
+/** Builds the wrapper the execution surface mounts under, rendering `beside` inside the execution scope. */
 export function executionScopesOf(
   workspace: ChartWorkspace,
   session: BridgeSession,
@@ -17,16 +45,9 @@ export function executionScopesOf(
 ): ({ children }: { readonly children: ReactNode }) => ReactElement {
   return function ExecutionScopes({ children }: { readonly children: ReactNode }) {
     return (
-      <ErrorNotificationsProvider>
-        <ChartWorkspaceScope workspace={workspace}>
-          <BridgeSessionScope session={session}>
-            <ExecutionProvider>
-              {children}
-              {beside}
-            </ExecutionProvider>
-          </BridgeSessionScope>
-        </ChartWorkspaceScope>
-      </ErrorNotificationsProvider>
+      <ExecutionSurfaceScopes workspace={workspace} session={session} beside={beside}>
+        {children}
+      </ExecutionSurfaceScopes>
     );
   };
 }

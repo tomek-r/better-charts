@@ -9,13 +9,18 @@
   font-size: 14px;
 }
 
-.settings-field input {
-  width: 100%;
-  min-width: 0;
+/* The inset "well" surface shared by the field's input and the clear-ticks button. */
+.settings-field input,
+.settings-clear-ticks-button {
   border: 1px solid var(--color-border-strong);
   border-radius: var(--border-radius);
   background: var(--color-well);
   color: var(--color-text-secondary);
+}
+
+.settings-field input {
+  width: 100%;
+  min-width: 0;
   padding: 11px 12px;
   font: inherit;
 }
@@ -104,10 +109,6 @@
   align-items: center;
   justify-content: center;
   padding: 8px 14px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--border-radius);
-  background: var(--color-well);
-  color: var(--color-text-secondary);
   font: inherit;
   font-size: 13px;
   cursor: pointer;

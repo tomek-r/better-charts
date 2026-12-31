@@ -1,5 +1,6 @@
 import { pointAtX, type PanePoint, type PaneSegment } from '../geometry/lineGeometry';
 import type { TextHorizontalAlign, TextVerticalAlign } from '../geometry/lineSettingsSchemas';
+import { paneBoxHolds } from '../geometry/paneBox';
 
 /**
  * Where a level's label and its own text sit along the level's segment, and the stretches those texts leave
@@ -345,7 +346,7 @@ export function levelTextBoxOf(placed: PlacedLevelText, textWidth: number, fontS
 
 /** Whether a pane point lies in a level text's press box. */
 export function levelTextBoxHolds(box: LevelTextBox, x: number, y: number): boolean {
-  return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+  return paneBoxHolds(box, x, y);
 }
 
 /** The top edge of a placed text's writing, from the baseline it draws against. */

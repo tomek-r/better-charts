@@ -1,19 +1,15 @@
 import { expect, test } from '@playwright/test';
-import { openTradePanel } from './helpers/panel';
+import { openOrderTicket, stageLimitOrder } from './helpers/panel';
 import { brokerSymbolFixture, gotoWithStub } from './helpers/tauriStub';
 
 const instrument = brokerSymbolFixture('EURUSD', 'Euro / US Dollar', { stopsLevel: 10 });
 
 test('exit tick display follows the current pending entry in the same rendered state', async ({ page }) => {
   await gotoWithStub(page, { symbolInfo: instrument });
-  await openTradePanel(page);
-
-  const ticket = page.locator('section.order-ticket');
+  const ticket = await openOrderTicket(page);
   await expect(ticket.getByLabel('Take profit enabled')).toBeVisible();
-  await ticket.locator('.ticket-quote-side.buy').click();
-  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
+  await stageLimitOrder(page, 'buy', '1.08000');
 
-  await page.getByLabel('Order price').fill('1.08000');
   await page.getByLabel('Take profit enabled').check();
   await page.getByLabel('Swap Take profit input to price').click();
   await page.getByLabel('Take profit price').fill('1.08200');

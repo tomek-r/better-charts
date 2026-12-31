@@ -9,7 +9,6 @@ import {
   rewardRiskRatio,
   roundToTick,
 } from '../src/features/tools/positions/positionLevels';
-import type { PositionPrices } from '../src/features/tools/positions/positionLevels';
 import {
   accountAfterLevel,
   moveMoney,
@@ -19,6 +18,7 @@ import {
 } from '../src/features/tools/positions/positionMoney';
 import type { PositionMoneyRates, PositionRisk } from '../src/features/tools/positions/positionMoney';
 import { positionOutcome } from '../src/features/tools/positions/positionOutcome';
+import { LONG_POSITION as LONG, SHORT_POSITION as SHORT } from './helpers/positionFixtures';
 import type { BarAt, PriceBar } from '../src/features/tools/positions/positionOutcome';
 import type { BrokerSymbol } from '../src/shared/bridge/types';
 
@@ -56,10 +56,6 @@ function ratesOf(volumeStep: string): PositionMoneyRates {
 
 const FINE_STEP_RATES = ratesOf('0.01');
 const TENTH_STEP_RATES = ratesOf('0.1');
-
-/** A long position that risks 1.0 of price to make 1.5, and a short position that mirrors it. */
-const LONG: PositionPrices = { side: 'long', entry: 100, stop: 99, target: 101.5 };
-const SHORT: PositionPrices = { side: 'short', entry: 100, stop: 101, target: 98 };
 
 /** A chart holding the bars a case gives, by index: every index the case leaves out holds no bar. */
 function chartOf(bars: readonly (PriceBar | undefined)[]): BarAt {

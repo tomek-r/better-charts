@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { expectChartsDrawn } from './chartGridPage';
 import { answerSymbolSearch, chooseSearchResult } from './panel';
 import { type SavedGroupOptions, savedGroupOf, savedSelections } from './savedChartGroups';
 import { brokerSymbolFixture, gotoWithStub, stubInvocations, type TauriStubOptions } from './tauriStub';
@@ -99,6 +100,14 @@ export async function openThreeTabs(
     ],
     brokerSymbols: BROKER_SYMBOLS,
   });
+}
+
+/** Opens the three tabs on the GBPUSD one, so the EURUSD chart sits hidden in its tab and only GBPUSD draws. */
+export async function openThreeTabsShowingGbpUsd(page: Page): Promise<void> {
+  await openThreeTabs(page);
+  await expectChartsDrawn(page, 1);
+  await chartTab(page, 'GBPUSD').click();
+  await expectChartsDrawn(page, 1);
 }
 
 function brokerListing(symbol: string) {

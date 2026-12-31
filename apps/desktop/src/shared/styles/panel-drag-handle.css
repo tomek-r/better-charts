@@ -1,0 +1,7 @@
+/* A panel's header strip is what drags it (see useDraggablePanel); a button inside the strip keeps
+   its own cursor, so it only touches the strip itself. */
+.setup-guide-header,
+.search-title {
+  cursor: move;
+  touch-action: none;
+}

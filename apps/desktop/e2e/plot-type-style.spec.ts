@@ -98,6 +98,14 @@ async function openPlotTypeMenu(page: Page, dialog: Locator): Promise<Locator> {
   return menu;
 }
 
+/** Opens the Volume Style tab, picks the Line plot type from its menu and hands the dialog back. */
+async function chooseLinePlotType(page: Page): Promise<Locator> {
+  const dialog = await openVolumeStyleTab(page);
+  const menu = await openPlotTypeMenu(page, dialog);
+  await menu.getByRole('menuitemradio', { name: LINE_LABEL, exact: true }).click();
+  return dialog;
+}
+
 /** The first plot of the drawn Volume, as the display layer reports it. */
 async function volumePlot(page: Page): Promise<IndicatorPlotState | undefined> {
   const [volume] = await drawnIndicators(page);
@@ -192,10 +200,7 @@ test.describe('plot type menu', () => {
   });
 
   test('choosing Line closes the menu, focuses the button and previews the line', async ({ page }) => {
-    const dialog = await openVolumeStyleTab(page);
-    const menu = await openPlotTypeMenu(page, dialog);
-
-    await menu.getByRole('menuitemradio', { name: LINE_LABEL, exact: true }).click();
+    const dialog = await chooseLinePlotType(page);
 
     await expect(plotTypeMenu(page)).toHaveCount(0);
     await expect(plotTypeButton(dialog)).toBeFocused();
@@ -236,9 +241,7 @@ test.describe('plot type menu', () => {
   });
 
   test('Cancel puts the stored plot type back', async ({ page }) => {
-    const dialog = await openVolumeStyleTab(page);
-    const menu = await openPlotTypeMenu(page, dialog);
-    await menu.getByRole('menuitemradio', { name: LINE_LABEL, exact: true }).click();
+    const dialog = await chooseLinePlotType(page);
     await expect.poll(() => volumeLineType(page)).toBe('simple');
 
     await dialog.getByRole('button', { name: CANCEL_LABEL, exact: true }).click();

@@ -3,8 +3,7 @@ import type { IndicatorFrame } from '../../chart/engine/indicators/indicatorFram
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import { BarByBarIndicator } from '../barByBarIndicator';
 import { numberSetting } from '../indicatorSettingValues';
-import { ClosedExtremaWindow } from '../rollingExtrema';
-import { rawStochasticOf, StochasticSmoothing, stochasticFrameStyle, stochasticLines } from '../stochasticOscillator';
+import { StochasticOscillator, stochasticFrameStyle, stochasticLines } from '../stochasticOscillator';
 
 export const K_LENGTH_INPUT = 'kLength';
 export const K_SMOOTHING_INPUT = 'kSmoothing';
@@ -37,9 +36,7 @@ function stochLengthsOf(settings: SettingValues): StochLengths {
  * closed bar, so a tick reads its own bar without moving the extrema span or either mean on.
  */
 export class StochIndicator extends BarByBarIndicator {
-  private readonly highs = new ClosedExtremaWindow();
-  private readonly lows = new ClosedExtremaWindow();
-  private smoothing = new StochasticSmoothing(DEFAULT_K_SMOOTHING, DEFAULT_D_SMOOTHING);
+  private readonly oscillator = new StochasticOscillator(DEFAULT_K_SMOOTHING, DEFAULT_D_SMOOTHING);
 
   /** The bars of its own timeframe a first value is right after: the extrema span and the two means over it. */
   warmupBars(settings: SettingValues): number {
@@ -49,22 +46,19 @@ export class StochIndicator extends BarByBarIndicator {
 
   protected reset(settings: SettingValues): void {
     const lengths = stochLengthsOf(settings);
-    this.highs.reset(lengths.kLength);
-    this.lows.reset(lengths.kLength);
-    this.smoothing = new StochasticSmoothing(lengths.kSmoothing, lengths.dSmoothing);
+    this.oscillator.reset(lengths.kLength, lengths.kSmoothing, lengths.dSmoothing);
   }
 
   protected valuesAt(bar: RenderBar): readonly (number | null)[] {
-    return this.smoothing.plotsOf(this.rawAt(bar));
+    return this.oscillator.plotsOf(this.rawAt(bar));
   }
 
   /** A bar that closed joins the extrema span, whose raw %K the two means then smooth. */
   protected commit(bar: RenderBar): void {
     const rawK = this.rawAt(bar);
-    this.highs.push(bar.high);
-    this.lows.push(bar.low);
+    this.oscillator.pushRange(bar.high, bar.low);
     if (rawK !== null) {
-      this.smoothing.commit(rawK);
+      this.oscillator.commit(rawK);
     }
   }
 
@@ -74,11 +68,6 @@ export class StochIndicator extends BarByBarIndicator {
 
   /** The raw %K of a bar, or nothing while the extrema span it reads is still filling. */
   private rawAt(bar: RenderBar): number | null {
-    const highest = this.highs.highestWith(bar.high);
-    const lowest = this.lows.lowestWith(bar.low);
-    if (highest === null || lowest === null) {
-      return null;
-    }
-    return rawStochasticOf(bar.close, lowest, highest);
+    return this.oscillator.rawKOf(bar.close, bar.high, bar.low);
   }
 }

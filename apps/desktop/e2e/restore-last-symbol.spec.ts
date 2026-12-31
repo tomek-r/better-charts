@@ -138,6 +138,12 @@ async function switchToAccount(page: Page, account: AccountSnapshotFixture): Pro
   await connectBridgeSession(page, account, { status: { supportedTimeframes } });
 }
 
+/** The EA dropping the current session and connecting again on the same account. */
+async function reconnectBridge(page: Page): Promise<void> {
+  await pushEvent(page, 'bridge-status', { state: 'disconnected' });
+  await connectBridge(page);
+}
+
 test('an app started before MT5 connects reopens the saved window in every new session', async ({ page }) => {
   await seedSavedWindow(page, ACCOUNT_KEY, NAS100_ON_15M);
   const collected = await gotoWithStub(page, {
@@ -151,8 +157,7 @@ test('an app started before MT5 connects reopens the saved window in every new s
   await expectNas100On15mShown(page);
 
   // A reconnect is a new session of the same account: the saved window is asked for again.
-  await pushEvent(page, 'bridge-status', { state: 'disconnected' });
-  await connectBridge(page);
+  await reconnectBridge(page);
   await expectNas100On15mStored(page, ACCOUNT_KEY);
   expectNoErrors(collected);
 });
@@ -275,8 +280,7 @@ test("switching to another account and back reopens the previous account's last 
   await switchToAccount(page, liveAccount);
   await expectDefaultWindow(page);
 
-  await pushEvent(page, 'bridge-status', { state: 'disconnected' });
-  await connectBridge(page);
+  await reconnectBridge(page);
 
   await expectNas100On15mStored(page, ACCOUNT_KEY);
   expectNoErrors(collected);

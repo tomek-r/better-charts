@@ -178,15 +178,22 @@ async function pickLineWidth(page: Page, pick: WidthPick): Promise<void> {
   await expect.poll(async () => savedStrokeWidth(page)).toBe(pick.width);
 }
 
-test('a Highlighter toolbar edits its line colour and offers the eight widths it declares', async ({ page }) => {
-  await gotoWithStub(page);
-  await ready(page);
-  await drawAndSelectStroke(page, 'Highlighter');
-
+/**
+ * Draws one stroke of the brush-like tool `label` and selects it, then checks the toolbar it opens offers a
+ * line colour beside no fill and no line style, naming `startWidth` on its Line width button.
+ */
+async function drawAndExpectBrushToolbar(page: Page, label: string, startWidth: string): Promise<void> {
+  await drawAndSelectStroke(page, label);
   await expect(page.getByRole('button', { name: 'Line color', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Fill color', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Line style', exact: true })).toHaveCount(0);
-  await expect(lineWidthButton(page)).toHaveText(`— ${HIGHLIGHTER_START_WIDTH}`);
+  await expect(lineWidthButton(page)).toHaveText(`— ${startWidth}`);
+}
+
+test('a Highlighter toolbar edits its line colour and offers the eight widths it declares', async ({ page }) => {
+  await gotoWithStub(page);
+  await ready(page);
+  await drawAndExpectBrushToolbar(page, 'Highlighter', HIGHLIGHTER_START_WIDTH);
 
   await pickLineWidth(page, HIGHLIGHTER_PICK);
 });
@@ -196,12 +203,7 @@ test('a Brush toolbar has no fill while its background is off, and its width pic
 }) => {
   await gotoWithStub(page);
   await ready(page);
-  await drawAndSelectStroke(page, 'Brush');
-
-  await expect(page.getByRole('button', { name: 'Line color', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Fill color', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Line style', exact: true })).toHaveCount(0);
-  await expect(lineWidthButton(page)).toHaveText(`— ${BRUSH_START_WIDTH}`);
+  await drawAndExpectBrushToolbar(page, 'Brush', BRUSH_START_WIDTH);
 
   await pickLineWidth(page, BRUSH_PICK);
 });

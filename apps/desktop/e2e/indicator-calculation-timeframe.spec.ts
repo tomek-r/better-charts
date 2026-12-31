@@ -44,9 +44,11 @@ import type { Candle, IndicatorTick } from '../src/shared/bridge/types';
 import { timeframeOptions } from '../src/shared/bridge/timeframes';
 import { averageOf } from './helpers/averageValues';
 import { drawnValues } from './helpers/indicatorFrames';
-import { openSmaSettingsFromRow } from './helpers/indicatorObjectTree';
+import { confirmSettingsDialog, openSmaSettingsFromRow } from './helpers/indicatorObjectTree';
 import { attachedIndicators } from './helpers/indicatorsDialog';
+import { FIRST_BAR_SECONDS, MILLISECONDS_PER_M5, SECONDS_PER_M5, m5Bar } from './helpers/m5Bars';
 import { failOnPageNoise } from './helpers/pageNoise';
+import { RecordingSeriesSource } from './helpers/recordingSeriesSource';
 import { EURUSD_CHART, latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
 import {
   STUB_NOW,
@@ -57,6 +59,7 @@ import {
   type RecordedHistory,
   type RecordedInvoke,
 } from './helpers/tauriStub';
+import { tickAt } from './helpers/tickChartPage';
 import {
   MS_PER_HOUR,
   MS_PER_MINUTE,
@@ -73,11 +76,6 @@ failOnPageNoise();
  * that timeframe to close, the bars of another timeframe read from the bridge or grouped from the chart's own,
  * and the values they give projected back onto the chart bars.
  */
-
-const SECONDS_PER_M5 = 5 * SECONDS_PER_MINUTE;
-const MILLISECONDS_PER_M5 = SECONDS_PER_M5 * MS_PER_SECOND;
-/** Nine o'clock UTC, on a minute and a five-minute boundary, so every bucket of these cases starts there. */
-const FIRST_BAR_SECONDS = Date.UTC(2023, 10, 14, 9, 0) / MS_PER_SECOND;
 
 /**
  * The stub chart's own timeframe, and the long words the drop-down rows these cases read are written with; the
@@ -137,12 +135,6 @@ function minuteBar(
   volume: number,
 ): RenderBar {
   return { time: FIRST_BAR_SECONDS + offsetMinutes * SECONDS_PER_MINUTE, ...prices, volume };
-}
-
-/** An M5 bar `offsetBars` after the first one, closing at `close` and flat all around it. */
-function m5Bar(offsetBars: number, close: number): RenderBar {
-  const time = FIRST_BAR_SECONDS + offsetBars * SECONDS_PER_M5;
-  return { time, open: close, high: close, low: close, close, volume: 1 };
 }
 
 /** The SMA of the closes of a series the indicator read from the host, one value per candle. */
@@ -406,20 +398,8 @@ test.describe('planning the pages of a series read', () => {
   });
 });
 
-/** A source that records every query and answers each read through the listener it subscribed. */
-class AnsweringSeriesSource {
-  readonly queries: IndicatorSeriesQuery[] = [];
-  private readonly listeners = new Map<string, (answer: IndicatorSeriesAnswer) => void>();
-
-  request(query: IndicatorSeriesQuery): void {
-    this.queries.push(query);
-  }
-
-  subscribe(key: string, listener: (answer: IndicatorSeriesAnswer) => void): () => void {
-    this.listeners.set(key, listener);
-    return () => this.listeners.delete(key);
-  }
-
+/** A source that answers each read through the listener it subscribed, whichever key the read asked under. */
+class AnsweringSeriesSource extends RecordingSeriesSource {
   answer(answer: IndicatorSeriesAnswer): void {
     for (const listener of [...this.listeners.values()]) {
       listener(answer);
@@ -709,17 +689,11 @@ async function openWithRecordedHours(page: Page, newestM5OpenMs = NEWEST_M5_OPEN
   return hourlyCandles;
 }
 
-/** A tick of `timeMs` quoting `price` on both sides, as the bridge's tick pages carry it. */
-function tickQuote(timeMs: number, price: number): IndicatorTick {
-  const quote = price.toFixed(2);
-  return { timeMs, bid: quote, ask: quote, last: quote, volume: 1 };
-}
-
 /** The ticks the tick-mode case reads: one a second, each a point higher, ending before the newest M5 bar does. */
 function ticksBeforeNewestBarEnd(): IndicatorTick[] {
   const rangeEndMs = NEWEST_M5_OPEN_MS + MILLISECONDS_PER_M5;
   return Array.from({ length: TICK_FEED_SIZE }, (_, index) =>
-    tickQuote(rangeEndMs - (TICK_FEED_SIZE - index) * MS_PER_SECOND, 100 + index),
+    tickAt(rangeEndMs - (TICK_FEED_SIZE - index) * MS_PER_SECOND, (100 + index).toFixed(2)),
   );
 }
 
@@ -786,8 +760,7 @@ test('saving a higher timeframe renames the legend and draws the values of the g
   const dialog = await openSmaSettings(page);
   await calculationGroup(dialog).getByLabel('Timeframe', { exact: true }).click();
   await page.getByRole('option', { name: HIGHER_CHOICE_LABEL, exact: true }).click();
-  await dialog.getByRole('button', { name: 'OK', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await confirmSettingsDialog(dialog);
 
   await expect
     .poll(async () => (await attachedIndicators(page))[0]?.settings[CALCULATION_TIMEFRAME_INPUT])
@@ -1113,10 +1086,15 @@ test.describe('keeping a higher-timeframe read across a chart timeframe switch',
     });
     const readValues = waitedBars(M5_BARS, seriesSma(HOURLY_CANDLES));
 
+    /** Answers the read with the recorded hourly candles, asserting the drawn bars carry their values. */
+    const answerHourlyRead = (): void => {
+      source.answer(pageAnswer(HOURLY_CANDLES, null));
+      expect(pushed.at(-1)?.bars.map((bar) => bar.values[0])).toEqual(readValues);
+    };
+
     indicator.load(M5_BARS, SETTINGS, CHART_TIMEFRAME);
     expect(source.queries).toHaveLength(1);
-    source.answer(pageAnswer(HOURLY_CANDLES, null));
-    expect(pushed.at(-1)?.bars.map((bar) => bar.values[0])).toEqual(readValues);
+    answerHourlyRead();
 
     // The same symbol on a longer chart timeframe keeps the candles the read holds: nothing is asked for them,
     // and the values stay the hourly series' own instead of the truncated buckets the M15 bars group into.
@@ -1137,8 +1115,7 @@ test.describe('keeping a higher-timeframe read across a chart timeframe switch',
     expect(dropped.bars.map((bar) => bar.values[0])).toEqual(waitedBars(M5_BARS, groupedSma));
 
     // The answer to that read draws the hourly series' values again, so the drop only outlives one request.
-    source.answer(pageAnswer(HOURLY_CANDLES, null));
-    expect(pushed.at(-1)?.bars.map((bar) => bar.values[0])).toEqual(readValues);
+    answerHourlyRead();
     indicator.dispose();
   });
 });

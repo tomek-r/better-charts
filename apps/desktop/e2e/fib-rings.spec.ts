@@ -1,10 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { resolveSettingValues } from '../src/features/chart/engine/settings/settingsSchema';
-import {
-  defaultSettingStyleValues,
-  settingStyleKey,
-  type SettingStyleLevel,
-} from '../src/features/chart/engine/settings/settingStyles';
+import { defaultSettingStyleValues, settingStyleKey } from '../src/features/chart/engine/settings/settingStyles';
 import {
   FIB_CIRCLES_LEVEL_STYLES,
   FIB_CIRCLES_STYLES,
@@ -29,15 +25,24 @@ import {
   FIB_ARCS_STYLES,
   fibSpeedResistanceArcsPlugin,
 } from '../src/features/tools/fibonacci/fibSpeedResistanceArcsPlugin';
-import type { PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
+import { expectFibStyleDefaults } from './helpers/fibDefaultStyle';
 import {
+  ANCHOR_PRESSES,
+  BACKGROUND_ID,
+  DISTANCE_AB,
+  LEVELS_FORMAT_ID,
+  POINT_A,
+  POINT_B,
+  curveOnlySettings,
+} from './helpers/fibRingPreview';
+import {
+  ANCHOR_B_PRESS,
   dragAnchorTo,
   hitsAt,
   placeDrawing,
   shownRatios,
   type PressPoint,
-  type StoredSettings,
 } from './helpers/toolPreview';
 
 /**
@@ -47,29 +52,9 @@ import {
  * drag it answers. Pure Node, no browser.
  */
 
-/** Anchor A of a ring drawing placed on the preview host: bar slot 1 and price 300, at x 20 and y 100. */
-const ANCHOR_A_PRESS: PressPoint = [20, 100];
-
-/** Anchor B of a ring drawing placed on the preview host: bar slot 3 and price 200, at x 60 and y 200. */
-const ANCHOR_B_PRESS: PressPoint = [60, 200];
-
-/** The two presses that place a ring drawing: A first, B second. */
-const ANCHOR_PRESSES: readonly PressPoint[] = [ANCHOR_A_PRESS, ANCHOR_B_PRESS];
-
-/** The pane point anchor A sits at, the middle of the box a level is measured from being read off the two. */
-const POINT_A: PanePoint = { x: 20, y: 100 };
-
-/** The pane point anchor B sits at, one bar to the right of A and a hundred px below it. */
-const POINT_B: PanePoint = { x: 60, y: 200 };
-
-/** The pane distance from A to B, which every arc's radius is a multiple of. */
-const DISTANCE_AB = Math.hypot(40, 100);
-
-/** The stored ids of the switches and the choice the two ring tools keep in their records. */
+/** The stored ids of the Full circles and Labels switches the two ring tools keep in their records. */
 const FULL_CIRCLES_ID = 'fullCircles';
 const LABELS_ID = 'labels';
-const LEVELS_FORMAT_ID = 'levelsFormat';
-const BACKGROUND_ID = 'background';
 
 /** The eleven coefficients both ring tools draw, in the order their Style tab lists them. */
 const RING_RATIOS = [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618, 3.618, 4.236, 4.618];
@@ -218,10 +203,7 @@ test('both ring tools default to eleven shown levels two px solid, a dashed gray
   for (const settings of [circles, arcs]) {
     expect(settings.levels.map((level) => level.value)).toEqual(RING_RATIOS);
     expect(settings.levels.map((level) => level.color)).toEqual(RING_COLORS);
-    expect(settings.levels.every((level) => level.stroke.width === 2)).toBe(true);
-    expect(settings.levels.every((level) => level.stroke.style === 'solid')).toBe(true);
-    expect(settings.trendLine).toEqual({ visible: true, color: '#808080', width: 2, style: 'dashed' });
-    expect(settings.bandOpacityPercent).toBe(20);
+    expectFibStyleDefaults(settings, { visible: true, color: '#808080', width: 2, style: 'dashed' }, 20);
     expect(settings.labels).toEqual(FIB_LABEL_DEFAULTS);
   }
 });
@@ -252,14 +234,6 @@ test('a ring label writes its coefficient alone, or that coefficient as a percen
   expect(fibRingLabelText(0.618, { ...labels, format: 'percents' })).toBe('61.80%');
   expect(fibRingLabelText(0.618, { ...labels, showLabels: false })).toBe('');
 });
-
-/** The settings that show only the named coefficients with the bands switched off, so only curves are hit. */
-function curveOnlySettings(levelStyles: readonly SettingStyleLevel[], ratios: readonly number[]): StoredSettings {
-  return {
-    ...shownRatios(levelStyles, ratios),
-    [settingStyleKey(BACKGROUND_ID, 'visible')]: false,
-  };
-}
 
 test('a press off a wide flat ellipse is measured to its curve and not to its centre', () => {
   const curve = { center: { x: 0, y: 0 }, radiusX: 200, radiusY: 10, half: null };

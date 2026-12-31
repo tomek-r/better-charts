@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// Every module states its own imports, so this block is a deliberately independent copy.
+// jscpd:ignore-start
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import type { BridgeSessionStores } from '../src/features/bridge/bridgeSessionStores';
@@ -7,6 +9,7 @@ import type { OrderTicketDraftStore, OrderTicketStores } from '../src/features/o
 import { useOrderTicketResets } from '../src/features/order-ticket/draft/useOrderTicketResets';
 import type { BrokerSymbol } from '../src/shared/bridge/types';
 import { brokerSymbolOf, filledDraftOf } from './helpers/tradingData';
+// jscpd:ignore-end
 
 /** A symbol whose minimum lot differs from every volume the staged draft holds. */
 const INSTRUMENT: BrokerSymbol = brokerSymbolOf({

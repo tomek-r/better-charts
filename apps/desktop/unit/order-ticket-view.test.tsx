@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { act, screen } from '@testing-library/react';
+import { expect, test } from 'vitest';
 import type { BridgeSession } from '../src/features/bridge/bridgeSession';
 import { OrderTicketView } from '../src/features/order-ticket/OrderTicketView';
 import type {
@@ -9,9 +9,8 @@ import type {
   OrderTicketStores,
 } from '../src/features/order-ticket/draft/orderTicketStores';
 import type { AccountSnapshot, OrderCheckResult } from '../src/shared/bridge/types';
-import { ErrorNotifications } from '../src/shared/ui/notification/ErrorNotifications';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
-import { createTicketTree } from './helpers/ticketTree';
+import { registerPerCaseTauriHost } from './helpers/tauriHost';
+import { createTicketTree, renderTicketWithNotices } from './helpers/ticketTree';
 import { accountOf, orderCheckOf } from './helpers/tradingData';
 
 const SYMBOL = 'EURUSD';
@@ -67,28 +66,13 @@ interface TicketRig {
   readonly container: HTMLElement;
 }
 
-/** The host each case runs against; drawing the ticket never reaches it. */
-let host: TauriHost;
-
-beforeEach(() => {
-  host = createTauriHost();
-});
-
-afterEach(() => {
-  cleanup();
-  host.restore();
-});
+/** Each case runs against a host of its own; drawing the ticket never reaches it. */
+registerPerCaseTauriHost();
 
 /** Mounts the ticket view inside the providers the app mounts it in, on a workspace and session of its own. */
 function mountTicket(): TicketRig {
   const tree = createTicketTree();
-  const { container } = render(
-    <>
-      <OrderTicketView />
-      <ErrorNotifications />
-    </>,
-    { wrapper: tree.Providers },
-  );
+  const container = renderTicketWithNotices(tree, <OrderTicketView />);
   return { stores: tree.stores, session: tree.session, container };
 }
 

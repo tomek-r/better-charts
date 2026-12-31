@@ -7,14 +7,14 @@ import type {
   ChartTool,
   ChartToolHost,
 } from '../src/features/chart/engine/tools/toolContract';
-import { anchorFromPointer, fromDrawingPoint, type GeometricAnchor } from '../src/features/tools/geometry/anchorPoint';
+import { fromDrawingPoint, type GeometricAnchor } from '../src/features/tools/geometry/anchorPoint';
 import { arcWedgeOf, arcWedgePath } from '../src/features/tools/geometry/arcWedge';
 import type { PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import { readFillStyle, readLineStyle } from '../src/features/tools/geometry/lineSettingsSchemas';
 import type { GeometricDrawingContext, GeometricHandle } from '../src/features/tools/geometry/pointDrawingTool';
 import { paintSector, sectorHandles, sectorPlugin } from '../src/features/tools/forecast/sectorPlugin';
 import { MS_PER_SECOND } from '../src/shared/time/units';
-import { createPreviewToolHost, expectEachPluginBuildsItsTool, oneMinuteBars } from './helpers/fakeToolHost';
+import { anchorAt, createPreviewToolHost, expectEachPluginBuildsItsTool, oneMinuteBars } from './helpers/fakeToolHost';
 import {
   PANE_HEIGHT_PX,
   SLOT_WIDTH_PX,
@@ -229,15 +229,6 @@ function dragOf(handles: readonly GeometricHandle[], id: string, placed: PlacedS
     throw new Error(`The selected sector offers no ${id} handle to drag.`);
   }
   return handle.onDrag(placed.anchors, target, placed.host.barSeries);
-}
-
-/** The anchor a pane point names on the sector's chart, failing loudly while it names none. */
-function anchorAt(host: ChartToolHost, point: PanePoint): GeometricAnchor {
-  const anchor = anchorFromPointer(host, point.x, point.y, 'timePrice');
-  if (anchor === null) {
-    throw new Error('The pane point names no sector anchor.');
-  }
-  return anchor;
 }
 
 test('the sector plugin builds its tool from a bare chart host', () => {

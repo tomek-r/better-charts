@@ -80,6 +80,14 @@ function createRequesterAwaitingReload() {
   return { ...settled, live };
 }
 
+/** A requester whose request for RANGE still loads while a throttled refresh waits behind it. */
+function createRequesterAwaitingRefresh() {
+  const { requester, market } = createRequester();
+  requester.requestProfile(RANGE);
+  requester.requestThrottledRefresh(RANGE);
+  return { requester, market };
+}
+
 test('the request end is clipped to the quote time and the live window keeps running to the range end', () =>
   withFakeClock(() => {
     const { requester, market, state } = createRequester();
@@ -272,9 +280,7 @@ test('live results hold the 2 s reload back until 4 s after the last one, then t
 
 test('a refresh never replaces a request still loading after a minute and resumes at the normal cadence after the result', () =>
   withFakeClock((clock) => {
-    const { requester, market } = createRequester();
-    requester.requestProfile(RANGE);
-    requester.requestThrottledRefresh(RANGE);
+    const { requester, market } = createRequesterAwaitingRefresh();
     clock.advance(60_000);
     expect(market.requests).toHaveLength(1);
     market.publisher.publishTickProfile(resultFor(market.requests[0]));
@@ -288,9 +294,7 @@ test('a refresh never replaces a request still loading after a minute and resume
 
 test('a refresh recovers from a lost terminal event only after the five minute safety net', () =>
   withFakeClock((clock) => {
-    const { requester, market } = createRequester();
-    requester.requestProfile(RANGE);
-    requester.requestThrottledRefresh(RANGE);
+    const { market } = createRequesterAwaitingRefresh();
     clock.advance(PENDING_MAX_MS - 1);
     expect(market.requests).toHaveLength(1);
     clock.advance(THROTTLE_MS);

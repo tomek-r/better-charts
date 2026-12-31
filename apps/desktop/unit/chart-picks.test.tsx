@@ -104,6 +104,20 @@ function scopeFor(store: OpenChartsStore, tabActions?: ChartTabActions) {
 }
 
 // chartPicks.ts
+function picksCharts() {
+  const activeSpies = actionSpies();
+  const otherSpies = actionSpies();
+  const active = chartStub({ key: 'a', actions: activeSpies.actions });
+  const other = chartStub({ key: 'b', actions: otherSpies.actions });
+  return { charts: [active, other], activeSpies, otherSpies };
+}
+
+async function requestPicksInterval(picks: BridgeActions, timeframe: string) {
+  await act(async () => {
+    await picks.requestInterval(timeframe);
+  });
+}
+
 test('chartPicks without a group offers the active chart actions', () => {
   const activeSpies = actionSpies();
   const active = chartStub({ key: 'a', actions: activeSpies.actions });
@@ -114,27 +128,19 @@ test('chartPicks without a group offers the active chart actions', () => {
 });
 
 test('chartPicks with a group picks through every chart the sync covers', async () => {
-  const activeSpies = actionSpies();
-  const otherSpies = actionSpies();
-  const active = chartStub({ key: 'a', actions: activeSpies.actions });
-  const other = chartStub({ key: 'b', actions: otherSpies.actions });
+  const { charts, activeSpies, otherSpies } = picksCharts();
   const group = savedGroup('g1', { ...SYNC_OFF, interval: true });
-  const store = openChartsStore([active, other], 'a', { group, groups: [group] });
+  const store = openChartsStore(charts, 'a', { group, groups: [group] });
   const hook = renderHook(() => useChartPicks(), { wrapper: scopeFor(store) });
   expect(hook.result.current).not.toBe(activeSpies.actions);
-  await act(async () => {
-    await hook.result.current.requestInterval('M15');
-  });
+  await requestPicksInterval(hook.result.current, 'M15');
   expect(activeSpies.requestInterval).toHaveBeenCalledWith('M15');
   expect(otherSpies.requestInterval).toHaveBeenCalledWith('M15');
 });
 
 test('chartPicks recomputes when the group sync appears', async () => {
-  const activeSpies = actionSpies();
-  const otherSpies = actionSpies();
-  const active = chartStub({ key: 'a', actions: activeSpies.actions });
-  const other = chartStub({ key: 'b', actions: otherSpies.actions });
-  const store = openChartsStore([active, other], 'a');
+  const { charts, activeSpies, otherSpies } = picksCharts();
+  const store = openChartsStore(charts, 'a');
   const hook = renderHook(() => useChartPicks(), { wrapper: scopeFor(store) });
   expect(hook.result.current).toBe(activeSpies.actions);
   const group = savedGroup('g1', { ...SYNC_OFF, interval: true });
@@ -142,9 +148,7 @@ test('chartPicks recomputes when the group sync appears', async () => {
     store.setState({ group, groups: [group] });
   });
   expect(hook.result.current).not.toBe(activeSpies.actions);
-  await act(async () => {
-    await hook.result.current.requestInterval('M15');
-  });
+  await requestPicksInterval(hook.result.current, 'M15');
   expect(otherSpies.requestInterval).toHaveBeenCalledWith('M15');
 });
 

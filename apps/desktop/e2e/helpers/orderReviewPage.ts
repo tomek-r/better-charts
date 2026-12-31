@@ -30,6 +30,14 @@ export async function fillRiskDraft(page: Page) {
     .toMatchObject({ stopLoss: '1.0800', riskAmount: '25' });
 }
 
+/** Runs the ticket CTA to start the order review and waits for its OrderCheck result. */
+export async function startOrderReview(page: Page) {
+  const cta = page.locator('.ticket-cta');
+  await expect(cta).toBeEnabled();
+  await cta.click();
+  await expect(page.locator('.order-check-result')).toBeVisible();
+}
+
 /**
  * Draft → accepted OrderCheck: fills the ticket, waits for the reactive
  * risk-preview result, runs "Start creating order" (review stage) and waits
@@ -37,10 +45,7 @@ export async function fillRiskDraft(page: Page) {
  */
 export async function completeOrderCheck(page: Page) {
   await fillRiskDraft(page);
-  const cta = page.locator('.ticket-cta');
-  await expect(cta).toBeEnabled();
-  await cta.click();
-  await expect(page.locator('.order-check-result')).toBeVisible();
+  await startOrderReview(page);
   await expect(
     page.locator('.order-check-grid > div').filter({ has: page.getByText('Units', { exact: true }) }),
   ).toHaveText('Units0.10');

@@ -1,3 +1,4 @@
+import type { PositionDrag } from '../../src/features/chart/engine/trading/positionOverlayTypes';
 import type { OrderTicketDraftStore } from '../../src/features/order-ticket/draft/orderTicketStores';
 import type {
   AccountSnapshot,
@@ -7,6 +8,7 @@ import type {
   MarketSnapshot,
   OpenPosition,
   OrderCheckResult,
+  PendingModification,
   PortfolioSnapshot,
   QuoteSnapshot,
   RiskPreview,
@@ -244,5 +246,20 @@ export function filledDraftOf(changes: Partial<OrderTicketDraftStore> = {}): Ord
     unitsMode: 'money',
     volumeManual: true,
     ...changes,
+  };
+}
+
+/** The stop-loss drag the chart overlay holds in flight while a command acts on it. */
+export function liveStopLossDrag(): PositionDrag {
+  return { kind: 'sl', id: '1001', price: 1.084, money: '-$10.00' };
+}
+
+/** The draft the chart staged for the stop-loss drag of one position, awaiting the command that sends it. */
+export function positionStopLossDraft(): PendingModification {
+  return {
+    kind: 'positionModify',
+    summary: 'position 1001 stop loss → 1.0840',
+    targetId: '1001',
+    stopLoss: '1.0840',
   };
 }

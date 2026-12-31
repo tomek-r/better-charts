@@ -131,6 +131,12 @@ async function pickTableAction(page: Page, actionName: string): Promise<void> {
   await page.getByRole('menuitem', { name: actionName, exact: true }).click();
 }
 
+/** Adds a column right of the active cell's column and waits for the saved grid to hold one more. */
+async function addColumnToRight(page: Page, gridBeforeAdd: SavedGrid): Promise<void> {
+  await pickTableAction(page, ADD_COLUMN_RIGHT);
+  await expect.poll(() => savedColumns(page)).toBe(gridBeforeAdd.columns.length + 1);
+}
+
 test('placing a Table opens no editor, and a text in each of two cells saves both', async ({ page }) => {
   await gotoWithStub(page);
   await ready(page);
@@ -174,9 +180,8 @@ test('Add column to right puts an empty column second, and undo takes it back', 
   await expect.poll(() => savedCellText(page, TOP_ROW, FIRST_COLUMN)).toBe(FIRST_CELL_TEXT);
   const beforeAdd = await waitSavedGrid(page);
 
-  await pickTableAction(page, ADD_COLUMN_RIGHT);
+  await addColumnToRight(page, beforeAdd);
 
-  await expect.poll(() => savedColumns(page)).toBe(beforeAdd.columns.length + 1);
   await expect.poll(() => savedCellText(page, TOP_ROW, FIRST_COLUMN)).toBe(FIRST_CELL_TEXT);
   await expect.poll(() => savedColumnEmpty(page, SECOND_COLUMN)).toBe(true);
   await undoButton(page).click();
@@ -190,9 +195,8 @@ test('the table selected again after a press elsewhere adds its column at the en
   const beforeAdd = await waitSavedGrid(page);
 
   await pressPoint(page, topRowCell(FIRST_COLUMN));
-  await pickTableAction(page, ADD_COLUMN_RIGHT);
+  await addColumnToRight(page, beforeAdd);
 
-  await expect.poll(() => savedColumns(page)).toBe(beforeAdd.columns.length + 1);
   await expect.poll(() => savedCellText(page, TOP_ROW, SECOND_COLUMN)).toBe(SECOND_CELL_TEXT);
   await expect.poll(() => savedColumnEmpty(page, beforeAdd.columns.length)).toBe(true);
 });

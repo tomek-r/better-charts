@@ -6,8 +6,8 @@ import type {
   PriceAxisTagsState,
 } from '../src/features/chart/engine/quotes/priceAxisTagsPrimitive';
 import { PriceLineController } from '../src/features/chart/engine/quotes/priceLineController';
-import type { ChartOverlayState } from '../src/features/chart/engine/surface/buildChartPlugins';
 import type { LastPriceMode } from '../src/features/chart/engine/surface/chartScalesAppearance';
+import { emptyOverlayState } from './helpers/chartPage';
 
 /** Three quote prices whose distances are exact in binary, so a shift lands them exactly where expected. */
 const ASK = 11.25;
@@ -18,15 +18,6 @@ const DRAWN_CLOSE = 10.5;
 const LAST_COLOR = '#3388ff';
 /** The appearance the tests give the Bid and Ask labels while they hide them. */
 const HIDDEN_PAIR_APPEARANCE = { mode: 'hidden', bid: '#dd4444', ask: '#22aa66' } as const;
-
-/** The overlay state of a chart with no draft, no position and no quote yet. */
-function emptyOverlayState(): ChartOverlayState {
-  return {
-    positions: { positions: [], orders: [], digits: 2, drag: null, hit: {} },
-    staged: { order: null, digits: 2, hit: {} },
-    priceLines: { digits: 2, hit: {} },
-  } as unknown as ChartOverlayState;
-}
 
 /** A price-line controller on a fake chart, and what the fake recorded of the quotes it drew. */
 interface QuoteRig {
@@ -88,6 +79,19 @@ function quoteRig(options: QuoteRigOptions = {}): QuoteRig {
   return { lines, tagStates, paints: () => paints };
 }
 
+/** Hands the chart candles that end on the last price and checks the last price line is drawn. */
+function followLastPriceAndExpectDrawnLine(rig: QuoteRig): void {
+  rig.lines.setCandlesFollowLast(true);
+  expect(rig.lines.quoteLines().last).toBe(LAST);
+}
+
+/** With the Bid and Ask labels hidden, the last price keeps its own line and the pair draws none. */
+function expectOnlyLastPriceDrawn(rig: QuoteRig): void {
+  const lines = rig.lines.quoteLines();
+  expect(lines.visible).toBe(false);
+  expect(lines.last).toBe(LAST);
+}
+
 test('follow MT5 draws the last price only while the candles end on it, and the anchor follows', () => {
   const rig = quoteRig();
 
@@ -95,9 +99,8 @@ test('follow MT5 draws the last price only while the candles end on it, and the 
   expect(rig.lines.lastPriceState()).toMatchObject({ lineVisible: false, labelVisible: false });
   expect(rig.lines.anchorSide()).toBe('bid');
 
-  rig.lines.setCandlesFollowLast(true);
+  followLastPriceAndExpectDrawnLine(rig);
 
-  expect(rig.lines.quoteLines().last).toBe(LAST);
   expect(rig.lines.lastPriceState()).toMatchObject({ lineVisible: true, labelVisible: true });
   expect(rig.lines.anchorSide()).toBe('last');
 });
@@ -129,9 +132,9 @@ test('the line and label drawing draws nothing while the broker has sent no last
 
 test('the line drawing draws the last price line alone, and keeps its tag and the countdown without it', () => {
   const rig = quoteRig({ lastMode: 'line' });
-  rig.lines.setCandlesFollowLast(true);
 
-  expect(rig.lines.quoteLines().last).toBe(LAST);
+  followLastPriceAndExpectDrawnLine(rig);
+
   expect(rig.lines.lastPriceState()).toEqual({ lineVisible: true, labelVisible: false, color: LAST_COLOR });
   expect(rig.lines.anchorSide()).toBe('bid');
   expect(rig.lines.countdownQuote()).toEqual({ ask: ASK, bid: BID });
@@ -186,9 +189,7 @@ test('the countdown keeps the drawn quote while the Bid and Ask labels hide and 
 test('with the Bid and Ask hidden the last price keeps its own line and tag', () => {
   const rig = quoteRig({ lastMode: 'lineAndLabel', pairHidden: true });
 
-  const lines = rig.lines.quoteLines();
-  expect(lines.visible).toBe(false);
-  expect(lines.last).toBe(LAST);
+  expectOnlyLastPriceDrawn(rig);
   expect(rig.tagStates.at(-1)).toMatchObject({ pairHidden: true, last: LAST });
 });
 
@@ -201,9 +202,7 @@ test('with the Bid and Ask hidden and no last price drawn, a new quote hands the
 test('with the Bid and Ask hidden a line-only last price draws its line and leaves the axis tags empty', () => {
   const rig = quoteRig({ lastMode: 'line', pairHidden: true });
 
-  const lines = rig.lines.quoteLines();
-  expect(lines.visible).toBe(false);
-  expect(lines.last).toBe(LAST);
+  expectOnlyLastPriceDrawn(rig);
   expect(rig.lines.countdownQuote()).toEqual({ ask: ASK, bid: BID });
   expect(rig.tagStates.at(-1)).toEqual({});
 });

@@ -33,6 +33,16 @@ interface SlotSpan {
   readonly last: number;
 }
 
+/** Where a time sits among the bars held here. */
+interface TimePlacement {
+  /** The bars held, oldest first. */
+  readonly bars: TimeModel['bars'];
+  /** Index of the newest bar held. */
+  readonly newest: number;
+  /** Index of the newest bar at or before the time, or -1 when the time precedes every bar. */
+  readonly held: number;
+}
+
 type FollowTarget =
   | { readonly kind: 'moment'; readonly timeSeconds: number }
   | { readonly kind: 'range'; readonly range: ShownRange }
@@ -243,10 +253,14 @@ export class SyncedView {
     return timeframeBarTime(this.pane.bars.timeframe, bars[newest].time, slot - newest);
   }
 
-  private slotOf(timeSeconds: number): number {
+  /** Locates a time among the bars held here, by the newest bar at or before it. */
+  private locateTime(timeSeconds: number): TimePlacement {
     const bars = this.pane.bars.bars;
-    const newest = bars.length - 1;
-    const held = lastBarAtOrBefore(bars, timeSeconds);
+    return { bars, newest: bars.length - 1, held: lastBarAtOrBefore(bars, timeSeconds) };
+  }
+
+  private slotOf(timeSeconds: number): number {
+    const { newest, held } = this.locateTime(timeSeconds);
     // A time before every bar can only be named as the chart's first slot.
     if (held < 0) {
       return 0;
@@ -260,9 +274,7 @@ export class SyncedView {
 
   /** The first slot at or after a time, naming an empty future slot when no bar lies there yet. */
   private firstSlotAtOrAfter(timeSeconds: number): number {
-    const bars = this.pane.bars.bars;
-    const newest = bars.length - 1;
-    const held = lastBarAtOrBefore(bars, timeSeconds);
+    const { bars, newest, held } = this.locateTime(timeSeconds);
     if (held >= 0 && bars[held].time === timeSeconds) {
       return held;
     }

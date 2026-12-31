@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gotoWithStub, openPositionFixture, STUB_NOW, wasInvoked } from './helpers/tauriStub';
+import { closePositionVolume, gotoWithStub, openPositionFixture, STUB_NOW, wasInvoked } from './helpers/tauriStub';
 import { seedOneClickTradingOn } from './helpers/oneClickTrading';
+import { confirmCustomVolumeClose, expectPresetMenuForTenthLot } from './helpers/partialCloseMenu';
 
 interface Chip {
   id: string;
@@ -47,11 +48,6 @@ async function openMenuFromCaret(page: Page) {
   return page.getByRole('menu', { name: 'Close part of position' });
 }
 
-async function closeVolume(page: Page) {
-  await expect.poll(async () => (await wasInvoked(page, 'close_position')) !== undefined).toBe(true);
-  return (await wasInvoked(page, 'close_position'))?.args.volume;
-}
-
 test.describe('chip ▾ visibility', () => {
   const cases: Array<[string, Record<string, unknown>, boolean]> = [
     ['without the capability', {}, false],
@@ -86,14 +82,9 @@ test.describe('chip menu', () => {
     const box = (await menu.boundingBox())!;
     expect(Math.abs(box.x - (caret.x - 10))).toBeLessThanOrEqual(1);
     expect(box.y).toBeGreaterThan(caret.y);
-    await expect(page.getByRole('menuitem')).toHaveText([
-      'Close 25%0.02 units',
-      'Close 50%0.05 units',
-      'Close 75%0.07 units',
-      'Custom volume…',
-    ]);
+    await expectPresetMenuForTenthLot(page.getByRole('menuitem'));
     await page.getByRole('menuitem', { name: /Close 75%/ }).click();
-    expect(await closeVolume(page)).toBe('0.07');
+    expect(await closePositionVolume(page)).toBe('0.07');
     await expect(menu).toHaveCount(0);
   });
 
@@ -106,10 +97,7 @@ test.describe('chip menu', () => {
     await expect(form).toContainText('of 0.1 units');
     await expect(form.getByLabel('Volume to close')).toHaveValue('0.05');
     await expect(form.locator('.partial-bar-labels')).toHaveText('Close 0.05Keep 0.05');
-    await form.getByRole('button', { name: 'Close', exact: true }).click();
-    const sent = await closeVolume(page);
-    expect(sent).toMatch(/^\d+(\.\d+)?$/);
-    expect(Number(sent)).toBe(0.05);
+    await confirmCustomVolumeClose(page, form, 0.05);
   });
 
   test('right-clicking ✕ opens the same menu without closing', async ({ page }) => {
@@ -125,7 +113,7 @@ test.describe('chip menu', () => {
     await openChart(page);
     const close = await chipAt(page, 'posCloses');
     await page.mouse.click(close.x, close.y);
-    expect(await closeVolume(page)).toBeNull();
+    expect(await closePositionVolume(page)).toBeNull();
   });
 
   test('Escape and an outside press dismiss the menu', async ({ page }) => {
@@ -163,7 +151,7 @@ test.describe('chip custom volume', () => {
     const form = await openCustomVolume(page);
     await form.getByLabel('Volume to close').fill('0.25');
     await form.getByRole('button', { name: 'Close', exact: true }).click();
-    expect(await closeVolume(page)).toBe('0.25');
+    expect(await closePositionVolume(page)).toBe('0.25');
     await expect(form).toHaveCount(0);
   });
 
@@ -182,6 +170,6 @@ test.describe('chip custom volume', () => {
     await page.keyboard.press('Escape');
     await expect(form).toHaveCount(0);
     await page.mouse.click(close.x, close.y);
-    expect(await closeVolume(page)).toBeNull();
+    expect(await closePositionVolume(page)).toBeNull();
   });
 });

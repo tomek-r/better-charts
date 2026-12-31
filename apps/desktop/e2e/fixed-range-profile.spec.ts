@@ -439,6 +439,11 @@ const spinnerState = (patch: Partial<FixedRangeProfileState> = {}): FixedRangePr
 
 const barsOf = (ops: Op[]) => ops.filter((op) => op.kind === 'fillRect');
 const bandOps = () => paintSpinner(spinnerState({ range: { fromMs: RANGE_FROM, toMs: bars[8].time } }));
+// The requested band runs from the first to the last bar; at this offset its start falls left of the pane.
+const partlyOffscreenBand = (): { state: FixedRangeProfileState; vp: TestViewport } => ({
+  state: spinnerState({ range: { fromMs: bars[0].time, toMs: bars[9].time } }),
+  vp: { ...viewport, offset: 57 },
+});
 
 test('the loader is centred in the range band and the pane height', () => {
   // Band: anchor 73 (bar 3.5) to bar 8 centre (41 + 80 - 7 + 4 = 118) -> centre x 95.5; pane y centre 45 + 200.
@@ -571,10 +576,8 @@ test('the loader uses the profile BID/ASK colours at full alpha', () => {
 });
 
 test('a band partly off screen centres the loader on its visible part', () => {
-  const ops = paintSpinner(spinnerState({ range: { fromMs: bars[0].time, toMs: bars[9].time } }), {
-    ...viewport,
-    offset: 57,
-  });
+  const { state, vp } = partlyOffscreenBand();
+  const ops = paintSpinner(state, vp);
   // Band x: 41 + 4 - 57 = -12 .. 41 + 90 - 57 + 4 = 78 -> clamped to 41 .. 78.
   expect(linesOf(ops)[0].minX).toBe(59.5);
 });
@@ -609,10 +612,8 @@ test('the loading wash is the raised palette colour at a partial alpha so candle
 });
 
 test('a band partly off screen gets a wash clamped to the pane', () => {
-  const ops = paintWash(spinnerState({ range: { fromMs: bars[0].time, toMs: bars[9].time } }), {
-    ...viewport,
-    offset: 57,
-  });
+  const { state, vp } = partlyOffscreenBand();
+  const ops = paintWash(state, vp);
   // Band x: -12 .. 78 -> clamped to 41 .. 78.
   expect(ops[0]).toMatchObject({ minX: 41, maxX: 78 });
 });

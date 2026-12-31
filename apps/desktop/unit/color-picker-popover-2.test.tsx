@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { RefObject } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ColorPickerPopover } from '../src/shared/ui/colorPicker/ColorPickerPopover';
+import { spyPopoverCallbacks } from './helpers/colorPickerPopoverSpies';
 
 /** The key the picker keeps the user's own colours under, so a case can seed and read what it saved. */
 const CUSTOM_COLORS_KEY = 'better-charts.custom-colors.v1';
@@ -38,8 +39,7 @@ function panel(color: string, onColorChange: (color: string) => void, onClose: (
 
 /** Mounts the panel on `color` with both of its callbacks spied on. */
 function renderPopover(color: string): PopoverRig {
-  const onColorChange = vi.fn<(color: string) => void>();
-  const onClose = vi.fn<(returnFocus: boolean) => void>();
+  const { onColorChange, onClose } = spyPopoverCallbacks();
   const view = (nextColor: string, nextSink: (color: string) => void) => panel(nextColor, nextSink, onClose);
   const { rerender } = render(view(color, onColorChange));
   return {

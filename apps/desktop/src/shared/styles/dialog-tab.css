@@ -1,0 +1,16 @@
+/*
+ * A dialog tab: no box of its own, a quiet label, and the accent underline of the one shown. The Go to dialog
+ * and the drawing settings dialog share this look, and each sizes its own tabs through the two properties.
+ */
+.go-to-date-tab,
+.drawing-settings-tab {
+  margin-bottom: -1px;
+  padding: var(--dialog-tab-padding);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--color-muted-strong);
+  background: none;
+  font: inherit;
+  font-size: var(--dialog-tab-font-size);
+  cursor: pointer;
+}

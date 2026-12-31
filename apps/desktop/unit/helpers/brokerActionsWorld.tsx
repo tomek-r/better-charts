@@ -189,6 +189,12 @@ export const ACCEPTED_MARKET_ORDER_FIELDS = {
   limitPrice: null,
 };
 
+/** The execution queue view of an idle broker: no work pending and the owner's dispatch gate open. */
+export const IDLE_OPEN_QUEUE_VIEW: ExecutionQueueView = { pending: 0, inFlight: null, dispatchEnabled: true };
+
+/** The same idle queue with the owner's dispatch gate switched off. */
+export const IDLE_LOCKED_QUEUE_VIEW: ExecutionQueueView = { pending: 0, inFlight: null, dispatchEnabled: false };
+
 /** Leaves the ticket as the accepted draft of a connected, open market: checkable and submittable. */
 export function seedAcceptedMarketTicket(bridge: BridgeSessionStores, stores: OrderTicketStores): void {
   act(() => {

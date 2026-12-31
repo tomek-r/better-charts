@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { expect, test } from 'vitest';
 import { useOrderTicketStores } from '../src/features/order-ticket/draft/orderTicketContext';
 import type { OrderTicketStores } from '../src/features/order-ticket/draft/orderTicketStores';
 import { useStoreField } from '../src/shared/store/fieldStore';
 import { createTicketTree } from './helpers/ticketTree';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { registerPerCaseTauriHost } from './helpers/tauriHost';
 import {
   accountOf,
   brokerSymbolOf,
@@ -103,16 +103,8 @@ const BUILDER_CASES: readonly BuilderCase[] = [
   },
 ];
 
-let host: TauriHost;
-
-beforeEach(() => {
-  host = createTauriHost();
-});
-
-afterEach(() => {
-  cleanup();
-  host.restore();
-});
+/** Each case runs against a host of its own; the ticket tree renders without talking to it. */
+registerPerCaseTauriHost();
 
 for (const builderCase of BUILDER_CASES) {
   test(`the ${builderCase.name} builder returns a fresh object that takes its changes`, () => {

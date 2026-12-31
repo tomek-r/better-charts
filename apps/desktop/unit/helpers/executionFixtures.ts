@@ -1,11 +1,25 @@
 import { act } from '@testing-library/react';
-import type { AccountSnapshot, OpenPosition, PortfolioSnapshot } from '../../src/shared/bridge/types';
+import type {
+  AccountSnapshot,
+  OpenPosition,
+  PendingModification,
+  PortfolioSnapshot,
+} from '../../src/shared/bridge/types';
 import type { TauriCall } from './tauriHost';
 import { accountOf, portfolioOf } from './tradingData';
 
 /** The demo login the execution tests trade on; a file moves only the account fields it reads. */
 const EXECUTION_LOGIN = '50123456';
 const EXECUTION_SERVER = 'Broker-Demo';
+
+/** One staged drag the backend is asked to modify: its draft, the target key held in flight and the payload sent. */
+export interface ModifyOrderCase {
+  readonly name: string;
+  readonly draft: PendingModification;
+  /** The in-flight target key while `modify_order` is being answered. */
+  readonly key: string;
+  readonly payload: Record<string, unknown>;
+}
 
 /** The account the execution tests address their commands to; `changes` overrides the fields a file needs. */
 export function executionAccountOf(changes: Partial<AccountSnapshot> = {}): AccountSnapshot {

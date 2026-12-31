@@ -1,11 +1,9 @@
 import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import type { IndicatorFill, IndicatorFrame, IndicatorPlot } from '../../chart/engine/indicators/indicatorFrame';
-import { sourceValue } from '../../chart/engine/indicators/indicatorSource';
 import type { SettingInputSource, SettingValues } from '../../chart/engine/settings/settingInputs';
 import { backgroundFill } from '../backgroundFill';
-import { BarByBarIndicator } from '../barByBarIndicator';
-import { ClosedValueWindow, resolveWindowSettings, type WindowSettings } from '../closedValueWindow';
-import { linePlotSetting, numberSetting } from '../indicatorSettingValues';
+import { BollingerWindowIndicator, type BollingerReading } from '../bollingerWindowIndicator';
+import { linePlotSetting } from '../indicatorSettingValues';
 
 export { LENGTH_INPUT, SOURCE_INPUT } from '../indicatorInputs';
 export const MULT_INPUT = 'mult';
@@ -27,7 +25,6 @@ const LOWER_TITLE = 'Lower';
 const UPPER_PLOT_INDEX = 1;
 const LOWER_PLOT_INDEX = 2;
 const NO_VALUES = [null, null, null] as const;
-const DEFAULT_WINDOW_SETTINGS: WindowSettings = { length: DEFAULT_LENGTH, source: DEFAULT_SOURCE };
 
 function resolvePlots(settings: SettingValues): readonly IndicatorPlot[] {
   return [
@@ -48,14 +45,9 @@ function resolveFills(settings: SettingValues): readonly IndicatorFill[] {
   );
 }
 
-function meanOf(values: readonly number[]): number {
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
-/** Pine's `ta.stdev`: the population deviation, so the squared deviations divide by the window size. */
-function populationDeviationOf(values: readonly number[], mean: number): number {
-  const squaredDeviations = values.reduce((sum, value) => sum + (value - mean) ** 2, 0);
-  return Math.sqrt(squaredDeviations / values.length);
+/** The basis and its two bands of a reading: the bands sit one deviation either side of the basis. */
+function bandsOf(reading: BollingerReading): readonly number[] {
+  return [reading.basis, reading.basis + reading.deviation, reading.basis - reading.deviation];
 }
 
 /**
@@ -63,42 +55,11 @@ function populationDeviationOf(values: readonly number[], mean: number): number 
  * the bands sit `mult` population deviations away from it, the way Pine's `ta.stdev` measures a
  * window.
  */
-export class BollingerIndicator extends BarByBarIndicator {
-  private source: SettingInputSource = DEFAULT_SOURCE;
-  private mult = DEFAULT_MULT;
-  private window = new ClosedValueWindow();
-
-  /** The bars of its own timeframe the bands need before their first value is right: the whole window. */
-  warmupBars(settings: SettingValues): number {
-    return resolveWindowSettings(settings, DEFAULT_WINDOW_SETTINGS).length;
-  }
-
-  protected reset(settings: SettingValues): void {
-    const { length, source } = resolveWindowSettings(settings, DEFAULT_WINDOW_SETTINGS);
-    this.source = source;
-    this.mult = numberSetting(settings, MULT_INPUT, DEFAULT_MULT);
-    this.window.reset(length - 1);
-  }
-
-  /**
-   * The basis and its two bands for a bar, or nothing until `length - 1` closed values are held.
-   *
-   * The window plus the bar's own value is measured in two passes, mean then squared deviations,
-   * so a long window of large prices keeps its precision.
-   */
+export class BollingerIndicator extends BollingerWindowIndicator {
+  /** The basis and its two bands, or nothing while the window is still filling. */
   protected valuesAt(bar: RenderBar): readonly (number | null)[] {
-    if (!this.window.isFull()) {
-      return NO_VALUES;
-    }
-    const windowValues = [...this.window.values(), sourceValue(bar, this.source)];
-    const basis = meanOf(windowValues);
-    const bandOffset = this.mult * populationDeviationOf(windowValues, basis);
-    return [basis, basis + bandOffset, basis - bandOffset];
-  }
-
-  /** Moves the value of a bar that just closed into the window. */
-  protected commit(bar: RenderBar): void {
-    this.window.push(sourceValue(bar, this.source));
+    const reading = this.readingAt(bar);
+    return reading === null ? NO_VALUES : bandsOf(reading);
   }
 
   protected frameStyle(settings: SettingValues): Omit<IndicatorFrame, 'bars'> {

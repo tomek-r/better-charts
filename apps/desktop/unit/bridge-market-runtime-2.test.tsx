@@ -151,6 +151,14 @@ function sendBar(rig: MarketRig, candle: Candle): void {
   rig.runtime.onBarUpdate({ payload: { symbol: EURUSD, timeframe: M1, candle } });
 }
 
+/** Paints the queued frame and expects the dropped live candle to reach neither the chart nor the store. */
+function expectLiveCandleDropped(rig: MarketRig): void {
+  frames.run();
+
+  expect(rig.chart.drawn).toEqual([]);
+  expect(rig.session.stores.market.getState().latestCandle).toBeUndefined();
+}
+
 test('the first quote of a frame lands at once without queueing an empty trailing frame', () => {
   const rig = createMarketRig();
   const quote = quoteAt(EURUSD, '1.1000', TICK_1);
@@ -313,10 +321,7 @@ for (const goneWindow of GONE_WINDOWS) {
     sendBar(rig, candleAt(BAR_1, '1.1000'));
 
     goneWindow.gone(rig);
-    frames.run();
-
-    expect(rig.chart.drawn).toEqual([]);
-    expect(rig.session.stores.market.getState().latestCandle).toBeUndefined();
+    expectLiveCandleDropped(rig);
     expect(rig.session.stores.market.getState().chartError).toBeUndefined();
   });
 }
@@ -326,10 +331,7 @@ test('a candle queued before the chart moved to a tick-built interval is not dra
   sendBar(rig, candleAt(BAR_1, '1.1000'));
 
   rig.showWindow(EURUSD, TICKS_10);
-  frames.run();
-
-  expect(rig.chart.drawn).toEqual([]);
-  expect(rig.session.stores.market.getState().latestCandle).toBeUndefined();
+  expectLiveCandleDropped(rig);
 });
 
 test('a chart that cannot draw the live bar reports the live bar error', () => {

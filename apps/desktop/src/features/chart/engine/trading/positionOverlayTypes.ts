@@ -1,8 +1,7 @@
-import type { TradingLabelHit } from './labels/tradingLabelTypes';
 import type { TradingDisplayOptions } from './tradingDisplayOptions';
 import type { RiskSide } from '../../../../shared/bridge/types';
 import type { AccountMoneyBasis } from '../../../../shared/money';
-import type { TradingHitRect } from './tradingOverlayDrawing';
+import type { TradingHitRect, TradingViewportHit } from './tradingOverlayDrawing';
 
 export interface PositionLine {
   id: string;
@@ -93,37 +92,34 @@ export interface PositionOverlayState {
   money?: AccountMoneyBasis;
   /** Live drag preview; cleared by the next sync / drag end. */
   drag: PositionDrag | null;
-  /** Fresh geometry every paint; read by the host pointer handlers. */
-  hit: {
-    labels?: TradingLabelHit[];
-    chartRect?: { x: number; y: number; width: number; height: number };
-    /** Viewport px → price inverse transform from the last paint (UNCLAMPED,
-     *  like the library's yToPrice — a drag may extrapolate past the range). */
-    toPrice?: (y: number) => number;
-    /** Grabbable lines in chart-frame y: order price first, then SL, then TP
-     *  — the exact order TradingDragHandler hit-tested. */
-    orderLines?: PositionLineHit[];
-    /** Position entry lines (hover tracking of the entry row). */
-    positionLines?: PositionLineHit[];
-    slLines?: PositionLineHit[];
-    tpLines?: PositionLineHit[];
-    /** Floating SL/TP handles for live positions and orders without a level. */
-    slHandles?: PositionHandleHit[];
-    tpHandles?: PositionHandleHit[];
-    /** ✕ chips: position entry (close) + order price (cancel). Click targets,
-     *  dispatched through the same requestClosePosition/requestCancelOrder
-     *  flows the portfolio rows use. */
-    posCloses?: CancelChipHit[];
-    /** ▾ segments after a position's ✕ (only for positions with `partialClose`). */
-    posPartials?: CancelChipHit[];
-    /** ⇄ segments after a position's ✕ and ▾ (only while the Trading settings offer reverse). */
-    posReverses?: CancelChipHit[];
-    orderCancels?: CancelChipHit[];
-    /** ✕ chips on the SL/TP rows — REMOVE that level (modify with the "0"
-     *  sentinel). Ids follow the line convention (`order:` prefix for orders). */
-    slClears?: CancelChipHit[];
-    tpClears?: CancelChipHit[];
-  };
+  hit: PositionOverlayHit;
+}
+
+/** Fresh geometry every paint; read by the host pointer handlers. */
+export interface PositionOverlayHit extends TradingViewportHit {
+  /** Grabbable lines in chart-frame y: order price first, then SL, then TP
+   *  — the exact order TradingDragHandler hit-tested. */
+  orderLines?: PositionLineHit[];
+  /** Position entry lines (hover tracking of the entry row). */
+  positionLines?: PositionLineHit[];
+  slLines?: PositionLineHit[];
+  tpLines?: PositionLineHit[];
+  /** Floating SL/TP handles for live positions and orders without a level. */
+  slHandles?: PositionHandleHit[];
+  tpHandles?: PositionHandleHit[];
+  /** ✕ chips: position entry (close) + order price (cancel). Click targets,
+   *  dispatched through the same requestClosePosition/requestCancelOrder
+   *  flows the portfolio rows use. */
+  posCloses?: CancelChipHit[];
+  /** ▾ segments after a position's ✕ (only for positions with `partialClose`). */
+  posPartials?: CancelChipHit[];
+  /** ⇄ segments after a position's ✕ and ▾ (only while the Trading settings offer reverse). */
+  posReverses?: CancelChipHit[];
+  orderCancels?: CancelChipHit[];
+  /** ✕ chips on the SL/TP rows — REMOVE that level (modify with the "0"
+   *  sentinel). Ids follow the line convention (`order:` prefix for orders). */
+  slClears?: CancelChipHit[];
+  tpClears?: CancelChipHit[];
 }
 
 /** Hit lists the painter fills every frame; they exist once the pane can be drawn. */

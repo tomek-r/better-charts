@@ -52,11 +52,16 @@ export function savedBarsLabel(page: Page): Locator {
   return page.getByText(SAVED_BARS_LABEL_TEXT, { exact: true });
 }
 
+/** Waits until the opened chart shows its live bars in place of the saved-bars label. */
+async function waitForLiveBars(page: Page): Promise<void> {
+  await expect(savedBarsLabel(page)).toBeHidden();
+  await expect.poll(async () => (await shownBars(page)).length).toBeGreaterThan(0);
+}
+
 /** Opens the three tabs on an empty host with a late live window, until EURUSD shows its live bars. */
 export async function openLiveTabs(page: Page): Promise<void> {
   await openThreeTabs(page, { emptyHost: true, historyDelayMs: LIVE_DELAY_MS });
-  await expect(savedBarsLabel(page)).toBeHidden();
-  await expect.poll(async () => (await shownBars(page)).length).toBeGreaterThan(0);
+  await waitForLiveBars(page);
 }
 
 /** Clicks the GBPUSD tab and waits until its bars are saved, which also saves the EURUSD bars. */
@@ -104,8 +109,7 @@ export async function openLiveTabsWithEviction(page: Page): Promise<void> {
     ],
     brokerSymbols: EVICTION_BROKER_SYMBOLS,
   });
-  await expect(savedBarsLabel(page)).toBeHidden();
-  await expect.poll(async () => (await shownBars(page)).length).toBeGreaterThan(0);
+  await waitForLiveBars(page);
 }
 
 /** Switches to the eight-pane GBPUSD tab, evicting EURUSD from the live cache and saving its bars. */

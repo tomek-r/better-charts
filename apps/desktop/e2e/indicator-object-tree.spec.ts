@@ -6,6 +6,8 @@ import {
   indicatorRows,
   openObjectTree,
   openSmaSettingsDialog,
+  openTreeWith,
+  openTreeWithIndicatorAndProfile,
   paneGroup,
   paneGroupNames,
   paneIndicatorRows,
@@ -13,19 +15,17 @@ import {
   selectedIndicatorId,
   smaSettingsDialog,
 } from './helpers/indicatorObjectTree';
-import { chartDrawings, clickChartPoint, selectedDrawing } from './helpers/drawingToolbarPage';
+import { clickChartPoint, selectedDrawing } from './helpers/drawingToolbarPage';
 import { CHART_HOST_SELECTOR } from './helpers/chartHost';
 import { rgbText } from './helpers/cssColor';
 import { actionsMenuRow, indicatorActionsMenu } from './helpers/indicatorActionsMenu';
-import { drawnIndicators } from './helpers/indicatorFrames';
+import { drawnIndicators, expectSelectionHandlesDrawn } from './helpers/indicatorFrames';
 import { expectPaintedOnTop, indicatorRowNames, paintsOver } from './helpers/indicatorOrder';
 import { attachedIndicators } from './helpers/indicatorsDialog';
 import { emptyPanePoint, plotLinePoint } from './helpers/indicatorPlotPage';
 import { openChart } from './helpers/openChart';
 import { failOnPageNoise } from './helpers/pageNoise';
-import { savedProfile } from './helpers/savedProfile';
-import { EURUSD_CHART, latestSavedIndicators, openWithSavedIndicators } from './helpers/savedIndicators';
-import { gotoWithStub } from './helpers/tauriStub';
+import { latestSavedIndicators } from './helpers/savedIndicators';
 import { readSavedIndicators } from '../src/features/chart/chartSettings/savedIndicators';
 import { INDICATOR_ACTION_LABELS } from '../src/features/indicators/indicatorActionsMenu/indicatorActionsMenuLabels';
 import { palette } from '../src/shared/theme/palette';
@@ -93,12 +93,6 @@ function lengthField(page: Page): Locator {
   return smaSettingsDialog(page).getByRole('spinbutton', { name: 'Length' });
 }
 
-/** Boots the app with the given saved indicators and opens the object tree drawer. */
-async function openTreeWith(page: Page, savedIndicators: unknown[]): Promise<void> {
-  await openWithSavedIndicators(page, savedIndicators);
-  await openObjectTree(page);
-}
-
 /** Boots the app with one saved moving average on the price pane and opens the object tree drawer. */
 async function openTreeWithSavedSma(page: Page): Promise<void> {
   await openTreeWith(page, [SAVED_SMA_9]);
@@ -106,13 +100,7 @@ async function openTreeWithSavedSma(page: Page): Promise<void> {
 
 /** Boots the app with one saved indicator and one saved drawing, for the one-selection cases. */
 async function openTreeWithSmaAndDrawing(page: Page, savedSma: unknown = SAVED_SMA_9): Promise<void> {
-  await gotoWithStub(page, {
-    chartSettingOverrides: { [EURUSD_CHART]: { indicators: [savedSma] } },
-    chartDrawings: { [EURUSD_CHART]: [savedProfile(SELECTED_DRAWING_ID, EDITABLE_DRAWING)] },
-  });
-  await openChart(page);
-  await expect.poll(async () => (await chartDrawings(page)).length).toBe(1);
-  await openObjectTree(page);
+  await openTreeWithIndicatorAndProfile(page, savedSma, SELECTED_DRAWING_ID, EDITABLE_DRAWING);
   await expect(indicatorRows(page)).toHaveCount(1);
 }
 
@@ -340,7 +328,7 @@ test('clicking an indicator row selects it, frames its legend row and draws its 
 
   await expect(row).toHaveAttribute('data-selected', 'true');
   await expect(smaRowName(page)).toHaveAttribute('aria-current', 'true');
-  await expect.poll(async () => (await drawnIndicators(page))[0]?.selectionHandles).toBe(true);
+  await expectSelectionHandlesDrawn(page);
 
   const legendRow = pricePaneLegendRow(page);
   await expect(legendRow).toHaveAttribute('data-selected', 'true');
@@ -412,7 +400,7 @@ test('clicking a plotted line selects its indicator and points at it', async ({ 
 
   await expect.poll(() => selectedIndicatorId(page)).toBe(SMA_INSTANCE_ID);
   await expect(indicatorRows(page)).toHaveAttribute('data-selected', 'true');
-  await expect.poll(async () => (await drawnIndicators(page))[0]?.selectionHandles).toBe(true);
+  await expectSelectionHandlesDrawn(page);
   // The click selected rather than cleared: the legend row keeps its buttons in sight, un-hovered.
   await page.mouse.move(0, 0);
   await expect(legendRemoveButton(page)).toBeVisible();

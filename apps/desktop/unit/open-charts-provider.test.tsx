@@ -190,6 +190,14 @@ function ShownTabProbe() {
   return <span data-testid="shown-tab">{useOptionalShownTabId() ?? 'none'}</span>;
 }
 
+function renderShownTab(store: OpenChartsStore) {
+  return render(
+    <OpenChartsScope store={store}>
+      <ShownTabProbe />
+    </OpenChartsScope>,
+  );
+}
+
 describe('useHiddenTabs', () => {
   it('reads an empty default and follows hiddenTabs updates', () => {
     const store = createFieldStore(makeState());
@@ -354,22 +362,14 @@ describe('useOptionalShownTabId', () => {
 
   it('returns undefined while no tab is shown', () => {
     const store = createFieldStore(makeState());
-    const { getByTestId } = render(
-      <OpenChartsScope store={store}>
-        <ShownTabProbe />
-      </OpenChartsScope>,
-    );
+    const { getByTestId } = renderShownTab(store);
 
     expect(getByTestId('shown-tab').textContent).toBe('none');
   });
 
   it('follows the shown tab of the store', () => {
     const store = createFieldStore(makeState({ group: makeGroup(FIRST_TAB, ['c1']) }));
-    const { getByTestId } = render(
-      <OpenChartsScope store={store}>
-        <ShownTabProbe />
-      </OpenChartsScope>,
-    );
+    const { getByTestId } = renderShownTab(store);
     expect(getByTestId('shown-tab').textContent).toBe(FIRST_TAB);
 
     act(() => {

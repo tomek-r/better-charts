@@ -80,6 +80,18 @@ async function frameWithClicks(page: Page, from: PagePoint, to: PagePoint): Prom
   await page.mouse.click(to.x, to.y);
 }
 
+/**
+ * Opens the desk on the chart with the zoom tool picked and presses the frame's first corner, which starts a
+ * frame waiting for its second one; answers that corner, so a case can press it again.
+ */
+async function startFrameOnFirstCorner(page: Page): Promise<PagePoint> {
+  await openDeskOnChart(page);
+  await pickZoomIn(page);
+  const corner = await anchorPoint(page, FRAME_FROM);
+  await page.mouse.click(corner.x, corner.y);
+  return corner;
+}
+
 /** Asserts the chart is back on the pointer: the frame zoomed, or was dropped with nothing framed. */
 async function expectBackOnPointer(page: Page): Promise<void> {
   await expect(pointerHead(page)).toHaveClass(/active/);
@@ -146,10 +158,7 @@ test.describe('zoom tool', () => {
   });
 
   test('a still second click on the first corner frames nothing and keeps waiting', async ({ page }) => {
-    await openDeskOnChart(page);
-    await pickZoomIn(page);
-    const corner = await anchorPoint(page, FRAME_FROM);
-    await page.mouse.click(corner.x, corner.y);
+    const corner = await startFrameOnFirstCorner(page);
     await page.mouse.click(corner.x, corner.y);
     await expect(zoomButton(page)).toHaveClass(/active/);
     await expect(pointerHead(page)).not.toHaveClass(/active/);
@@ -160,10 +169,7 @@ test.describe('zoom tool', () => {
   });
 
   test('Escape drops the frame and returns to the pointer', async ({ page }) => {
-    await openDeskOnChart(page);
-    await pickZoomIn(page);
-    const corner = await anchorPoint(page, FRAME_FROM);
-    await page.mouse.click(corner.x, corner.y);
+    await startFrameOnFirstCorner(page);
     await expect(zoomButton(page)).toHaveClass(/active/);
     await page.keyboard.press('Escape');
     await expectBackOnPointer(page);

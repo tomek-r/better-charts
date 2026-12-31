@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { CloseCancelStatus, ExecutionStoreState } from '../src/features/execution/useExecutionCommands';
 import type { OrderCheckError, OrderCheckResult } from '../src/shared/bridge/types';
 import type { FieldStore } from '../src/shared/store/fieldStore';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { createTauriHost, type TauriCall, type TauriHost } from './helpers/tauriHost';
 import { marketTicketOf, mountReverseHook } from './helpers/reverseRig';
 import { accountOf, connectedStatusOf, orderCheckOf, positionOf, quoteOf } from './helpers/tradingData';
 
@@ -56,6 +56,11 @@ const CLOSE_PAYLOAD = {
 };
 /** The opposite sell's ticket fields, as both its OrderCheck and its submit carry them. */
 const OPPOSITE_TICKET = marketTicketOf('sell', ACCOUNT, SYMBOL, POSITION.volume, QUOTE.bid);
+/** The calls the reverse makes before the opposite side's OrderCheck answers: the close, then the check request. */
+const CLOSE_THEN_ORDER_CHECK_CALLS: readonly TauriCall[] = [
+  { command: 'close_position', payload: CLOSE_PAYLOAD },
+  { command: 'request_order_check', payload: { ...OPPOSITE_TICKET, draftVersion: 0 } },
+];
 
 /** The status line the reverse leaves when the close filled but the opposite side never opened. */
 function oppositeOpenFailure(reason: string): string {
@@ -131,8 +136,7 @@ test('an OrderCheck that answers for this order submits the opposite sell once',
   const run = await runAnsweredReverse({ event: 'order-check-result', payload: ACCEPTED_CHECK });
 
   expect(run.host.calls).toStrictEqual([
-    { command: 'close_position', payload: CLOSE_PAYLOAD },
-    { command: 'request_order_check', payload: { ...OPPOSITE_TICKET, draftVersion: 0 } },
+    ...CLOSE_THEN_ORDER_CHECK_CALLS,
     { command: 'submit_order', payload: { ...OPPOSITE_TICKET, draftId: ACCEPTED_CHECK.draftId } },
   ]);
   expect(run.store.getState().closeCancelStatus).toBeUndefined();
@@ -153,10 +157,7 @@ for (const foreign of FOREIGN_REPLIES) {
       payload: { ...ACCEPTED_CHECK, ...foreign.reply },
     });
 
-    expect(run.host.calls).toStrictEqual([
-      { command: 'close_position', payload: CLOSE_PAYLOAD },
-      { command: 'request_order_check', payload: { ...OPPOSITE_TICKET, draftVersion: 0 } },
-    ]);
+    expect(run.host.calls).toStrictEqual(CLOSE_THEN_ORDER_CHECK_CALLS);
     expect(run.store.getState().closeCancelStatus).toStrictEqual({
       kind: 'error',
       text: oppositeOpenFailure('the order check did not answer in time'),

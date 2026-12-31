@@ -144,6 +144,14 @@ async function settledFrameWidth(page: Page): Promise<number> {
   return last;
 }
 
+/** Opens the trade drawer from the topbar toggle, returning the toggle and the chart-frame width it started from. */
+async function openDrawerFromTopbar(page: Page): Promise<{ toggle: Locator; closedWidth: number }> {
+  const closedWidth = (await page.locator('.chart-frame').boundingBox())!.width;
+  const toggle = page.getByLabel('Toggle trade panel');
+  await toggle.click();
+  return { toggle, closedWidth };
+}
+
 test.describe('drawer regression (fullscreen chart layout)', () => {
   // Fixed-width icon column on the left edge; permanent chrome, like the topbar.
   const TOOL_RAIL_PX = 52;
@@ -183,9 +191,7 @@ test.describe('drawer regression (fullscreen chart layout)', () => {
   test('opening the drawer shows the panel and narrows the chart frame', async ({ page }) => {
     // The toggle lives in the topbar, so the page needs a chart behind the stub, not the setup screen.
     const { pageErrors, consoleErrors } = await gotoWithStub(page);
-    const closedWidth = (await page.locator('.chart-frame').boundingBox())!.width;
-    const toggle = page.getByLabel('Toggle trade panel');
-    await toggle.click();
+    const { toggle, closedWidth } = await openDrawerFromTopbar(page);
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     // The dashboard reserves the drawer's space off the panel's own open class.
     await expect(page.locator('main.dashboard')).toHaveCSS('padding-right', OPEN_DASHBOARD_PADDING);
@@ -200,9 +206,7 @@ test.describe('drawer regression (fullscreen chart layout)', () => {
 
   test('closing the drawer hides the panel and restores the full-width chart frame', async ({ page }) => {
     const { pageErrors, consoleErrors } = await gotoWithStub(page);
-    const closedWidth = (await page.locator('.chart-frame').boundingBox())!.width;
-    const toggle = page.getByLabel('Toggle trade panel');
-    await toggle.click();
+    const { toggle, closedWidth } = await openDrawerFromTopbar(page);
     await expect(page.locator('aside.trade-panel')).toBeVisible();
     await settledFrameWidth(page);
     await toggle.click();

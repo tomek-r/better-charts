@@ -1,3 +1,5 @@
+// Every module states its own imports, so this block is a deliberately independent copy.
+// jscpd:ignore-start
 import type { RenderBar } from '../chart/engine/bars/renderBar';
 import type { IndicatorFrame } from '../chart/engine/indicators/indicatorFrame';
 import { sourceValue } from '../chart/engine/indicators/indicatorSource';
@@ -16,6 +18,7 @@ import {
   PLOT_STYLE,
   WINDOW_DEFAULTS,
 } from './movingAverageDefaults';
+// jscpd:ignore-end
 
 /**
  * An indicator drawing one moving average of its source. SMA and EMA differ only in the average they

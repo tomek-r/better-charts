@@ -29,17 +29,16 @@ import {
 import { timePriceOf, type GeometricAnchor, type TimePriceAnchor } from '../src/features/tools/geometry/anchorPoint';
 import { PointDrawingTool, type GeometricDrawingContext } from '../src/features/tools/geometry/pointDrawingTool';
 import { readLineStyle } from '../src/features/tools/geometry/lineSettingsSchemas';
-import { MS_PER_SECOND } from '../src/shared/time/units';
-import { createBarToolSession, paneSeriesOf } from './helpers/barToolSession';
+import { barTimeMs, createBarToolSession, seriesOf, type BarPrices } from './helpers/barToolSession';
 import type { BodyDragStartSeam, PlacementStartSeam } from './helpers/drawingToolSeams';
 import { createPreviewToolHost, expectEachPluginBuildsItsTool } from './helpers/fakeToolHost';
 import {
   PANE_HEIGHT_PX,
+  PANE_PRICE_AXIS,
   SLOT_WIDTH_PX,
+  paneY,
   recordingCanvas,
-  type PaneBar,
   type PanePriceAxis,
-  type PaneSeries,
   type RecordedPaint,
 } from './helpers/positionPane';
 
@@ -49,24 +48,6 @@ import {
  * and the preview the drawing is committed as. Pure Node, no browser: every check drives the tool, its
  * paint or its pure geometry.
  */
-
-/** The pane's price mapping: prices span the pane's height, so a price sits that many pixels above its bottom. */
-const PANE_PRICE_AXIS: PanePriceAxis = {
-  priceToY: (price: number) => PANE_HEIGHT_PX - price,
-  yToPrice: (y: number) => PANE_HEIGHT_PX - y,
-};
-
-/** The first bar's instant and the bar length of the checks' series. */
-const FIRST_BAR_SECONDS = 1_700_000_000;
-const BAR_SECONDS = 60;
-
-/** The prices of one bar of the checks' series. */
-interface BarPrices {
-  readonly open: number;
-  readonly high: number;
-  readonly low: number;
-  readonly close: number;
-}
 
 /**
  * The bars of the checks' series: six bars whose ranges are 2, 3, 4, 5, 6 and 4 price units, so their
@@ -113,6 +94,10 @@ const CANDLE_SETTINGS = {
 
 /** How far in price a body drag of the checks moves a feed, with no slot asked for. */
 const DRAG_PRICE_SHIFT = 4;
+
+/** The slot and the price the checks' body drag starts on, before it shifts the price by `DRAG_PRICE_SHIFT`. */
+const DRAG_START_SLOT = 2;
+const DRAG_START_PRICE = 12;
 
 const TEST_DRAWING_ID = 'ghost-feed-1';
 
@@ -161,32 +146,9 @@ interface PaneCoordinates {
   readonly y: number;
 }
 
-/** The instant the bar at a slot of the checks' series prints at, in whole milliseconds. */
-function barTimeMs(slot: number): number {
-  return (FIRST_BAR_SECONDS + slot * BAR_SECONDS) * MS_PER_SECOND;
-}
-
-/** Where a price sits on the checks' pane. */
-function paneY(price: number): number {
-  return PANE_PRICE_AXIS.priceToY(price);
-}
-
 /** The pane point of a slot of the checks' series at a price. */
 function pointAt(slot: number, price: number): PaneCoordinates {
   return { x: SLOT_WIDTH_PX * slot, y: paneY(price) };
-}
-
-/** One bar of the checks' series at a slot. */
-function barAt(slot: number, prices: BarPrices): PaneBar {
-  return { time: FIRST_BAR_SECONDS + slot * BAR_SECONDS, volume: 1, ...prices };
-}
-
-/** A series of the given bars, a bar length apart from the first bar's instant. */
-function seriesOf(prices: readonly BarPrices[]): PaneSeries {
-  return paneSeriesOf(
-    prices.map((barPrices, slot) => barAt(slot, barPrices)),
-    BAR_SECONDS,
-  );
 }
 
 /** One anchor of a feed on a slot of the checks' series, at a price. */
@@ -243,6 +205,12 @@ function dragFeed(tool: PointDrawingTool, from: PaneCoordinates, to: PaneCoordin
   expect(tool.pointerMove(to.x, to.y)).toBe(true);
 }
 
+/** Drags the feed's body up by the checks' price shift on its own slot, asking for no slot at all. */
+function dragFeedByPriceShift(tool: PointDrawingTool): void {
+  const from = pointAt(DRAG_START_SLOT, DRAG_START_PRICE);
+  dragFeed(tool, from, pointAt(DRAG_START_SLOT, DRAG_START_PRICE + DRAG_PRICE_SHIFT));
+}
+
 /** The tool's one placed drawing, failing loudly while the tool holds another number of them. */
 function onlyEntryOf(tool: PointDrawingTool) {
   const entries = tool.drawings.entries();
@@ -280,6 +248,11 @@ function paneDrawTarget(recorded: ReturnType<typeof recordingCanvas>): ChartDraw
  */
 function paintedContentOf(paint: RecordedPaint) {
   return { paths: paint.paths, shapes: paint.shapes, texts: paint.texts, boxes: paint.boxes };
+}
+
+/** Asserts the tool's one drawing paints the same content as a paint the checks took before. */
+function expectSamePaintAsBefore(tool: PointDrawingTool, host: ChartToolHost, before: RecordedPaint): void {
+  expect(paintedContentOf(paintOfTool(tool, host))).toEqual(paintedContentOf(before));
 }
 
 /** The ys of the candle bodies a paint filled, in the order it painted them. */
@@ -498,14 +471,14 @@ test('a repaint, a move and a cancelled move keep the same candles', () => {
   placeFeed(tool, [1, 3]);
   const before = paintOfTool(tool, host);
   expect(before.shapes.length).toBeGreaterThan(0);
-  expect(paintedContentOf(paintOfTool(tool, host))).toEqual(paintedContentOf(before));
+  expectSamePaintAsBefore(tool, host, before);
 
   // A move of no slot and a few prices raises every candle with its line and leaves none behind.
-  dragFeed(tool, pointAt(2, 12), pointAt(2, 12 + DRAG_PRICE_SHIFT));
+  dragFeedByPriceShift(tool);
   tool.cancelGesture();
-  expect(paintedContentOf(paintOfTool(tool, host))).toEqual(paintedContentOf(before));
+  expectSamePaintAsBefore(tool, host, before);
 
-  dragFeed(tool, pointAt(2, 12), pointAt(2, 12 + DRAG_PRICE_SHIFT));
+  dragFeedByPriceShift(tool);
   expect(tool.pointerUp('released')).toBe(true);
   const moved = paintOfTool(tool, host);
   expect(moved.shapes).toHaveLength(before.shapes.length);

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { eurusdQuote, pushEvent, STUB_NOW } from './helpers/tauriStub';
 import { gotoRiskBandStub } from './helpers/riskBandStub';
 import { openTradePanel } from './helpers/panel';
@@ -16,13 +16,22 @@ async function openRiskTicket(page: Page) {
   await page.getByLabel('Stop loss enabled').check();
   await page.getByLabel('Swap Stop loss input to price').click();
 }
-const stopLoss = async (page: Page) => Number(await page.getByLabel('Stop loss price').inputValue());
+
+// 125 USD balance x 5% = 6.25 USD of risk, the band the stop edges come from.
+const RISK_PERCENT = '5';
+
+async function openRiskTicketOnSide(page: Page, sideTab: Locator) {
+  await openRiskTicket(page);
+  await sideTab.click();
+  await page.getByLabel('Risk percent', { exact: true }).fill(RISK_PERCENT);
+}
+
+const stopLossInput = (page: Page) => page.getByLabel('Stop loss price');
+const stopLoss = async (page: Page) => Number(await stopLossInput(page).inputValue());
 
 test('a typed SELL stop below the entry snaps to the Min SL edge above the ask on blur', async ({ page }) => {
-  await openRiskTicket(page);
-  await sellSide(page).click();
-  await page.getByLabel('Risk percent', { exact: true }).fill('5');
-  const input = page.getByLabel('Stop loss price');
+  await openRiskTicketOnSide(page, sellSide(page));
+  const input = stopLossInput(page);
   await input.fill('1.0840');
   // Mid-edit the typed text is left alone.
   await expect(input).toHaveValue('1.0840');
@@ -31,10 +40,8 @@ test('a typed SELL stop below the entry snaps to the Min SL edge above the ask o
 });
 
 test('Enter commits a too-close BUY stop to the Min SL edge, a too-far one to the Max SL edge', async ({ page }) => {
-  await openRiskTicket(page);
-  await buySide(page).click();
-  await page.getByLabel('Risk percent', { exact: true }).fill('5');
-  const input = page.getByLabel('Stop loss price');
+  await openRiskTicketOnSide(page, buySide(page));
+  const input = stopLossInput(page);
   await input.fill('1.0845');
   await input.press('Enter');
   await expect(input).toHaveValue('1.08439');
@@ -44,10 +51,8 @@ test('Enter commits a too-close BUY stop to the Min SL edge, a too-far one to th
 });
 
 test('a stop inside the band is left alone by quote ticks that keep it inside', async ({ page }) => {
-  await openRiskTicket(page);
-  await buySide(page).click();
-  await page.getByLabel('Risk percent', { exact: true }).fill('5');
-  const input = page.getByLabel('Stop loss price');
+  await openRiskTicketOnSide(page, buySide(page));
+  const input = stopLossInput(page);
   await input.fill('1.0841');
   await input.blur();
   await expect(input).toHaveValue('1.0841');
@@ -63,32 +68,26 @@ test('units mode has no band: a wrong-side stop is not snapped', async ({ page }
   await buySide(page).click();
   await page.getByLabel('Stop loss enabled').check();
   await page.getByLabel('Swap Stop loss input to price').click();
-  const input = page.getByLabel('Stop loss price');
+  const input = stopLossInput(page);
   await input.fill('1.0870');
   await input.blur();
   await expect(input).toHaveValue('1.0870');
 });
 
 test('a staged SELL draft is seeded with a stop above the ask', async ({ page }) => {
-  await openRiskTicket(page);
-  await sellSide(page).click();
-  await page.getByLabel('Risk percent', { exact: true }).fill('5');
+  await openRiskTicketOnSide(page, sellSide(page));
   await expect.poll(() => stopLoss(page)).toBeGreaterThan(1.0852);
 });
 
 test('switching from a BUY draft to SELL re-seeds the stop above the ask', async ({ page }) => {
-  await openRiskTicket(page);
-  await buySide(page).click();
-  await page.getByLabel('Risk percent', { exact: true }).fill('5');
+  await openRiskTicketOnSide(page, buySide(page));
   await expect.poll(() => stopLoss(page)).toBeLessThan(1.0844);
   await sellSide(page).click();
   await expect.poll(() => stopLoss(page)).toBeGreaterThan(1.0852);
 });
 
 test('a SELL stop switched off while the market rises is not stale when switched back on', async ({ page }) => {
-  await openRiskTicket(page);
-  await sellSide(page).click();
-  await page.getByLabel('Risk percent', { exact: true }).fill('5');
+  await openRiskTicketOnSide(page, sellSide(page));
   await expect.poll(() => stopLoss(page)).toBeGreaterThan(1.0852);
   await page.getByLabel('Stop loss enabled').uncheck();
   await pushEvent(page, 'quote-update', eurusdQuote(STUB_NOW + 1000, '1.0900', '1.0904'));
@@ -98,9 +97,7 @@ test('a SELL stop switched off while the market rises is not stale when switched
 });
 
 test('a SELL stop stays above the ask through quote ticks and a spread change', async ({ page }) => {
-  await openRiskTicket(page);
-  await sellSide(page).click();
-  await page.getByLabel('Risk percent', { exact: true }).fill('5');
+  await openRiskTicketOnSide(page, sellSide(page));
   await expect.poll(() => stopLoss(page)).toBeGreaterThan(1.0852);
   for (const [bid, ask] of [
     ['1.0849', '1.0856'],

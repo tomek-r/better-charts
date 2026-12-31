@@ -7,7 +7,12 @@ import { useExecutionPortfolio } from '../src/features/execution/ExecutionProvid
 import { setOneClickTrading } from '../src/features/execution/oneClickTrading';
 import type { OpenPosition } from '../src/shared/bridge/types';
 import { closePositionCall, executionAccountOf, portfolioOnExecutionAccount } from './helpers/executionFixtures';
-import { renderPartialCloseHost, stubScrollIntoView, type PartialCloseRig } from './helpers/partialCloseHost';
+import {
+  expectFormPinnedTo,
+  renderPartialCloseHost,
+  stubScrollIntoView,
+  type PartialCloseRig,
+} from './helpers/partialCloseHost';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
 import { positionOf } from './helpers/tradingData';
 
@@ -182,8 +187,7 @@ test('Custom volume… swaps the presets for the custom-volume form of the same 
   expect(customVolumeForm().className).toBe('partial-popover');
   expect(screen.getByText('Close part of EURUSD BUY')).toBeDefined();
   expect(screen.queryByRole('menu')).toBeNull();
-  expect(rig.port()?.isFullCloseBlocked(POSITION_ID)).toBe(true);
-  expect(rig.port()?.isFullCloseBlocked(NEIGHBOUR_ID)).toBe(false);
+  expectFormPinnedTo(rig, POSITION_ID, NEIGHBOUR_ID);
 });
 
 test('the chip reopening the menu leaves an open custom-volume form untouched', () => {

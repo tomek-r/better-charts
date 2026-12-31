@@ -11,10 +11,17 @@ import {
   type GannFanLayout,
   type GannFanSettings,
 } from '../src/features/tools/gann/gannFanPlugin';
-import { clipRayToRect, type FibFanAnchorPoints } from '../src/features/tools/fibonacci/fibFanGeometry';
+import type { FibFanAnchorPoints } from '../src/features/tools/fibonacci/fibFanGeometry';
 import { pointInPolygon, type PanePoint } from '../src/features/tools/geometry/lineGeometry';
 import { withOpacityPercent } from '../src/shared/theme/hexColor';
-import { dragAnchorTo, hitsAt, placeDrawing, type PlacedDrawing, type StoredSettings } from './helpers/toolPreview';
+import {
+  dragAnchorTo,
+  expectDrawnRays,
+  hitsAt,
+  placeDrawing,
+  type PlacedDrawing,
+  type StoredSettings,
+} from './helpers/toolPreview';
 
 /**
  * The Gann fan: the point each ratio's ray passes through with B on every side of A, the nine rays the
@@ -184,19 +191,11 @@ test('the 1/8, 1/1 and 4/1 rays pass through the point their ratio marks on the 
 
 test('a fan draws nine rays out of A, one per ratio, each in its colour and out to the pane edge', () => {
   const layout = defaultLayout();
-  expect(layout.rays).toHaveLength(DEFAULT_RAYS.length);
+  expectDrawnRays(layout.rays, DEFAULT_RAYS, FAN_ANCHORS.pointA, PANE);
   DEFAULT_RAYS.forEach((expected, index) => {
     const ray = layout.rays[index];
-    expect(ray.origin).toEqual(FAN_ANCHORS.pointA);
-    expect(ray.color).toBe(expected.color);
-    expect(ray.stroke).toEqual({ width: 2, style: 'solid' });
     expect(ray.through.x).toBeCloseTo(expected.through.x, 6);
     expect(ray.through.y).toBeCloseTo(expected.through.y, 6);
-    const segment = clipRayToRect(ray.origin, ray.through, PANE);
-    expect(segment?.x1).toBeCloseTo(FAN_ANCHORS.pointA.x);
-    expect(segment?.y1).toBeCloseTo(FAN_ANCHORS.pointA.y);
-    expect(segment?.x2).toBeCloseTo(expected.end.x, 3);
-    expect(segment?.y2).toBeCloseTo(expected.end.y, 3);
   });
 });
 

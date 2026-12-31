@@ -9,6 +9,8 @@ import type { useOrderTicketBrokerActions } from '../src/features/order-ticket/s
 import type { ExecutionQueueView, RiskSide } from '../src/shared/bridge/types';
 import {
   createBrokerActionsWorld,
+  IDLE_LOCKED_QUEUE_VIEW,
+  IDLE_OPEN_QUEUE_VIEW,
   renderBrokerActionsHook,
   seedOpenTestMarket,
   settleAction,
@@ -24,12 +26,6 @@ const ELIGIBLE_DRAFT: Partial<OrderTicketDraftStore> = {
   orderVolume: '0.10',
   stagedOnChart: true,
 };
-
-/** The queue view of an idle broker: no work pending and the owner's dispatch gate open. */
-const OPEN_QUEUE: ExecutionQueueView = { pending: 0, inFlight: null, dispatchEnabled: true };
-
-/** The same idle broker with the dispatch gate switched off. */
-const LOCKED_QUEUE: ExecutionQueueView = { pending: 0, inFlight: null, dispatchEnabled: false };
 
 const IN_FLIGHT_STATUS: DispatchStatus = {
   kind: 'error',
@@ -116,7 +112,7 @@ const GATE_CASES: readonly GateCase[] = [
   },
   {
     name: 'one-click start with dispatch switched off reports the dispatch gate and arms nothing',
-    queue: LOCKED_QUEUE,
+    queue: IDLE_LOCKED_QUEUE_VIEW,
     trigger: (rig) => rig.actions.startOneClickOrder(),
     status: DISPATCH_DISABLED_STATUS,
     armed: undefined,
@@ -124,7 +120,7 @@ const GATE_CASES: readonly GateCase[] = [
   },
   {
     name: 'one-click start on an idle open queue arms the next generation and requests the check',
-    queue: OPEN_QUEUE,
+    queue: IDLE_OPEN_QUEUE_VIEW,
     trigger: (rig) => rig.actions.startOneClickOrder(),
     status: undefined,
     armed: { generation: 1, side: 'buy' },

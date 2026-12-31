@@ -14,12 +14,15 @@ import { layoutOf } from './helpers/chartLayoutFixtures';
 import { layoutMenu, openLayoutMenu, syncSwitch } from './helpers/chartLayoutMenuPage';
 import {
   createdChartId,
+  EURUSD_M5,
+  GBPUSD_M15,
   GROUP_ID,
   minimalChart,
   recordingBackend,
   settleSends,
   testChartSession,
   TWO_PANE_LAYOUT_ID,
+  USDJPY_H1,
 } from './helpers/openChartsWindow';
 import { answerSymbolSearch, chooseSearchResult, openSymbolSearch } from './helpers/panel';
 import { savedGroupOf, savedSelections } from './helpers/savedChartGroups';
@@ -31,10 +34,6 @@ const THREE_PANE_LAYOUT_ID = 'columns-1-1-1';
 /** The account the fixtures' sessions know, and the key their selections are saved under. */
 const ACCOUNT = { accountLogin: '1001', brokerServer: 'Broker-Demo' };
 const ACCOUNT_KEY = '1001@Broker-Demo';
-/** The selections the fixture charts show. */
-const EURUSD_M5: ChartSelection = { symbol: 'EURUSD', timeframe: 'M5' };
-const GBPUSD_M15: ChartSelection = { symbol: 'GBPUSD', timeframe: 'M15' };
-const USDJPY_H1: ChartSelection = { symbol: 'USDJPY', timeframe: 'H1' };
 /** The selections the two column group's charts show, the fixture most of the specs start from. */
 const TWO_COLUMN_SELECTIONS = [EURUSD_M5, GBPUSD_M15];
 /** The switches of a group that syncs nothing yet, and the switches the specs turn on. */

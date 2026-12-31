@@ -12,8 +12,14 @@ function barsAt(times: readonly number[]): RenderBar[] {
   return times.map((time) => ({ time, open: 1, close: 2, high: 2, low: 1, volume: 0 }));
 }
 
+/** The crosshair of the stub chart, which a test moves by hand. */
+interface CrosshairStub {
+  chart: IChartApi;
+  hover(time: Time | undefined): void;
+}
+
 /** A chart whose crosshair the test moves by hand, so the hovered bar is read without a browser. */
-function crosshairStub(): { chart: IChartApi; hover(time: Time | undefined): void } {
+function crosshairStub(): CrosshairStub {
   let subscribed: ((param: MouseEventParams<Time>) => void) | null = null;
   const chart = {
     subscribeCrosshairMove: (listener: (param: MouseEventParams<Time>) => void) => {
@@ -29,9 +35,14 @@ function crosshairStub(): { chart: IChartApi; hover(time: Time | undefined): voi
   };
 }
 
-test('the hovered bar is the bar at the pointer time, or the last bar while no bar has it', () => {
+/** A hovered bar over the three known bars, and the stub that moves its crosshair. */
+function stubbedHoveredBar(): { hovered: HoveredBar; stub: CrosshairStub } {
   const stub = crosshairStub();
-  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+  return { hovered: new HoveredBar(stub.chart, () => barsAt(BAR_TIMES)), stub };
+}
+
+test('the hovered bar is the bar at the pointer time, or the last bar while no bar has it', () => {
+  const { hovered, stub } = stubbedHoveredBar();
 
   expect(hovered.index()).toBe(BAR_TIMES.length - 1);
 
@@ -65,8 +76,7 @@ test('the hovered bar keeps reading the same bar once older bars arrive under a 
 });
 
 test('the hovered bar tells its listeners only when the pointer reaches another time', () => {
-  const stub = crosshairStub();
-  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+  const { hovered, stub } = stubbedHoveredBar();
   const heard: number[] = [];
   const stopHearing = hovered.subscribe(() => heard.push(hovered.index()));
 
@@ -80,8 +90,7 @@ test('the hovered bar tells its listeners only when the pointer reaches another 
 });
 
 test('a text time from the chart reads as no bar, and repeating it tells nobody', () => {
-  const stub = crosshairStub();
-  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+  const { hovered, stub } = stubbedHoveredBar();
   let heard = 0;
   hovered.subscribe(() => {
     heard += 1;
@@ -96,8 +105,7 @@ test('a text time from the chart reads as no bar, and repeating it tells nobody'
 });
 
 test('a destroyed hovered bar stops hearing the crosshair', () => {
-  const stub = crosshairStub();
-  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+  const { hovered, stub } = stubbedHoveredBar();
 
   hovered.destroy();
   stub.hover(BAR_TIMES[0]);
@@ -106,8 +114,7 @@ test('a destroyed hovered bar stops hearing the crosshair', () => {
 });
 
 test('a synced time between two bars reads the earlier bar', () => {
-  const stub = crosshairStub();
-  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+  const { hovered } = stubbedHoveredBar();
 
   hovered.showSyncedTime(BAR_TIMES[1]! + 500);
 
@@ -115,8 +122,7 @@ test('a synced time between two bars reads the earlier bar', () => {
 });
 
 test('a synced time before the first bar and a cleared synced time read the last bar', () => {
-  const stub = crosshairStub();
-  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+  const { hovered } = stubbedHoveredBar();
 
   hovered.showSyncedTime(BAR_TIMES[0]!);
   expect(hovered.index()).toBe(0);
@@ -129,8 +135,7 @@ test('a synced time before the first bar and a cleared synced time read the last
 });
 
 test('the own pointer bar wins over a synced time', () => {
-  const stub = crosshairStub();
-  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+  const { hovered, stub } = stubbedHoveredBar();
 
   hovered.showSyncedTime(BAR_TIMES[0]!);
   stub.hover(BAR_TIMES[1]!);
@@ -139,8 +144,7 @@ test('the own pointer bar wins over a synced time', () => {
 });
 
 test('a synced time tells the listeners only when the bar changes', () => {
-  const stub = crosshairStub();
-  const hovered = new HoveredBar(stub.chart, () => barsAt(BAR_TIMES));
+  const { hovered } = stubbedHoveredBar();
   const heard: number[] = [];
   hovered.subscribe(() => heard.push(hovered.index()));
 

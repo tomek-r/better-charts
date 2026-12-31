@@ -45,9 +45,8 @@ import {
   type FibLevelSettings,
 } from '../fibonacci/fibLevels';
 import { fibToolPluginOf } from '../fibonacci/fibToolPlugin';
-import { LINE_ICON_FRAME } from '../lines/lineSettings';
 import { gannBoxAngles, gannBoxLevelLinesOf, gannBoxPriceBands, gannBoxTimeBands } from './gannBoxGeometry';
-import { GANN_RAIL_GROUP, GannIconAnchors } from './gannFanPlugin';
+import { GANN_RAIL_GROUP, gannGlyphOf } from './gannFanPlugin';
 import { gannBoxSnappedAnchor } from './gannProportions';
 
 /**
@@ -360,18 +359,12 @@ const shiftGannBoxPlacementAnchor: NonNullable<GeometricToolSpec['shiftPlacement
 };
 
 /** The rail glyph: the box of two anchors with a level line each way and the diagonal between its corners. */
-const GANN_BOX_ICON: ChartToolIconSpec = {
-  node: (
-    <>
-      <path d="M4 4 L21 4 L21 21 L4 21 Z" />
-      <path d="M4 12 L21 12" />
-      <path d="M12 4 L12 21" />
-      <path d="M4 21 L21 4" />
-      <GannIconAnchors start={{ x: 4, y: 21 }} end={{ x: 21, y: 4 }} />
-    </>
-  ),
-  ...LINE_ICON_FRAME,
-};
+const GANN_BOX_ICON: ChartToolIconSpec = gannGlyphOf([
+  'M4 4 L21 4 L21 21 L4 21 Z',
+  'M4 12 L21 12',
+  'M12 4 L12 21',
+  'M4 21 L21 4',
+]);
 
 /** The geometric drawing spec of the box: its rules, paint, hit test, Shift placement rule and handles. */
 const GANN_BOX_SPEC: GeometricToolSpec = {

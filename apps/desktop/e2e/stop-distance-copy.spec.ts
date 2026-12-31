@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { pushEvent, stubInvocations } from './helpers/tauriStub';
 import { gotoRiskBandStub } from './helpers/riskBandStub';
-import { openTradePanel } from './helpers/panel';
+import { chooseTicketSizing, openTradePanel } from './helpers/panel';
 
 // Owner decision: the stop-distance rule still blocks the order, but it no longer prints
 // "stop_loss too close: distance … required >= …" on the ticket or as an error toast.
@@ -28,9 +28,7 @@ test('a too-close stop in Units mode keeps Start creating order disabled without
 test('the broker stop-distance rejection raises no toast while other sizing errors still do', async ({ page }) => {
   await gotoRiskBandStub(page);
   await openTradePanel(page);
-  await page.locator('section.order-ticket .ticket-quote-side.buy').click();
-  await page.locator('.ticket-menu-trigger').click();
-  await page.getByRole('menuitemradio', { name: 'Risk, % equity' }).click();
+  await chooseTicketSizing(page, 'Risk, % equity');
   await page.getByLabel('Risk percent', { exact: true }).fill('5');
   await expect
     .poll(async () => (await stubInvocations(page)).filter((entry) => entry.cmd === 'request_risk_preview').length)

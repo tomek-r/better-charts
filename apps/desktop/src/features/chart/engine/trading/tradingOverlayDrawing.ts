@@ -3,6 +3,7 @@ import { drawSeparatedText, separatedTextWidth } from '../../../../shared/canvas
 import type { RenderViewport } from '../surface/overlayRenderer';
 import type { RiskSide } from '../../../../shared/bridge/types';
 import type { TradingAlignment } from './tradingDisplayOptions';
+import type { TradingLabelHit } from './labels/tradingLabelTypes';
 
 export interface TradingHitRect {
   x: number;
@@ -15,6 +16,26 @@ export interface TradingHitCircle {
   x: number;
   y: number;
   r: number;
+}
+
+/** Pane geometry in chart-host CSS pixels. */
+export interface TradingChartRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Pane geometry, price inverse transform and label queue of one paint — the geometry the host pointer handlers
+ * hit-test against. `bindViewportHit` fills the geometry once the viewport can be drawn.
+ */
+export interface TradingViewportHit {
+  labels?: TradingLabelHit[];
+  chartRect?: TradingChartRect;
+  /** Viewport px → price inverse transform from the last paint (UNCLAMPED, like the library's yToPrice —
+   *  a drag may extrapolate past the range). */
+  toPrice?: (y: number) => number;
 }
 
 /** The trading overlay's colours: the entry side reads blue for a buy (the palette's own buy blue) and red
@@ -432,13 +453,24 @@ export function floatingExitY(entryY: number, kind: 'sl' | 'tp', side: RiskSide)
 }
 
 /**
+ * Starts a paint pass clipped to the pane, with the text state every trading row assumes: the chart leaves
+ * `textAlign` wherever its own label pass ended, and a handle drawn before any chip used to inherit 'center'
+ * — which shoved the ⋮⋮ grip half out of its box.
+ */
+export function beginPanePaint(ctx: CanvasRenderingContext2D, chartRect: TradingChartRect): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(chartRect.x, chartRect.y, chartRect.width, chartRect.height);
+  ctx.clip();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+}
+
+/**
  * Records the pane geometry the host pointer handlers hit-test against.
  * Returns false (recording nothing) when the viewport cannot be drawn.
  */
-export function bindViewportHit(
-  hit: { chartRect?: { x: number; y: number; width: number; height: number }; toPrice?: (y: number) => number },
-  viewport: RenderViewport,
-): boolean {
+export function bindViewportHit(hit: TradingViewportHit, viewport: RenderViewport): boolean {
   const { x, y, width, height } = viewport.chartRect;
   const { min, max } = viewport.priceRange;
   if (width <= 0 || height <= 0 || !(max > min)) {
@@ -452,7 +484,7 @@ export function bindViewportHit(
 /** Translucent risk zone between the entry row and an exit level; skipped when far off-pane. */
 export function fillRiskZone(
   ctx: CanvasRenderingContext2D,
-  chartRect: { x: number; y: number; width: number; height: number },
+  chartRect: TradingChartRect,
   entryY: number,
   levelY: number,
   color: string,

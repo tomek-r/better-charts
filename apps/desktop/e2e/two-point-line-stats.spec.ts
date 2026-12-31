@@ -32,6 +32,7 @@ import {
   anchorAt,
   FIRST_POINT,
   inputOf,
+  resolvedSavedTrendLineSettings,
   SECOND_POINT,
   settingsOf,
   STATS_TOOLS,
@@ -388,10 +389,8 @@ test('every two-point line tool declares no setting key twice', () => {
 });
 
 test('a drawing saved before the Stats options existed resolves to them off, with the position right', () => {
-  const values = resolveSettingValues(trendlinePlugin, { extendLeft: true, text: 'Breakout' });
+  const values = resolvedSavedTrendLineSettings();
 
-  expect(values.extendLeft).toBe(true);
-  expect(values.text).toBe('Breakout');
   for (const [id, defaultValue] of Object.entries(SELECTED_ONLY_STATS)) {
     expect(values[id]).toBe(defaultValue);
   }

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { gotoWithStub, pushEvent, STUB_NOW } from './helpers/tauriStub';
+import { expectNoErrors, gotoWithStub, pushEvent, STUB_NOW } from './helpers/tauriStub';
 import type { Candle } from '../src/shared/bridge/types';
 
 /**
@@ -111,11 +111,6 @@ async function openChart(page: Page): Promise<{ pageErrors: string[]; consoleErr
   return collected;
 }
 
-function expectQuiet(collected: { pageErrors: string[]; consoleErrors: string[] }): void {
-  expect(collected.pageErrors).toEqual([]);
-  expect(collected.consoleErrors).toEqual([]);
-}
-
 function plotPress(frame: ChartFrame, paneHeight: number): PointerAt {
   return { x: frame.x + frame.width * 0.45, y: frame.y + paneHeight * 0.35 };
 }
@@ -160,7 +155,7 @@ test('a chart opens with auto scale on and A pressed', async ({ page }) => {
   const autoButton = page.getByRole('button', { name: AUTO_SCALE_BUTTON });
   await expect(autoButton).toBeVisible();
   await expect(autoButton).toHaveAttribute('aria-pressed', 'true');
-  expectQuiet(collected);
+  expectNoErrors(collected);
 });
 
 test('a vertical drag turns auto scale off and the prices follow the pointer', async ({ page }) => {
@@ -176,7 +171,7 @@ test('a vertical drag turns auto scale off and the prices follow the pointer', a
   expect(after.to - after.from).toBeCloseTo(before.to - before.from, 6);
   const yAfter = await priceY(page, fixedPrice);
   expect(Math.abs(yAfter - yBefore - DRAG_SHIFT_PX)).toBeLessThanOrEqual(PIXEL_TOLERANCE_PX);
-  expectQuiet(collected);
+  expectNoErrors(collected);
 });
 
 test('a drag to the left with a few pixels of vertical movement keeps auto scale on', async ({ page }) => {
@@ -187,7 +182,7 @@ test('a drag to the left with a few pixels of vertical movement keeps auto scale
   expect((await scaleSnapshot(page)).autoScale).toBe(true);
   await revealPriceScaleRow(page);
   await expect(page.getByRole('button', { name: AUTO_SCALE_BUTTON })).toHaveAttribute('aria-pressed', 'true');
-  expectQuiet(collected);
+  expectNoErrors(collected);
 });
 
 test('A turns auto scale back on after a vertical drag and fits the data again', async ({ page }) => {
@@ -202,7 +197,7 @@ test('A turns auto scale back on after a vertical drag and fits the data again',
   await expect.poll(async () => (await scaleSnapshot(page)).autoScale).toBe(true);
   await expect.poll(async () => rangeOf(await scaleSnapshot(page)).from).toBeCloseTo(fitted.from, 6);
   await expect.poll(async () => rangeOf(await scaleSnapshot(page)).to).toBeCloseTo(fitted.to, 6);
-  expectQuiet(collected);
+  expectNoErrors(collected);
 });
 
 test('a live bar with a higher high widens the range while auto scale is on', async ({ page }) => {
@@ -224,5 +219,5 @@ test('a live bar with a higher high widens the range while auto scale is on', as
   expect(after.to).toBeCloseTo(RAISED_HIGH, 6);
   expect(after.from).toBeLessThanOrEqual(before.from + 1e-6);
   expect(after.to - after.from).toBeGreaterThan(before.to - before.from);
-  expectQuiet(collected);
+  expectNoErrors(collected);
 });

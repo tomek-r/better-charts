@@ -6,7 +6,7 @@ import { orderEntryPrice } from '../src/features/order-ticket/pricing/orderEntry
 import { orderVolumeIssue } from '../src/features/order-ticket/sizing/volumeRules';
 import type { QuoteSnapshot } from '../src/shared/bridge/types';
 import { riskRewardRatio } from '../src/shared/trading/riskReward';
-import { fillExitPrice, openTradePanel } from './helpers/panel';
+import { chooseLimitOrder, fillExitPrice, openOrderTicket, openTradePanel, stageLimitOrder } from './helpers/panel';
 import { chooseOption, escapeOpenList, expectOptionLabels } from './helpers/select';
 import {
   brokerSymbolFixture,
@@ -41,10 +41,8 @@ const eurusd = brokerSymbolFixture('EURUSD', 'Euro / US Dollar', { stopsLevel: 1
 
 async function openTicket(page: Parameters<typeof gotoWithStub>[0]) {
   const collected = await gotoWithStub(page, { symbolInfo: eurusd });
-  await openTradePanel(page);
-  const ticket = page.locator('section.order-ticket');
+  const ticket = await openOrderTicket(page);
   await expect(ticket.getByLabel('Take profit enabled')).toBeVisible();
-  await expect(ticket.locator('.ticket-tick-value')).toBeVisible();
   return { collected, ticket };
 }
 
@@ -145,9 +143,7 @@ test('Buy Limit accepts a TP between its entry and the live ask and sends the dr
   page,
 }) => {
   const { collected, ticket } = await openTicket(page);
-  await ticket.locator('.ticket-quote-side.buy').click();
-  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
-  await page.getByLabel('Order price').fill('1.08000');
+  await stageLimitOrder(page, 'buy', '1.08000');
   await fillExitPrice(page, 'Take profit', '1.08200');
 
   expect(await sendOrderCheck(page, ticket)).toMatchObject({
@@ -195,9 +191,7 @@ test('Buy Stop Limit uses its resting price for risk sizing and TP ticks, then c
 
 test('Sell Limit accepts the mirrored TP above the live bid', async ({ page }) => {
   const { collected, ticket } = await openTicket(page);
-  await ticket.locator('.ticket-quote-side.sell').click();
-  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
-  await page.getByLabel('Order price').fill('1.09000');
+  await stageLimitOrder(page, 'sell', '1.09000');
   await fillExitPrice(page, 'Take profit', '1.08800');
 
   expect(await sendOrderCheck(page, ticket)).toMatchObject({
@@ -224,14 +218,11 @@ test('rendered risk freshness rejects an old preview and accepts the current ver
     symbolInfo: eurusd,
     responses: { request_risk_preview: null },
   });
-  await openTradePanel(page);
-  const ticket = page.locator('section.order-ticket');
-  await expect(ticket.locator('.ticket-tick-value')).toBeVisible();
-  await ticket.locator('.ticket-quote-side.buy').click();
+  const ticket = await openOrderTicket(page);
   // A market draft is exempt from preview freshness at the check stage (it
   // follows every quote tick), so this case has to be a pending order for the
   // gate below to be the thing under test.
-  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
+  await chooseLimitOrder(ticket, 'buy');
   await ticket.locator('.ticket-menu-trigger').click();
   await ticket.getByRole('menuitemradio', { name: 'Risk, USD' }).click();
   await page.getByLabel('Order price').fill('1.08000');
@@ -269,9 +260,7 @@ test('rendered risk freshness rejects an old preview and accepts the current ver
 
 test('no-SL draft edits advance the rendered freshness token without requesting a preview', async ({ page }) => {
   const { collected, ticket } = await openTicket(page);
-  await ticket.locator('.ticket-quote-side.buy').click();
-  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
-  await page.getByLabel('Order price').fill('1.08000');
+  await stageLimitOrder(page, 'buy', '1.08000');
   await ticket.locator('.ticket-cta').click();
   await expect(ticket.getByRole('button', { name: 'Send order', exact: true })).toBeEnabled();
   const first = (await latestInvoke(page, 'request_order_check'))!;
@@ -343,9 +332,7 @@ test('market quote changes update stop validation and the review gate', async ({
 
 test('review action reads the latest draft fields after editing', async ({ page }) => {
   const { ticket } = await openTicket(page);
-  await ticket.locator('.ticket-quote-side.buy').click();
-  await ticket.getByRole('button', { name: 'Limit', exact: true }).click();
-  await page.getByLabel('Order price').fill('1.08000');
+  await stageLimitOrder(page, 'buy', '1.08000');
   await page.getByLabel('Units', { exact: true }).fill('0.25');
   await ticket.getByRole('button', { name: 'Extra settings' }).click();
   await chooseOption(ticket.getByRole('button', { name: 'Time in force', exact: true }), 'Day');
@@ -387,9 +374,7 @@ test('Time in force reads at 11px, closed and open', async ({ page }) => {
 /** Starts the review of a Buy draft whose OrderCheck request the stub rejects with `reason`; returns the alerts. */
 async function startReviewWithRejectedOrderCheck(page: Page, reason: string) {
   await gotoWithStub(page, { symbolInfo: eurusd, failures: { request_order_check: reason } });
-  await openTradePanel(page);
-  const ticket = page.locator('section.order-ticket');
-  await expect(ticket.locator('.ticket-tick-value')).toBeVisible();
+  const ticket = await openOrderTicket(page);
   await ticket.locator('.ticket-quote-side.buy').click();
   const cta = ticket.locator('.ticket-cta');
   await expect(cta).toBeEnabled();

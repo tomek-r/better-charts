@@ -174,6 +174,15 @@ function sessionCells(...figures: readonly (number | null | undefined)[]): (Sess
 /** The two bars day 3 opens with, which the day-start test and the clamping test both read. */
 const DAY_THREE_OPENING_BARS: readonly FixtureBar[] = [minuteBar(3, 0, 600, 500), minuteBar(3, 60, 700, 500)];
 
+/**
+ * The bar day 2 opens with, which is what makes day 3 known to start whole, then the two bars day 3 opens with,
+ * which the session sum tests read as the start of the day.
+ */
+const EARLIER_DAY_THEN_DAY_THREE_OPENING_BARS: readonly FixtureBar[] = [
+  minuteBar(2, 0, 600, 400),
+  ...DAY_THREE_OPENING_BARS,
+];
+
 test('every row of one bar is written from its own sides', () => {
   // The busiest row is the lowest, so the POC sits at the middle of the half from 10 up to 10.5.
   const heaviestBar = footprint([ladderRow(0, traded(600), traded(200)), ladderRow(1, traded(100), traded(300))], 0);
@@ -248,14 +257,7 @@ test('a bar without a footprint has no cells and makes the next change a dash', 
 });
 
 test('the session sum adds the bars of the day and starts afresh on the next day', () => {
-  const bars = [
-    // The earlier day is what makes the day after it known to start whole.
-    minuteBar(2, 0, 600, 400),
-    minuteBar(3, 0, 600, 500),
-    minuteBar(3, 60, 700, 500),
-    minuteBar(3, 120, 300, 700),
-    minuteBar(4, 0, 500, 450),
-  ];
+  const bars = [...EARLIER_DAY_THEN_DAY_THREE_OPENING_BARS, minuteBar(3, 120, 300, 700), minuteBar(4, 0, 500, 450)];
 
   expect(sessionTexts(bars, { from: 1, to: 4 })).toEqual(sessionCells(100, 300, -100, 50));
 });
@@ -277,12 +279,7 @@ test('a bar without a footprint breaks the session sum until the next day starts
 });
 
 test('a span that starts mid-day still sums the day from its first bar', () => {
-  const bars = [
-    minuteBar(2, 0, 600, 400),
-    minuteBar(3, 0, 600, 500),
-    minuteBar(3, 60, 700, 500),
-    minuteBar(3, 120, 500, 600),
-  ];
+  const bars = [...EARLIER_DAY_THEN_DAY_THREE_OPENING_BARS, minuteBar(3, 120, 500, 600)];
 
   expect(sessionTexts(bars, { from: 2, to: 3 })).toEqual(sessionCells(300, 200));
 });

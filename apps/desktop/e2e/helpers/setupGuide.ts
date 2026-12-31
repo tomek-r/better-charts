@@ -127,6 +127,15 @@ export async function expectGuideOnStep(
   }
 }
 
+/**
+ * Asserts the guide offers the MT5 installation named by the folder it lives in, and can move on
+ * to the Install step with it.
+ */
+export async function expectInstallationOffered(guide: Locator, folderNote: string): Promise<void> {
+  await expect(guide.locator('.setup-guide-install-target')).toHaveText(folderNote);
+  await expect(guide.getByRole('button', { name: 'Next' })).toBeEnabled();
+}
+
 /** React reveals the lazily loaded guide after a short timer, which a paused page clock only fires when advanced. */
 export const LAZY_GUIDE_REVEAL_MS = 500;
 

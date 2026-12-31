@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { Profiler } from 'react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import { OrderTicketExits } from '../src/features/order-ticket/exits/OrderTicketExits';
 import type { OrderTicketDraftStore } from '../src/features/order-ticket/draft/orderTicketStores';
 import type { AccountSnapshot } from '../src/shared/bridge/types';
-import { createTauriHost, type TauriHost } from './helpers/tauriHost';
+import { registerPerCaseTauriHost } from './helpers/tauriHost';
 import { arrangeExitsScene, QUOTE, RICHER_PREVIEW, type ExitsScene, type ExitsStores } from './helpers/exitsScene';
 import { createTicketTree } from './helpers/ticketTree';
 import { accountOf, quoteOf } from './helpers/tradingData';
@@ -19,17 +19,8 @@ interface ExitsRig extends ExitsStores {
   readonly commits: { count: number };
 }
 
-/** The host each case runs against; the panel asks nothing of it, so any command would reject loudly. */
-let host: TauriHost;
-
-beforeEach(() => {
-  host = createTauriHost();
-});
-
-afterEach(() => {
-  cleanup();
-  host.restore();
-});
+/** Each case runs against a host of its own; the panel asks nothing of it, so any command rejects loudly. */
+registerPerCaseTauriHost();
 
 /** Mounts the exits panel in the ticket the app mounts it in, counting every commit the panel makes. */
 function renderPanel(): ExitsRig {
