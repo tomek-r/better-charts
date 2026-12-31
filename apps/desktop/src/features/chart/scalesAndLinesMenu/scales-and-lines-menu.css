@@ -31,7 +31,9 @@
   transform: rotate(-90deg);
 }
 
-/* A submenu of the menu: its own surface, hung beside its row by ScalesAndLinesSubmenu, which sets its place. */
+/* A submenu of the menu: its own surface, hung beside its row from the panel that holds the menu by
+   ScalesAndLinesSubmenu, which sets its place. Capped to the panel's height, so a submenu taller than a very
+   short chart scrolls instead of being cut off. */
 .ticket-menu.scales-and-lines-menu-submenu {
   position: absolute;
   z-index: 1;
@@ -39,6 +41,7 @@
   right: auto;
   left: 0;
   min-width: 200px;
+  max-height: 100%;
 }
 
 .scales-and-lines-menu-submenu .ticket-menu-item {
