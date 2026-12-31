@@ -7,29 +7,23 @@ import {
   joinText,
   pairText,
   percentText,
-  pipSizeOf,
-  pipsText,
   priceChangeText,
+  ticksText,
 } from '../src/features/tools/lines/lineStats';
 
 /**
- * The measures the info line's card reads from a two-point line, checked on their own: the pip size of a
- * quote, and the price, percent, pip, distance, angle and duration texts the card's rows show. Pure Node, no
- * browser.
+ * The measures the info line's card reads from a two-point line, checked on their own: the price, percent,
+ * tick, distance, angle and duration texts the card's rows show. Pure Node, no browser.
  */
 
 /** Two pane points 40 px apart across and 100 px down: 108 px apart, at −68.20°. */
 const P1 = { x: 20, y: 100 };
 const P2 = { x: 60, y: 200 };
 
-test.describe('pipSizeOf', () => {
-  test('a pip is ten price steps on a 3- or 5-decimal quote, and one step on every other', () => {
-    expect(pipSizeOf(5)).toBeCloseTo(0.0001, 12);
-    expect(pipSizeOf(3)).toBeCloseTo(0.01, 12);
-    expect(pipSizeOf(2)).toBeCloseTo(0.01, 12);
-    expect(pipSizeOf(1)).toBeCloseTo(0.1, 12);
-  });
-});
+/** The tick size a five-decimal quote provides, and the tick sizes of a two-decimal and a quarter-tick symbol. */
+const FIVE_DECIMAL_TICK = 0.00001;
+const TWO_DECIMAL_TICK = 0.01;
+const QUARTER_TICK = 0.25;
 
 test.describe('priceChangeText', () => {
   test('the change reads in the decimals the quote has, with the typographic minus when it falls', () => {
@@ -53,16 +47,25 @@ test.describe('percentText', () => {
   });
 });
 
-test.describe('pipsText', () => {
-  test('a ten-step pip shows its tenth, and a one-step pip counts whole', () => {
-    expect(pipsText(0.0025, 5)).toBe('25.0 pips');
-    expect(pipsText(-0.0025, 5)).toBe('\u221225.0 pips');
-    expect(pipsText(0.125, 3)).toBe('12.5 pips');
-    expect(pipsText(0.5, 2)).toBe('50 pips');
+test.describe('ticksText', () => {
+  test('a change counts in whole ticks of the size the symbol names', () => {
+    expect(ticksText(0.0025, FIVE_DECIMAL_TICK)).toBe('250 ticks');
+    expect(ticksText(-0.0025, FIVE_DECIMAL_TICK)).toBe('\u2212250 ticks');
+    expect(ticksText(-245.67, TWO_DECIMAL_TICK)).toBe('\u221224567 ticks');
+    expect(ticksText(1.5, QUARTER_TICK)).toBe('6 ticks');
+  });
+
+  test('positive and negative half ticks round to the same magnitude', () => {
+    expect(ticksText(2.5 * QUARTER_TICK, QUARTER_TICK)).toBe('3 ticks');
+    expect(ticksText(-2.5 * QUARTER_TICK, QUARTER_TICK)).toBe('\u22123 ticks');
+  });
+
+  test('a change too small to fill a tick reads as zero without a minus', () => {
+    expect(ticksText(-0.004, TWO_DECIMAL_TICK)).toBe('0 ticks');
   });
 
   test('a change the pane cannot measure has no text at all', () => {
-    expect(pipsText(Number.NaN, 5)).toBe('');
+    expect(ticksText(Number.NaN, FIVE_DECIMAL_TICK)).toBe('');
   });
 });
 

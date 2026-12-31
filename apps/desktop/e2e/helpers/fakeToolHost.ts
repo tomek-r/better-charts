@@ -122,7 +122,7 @@ export function createPreviewToolHost(): ChartToolHost {
     returnToDefaultTool: () => undefined,
     drawingPlaced: () => undefined,
     drawingsChanged: () => undefined,
-    // A chart that has not received a quote yet, so a measure in pips writes nothing.
+    // A chart that has not received a quote yet, so a measure in ticks writes nothing.
     currentMarket: { symbol: () => undefined, quote: () => undefined },
     // Shift is let go: a spec that holds it spreads this host with its own `isShiftHeld`.
     isShiftHeld: () => false,

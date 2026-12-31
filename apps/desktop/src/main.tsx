@@ -2,9 +2,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppWorkspaceView } from './features/app-workspace/AppWorkspaceView';
 import { SideDrawerProvider } from './features/side-drawers/SideDrawerProvider';
+import { loadAppFont } from './shared/theme/appFont';
 import { initAppTheme } from './shared/theme/appTheme';
 import { offersTextEditing } from './shared/ui/textEditing/textEditingTarget';
 import { ErrorNotificationsProvider } from './shared/ui/notification/ErrorNotifications';
+import '@fontsource-variable/inter/index.css';
 import 'virtual:palette.css';
 import './styles.css';
 
@@ -31,6 +33,8 @@ if (import.meta.env.DEV) {
 }
 
 initAppTheme();
+
+await loadAppFont(document.fonts);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -12,8 +12,8 @@ import {
   STATS_DATE_TIME_RANGE_INPUT_ID,
   STATS_DISTANCE_INPUT_ID,
   STATS_PERCENT_RANGE_INPUT_ID,
-  STATS_PIPS_RANGE_INPUT_ID,
   STATS_PRICE_RANGE_INPUT_ID,
+  STATS_TICKS_RANGE_INPUT_ID,
   type StatsPosition,
 } from './lineSettings';
 import { pairText } from './lineStats';
@@ -31,7 +31,7 @@ import { pairText } from './lineStats';
 export const STATS_MEASURE_SWITCHES: LineMeasureSwitches = {
   priceRange: STATS_PRICE_RANGE_INPUT_ID,
   percentRange: STATS_PERCENT_RANGE_INPUT_ID,
-  pipsRange: STATS_PIPS_RANGE_INPUT_ID,
+  ticksRange: STATS_TICKS_RANGE_INPUT_ID,
   barsRange: STATS_BARS_RANGE_INPUT_ID,
   dateTimeRange: STATS_DATE_TIME_RANGE_INPUT_ID,
   distance: STATS_DISTANCE_INPUT_ID,

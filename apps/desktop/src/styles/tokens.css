@@ -12,7 +12,9 @@
 }
 
 :root {
+  /* Bundled with the app, so that text looks the same on systems without Inter. */
   font-family:
+    'Inter Variable',
     Inter,
     ui-sans-serif,
     system-ui,

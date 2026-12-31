@@ -70,7 +70,7 @@ async function recordedTickValueTexts(page: Page): Promise<string[]> {
   return page.evaluate(() => (window as unknown as TickValueTexts).__tickValueTexts__ ?? []);
 }
 
-/** Live quotes walking bid and ask one pip per step, as an active market delivers them. */
+/** Live quotes walking bid and ask one price step at a time, as an active market delivers them. */
 async function pushQuoteBurst(page: Page): Promise<void> {
   for (let step = 1; step <= QUOTE_COUNT; step += 1) {
     const bid = (QUOTE_BID + step * QUOTE_STEP).toFixed(4);

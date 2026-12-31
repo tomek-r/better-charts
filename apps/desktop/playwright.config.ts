@@ -14,7 +14,7 @@ const E2E_BUNDLE_PORT = portFromEnv('E2E_BUNDLE_PORT', 1421);
 const E2E_BUNDLE_URL = `http://localhost:${E2E_BUNDLE_PORT}`;
 const E2E_BUNDLE_DIR = '.e2e-bundle';
 const E2E_BUNDLE_COMMAND =
-  `pnpm exec vite build --mode development --minify false --outDir ${E2E_BUNDLE_DIR} --emptyOutDir && ` +
+  `pnpm exec vite build --mode development --outDir ${E2E_BUNDLE_DIR} --emptyOutDir && ` +
   `pnpm exec vite preview --outDir ${E2E_BUNDLE_DIR} --port ${E2E_BUNDLE_PORT} --strictPort`;
 
 /**
@@ -45,8 +45,9 @@ export default defineConfig({
   ],
   webServer: [
     // Rebuilt on every run (<1s with React Compiler skipped via E2E_BUNDLE=1), so it is never stale;
-    // NODE_ENV development keeps the dev test hooks and React's development build, and no minifying keeps
-    // CSS values as written.
+    // NODE_ENV development keeps the dev test hooks and React's development build. The JavaScript is
+    // minified, which makes every page load cheaper; vite.config.ts keeps the CSS unminified so CSS values
+    // stay as written.
     {
       command: E2E_BUNDLE_COMMAND,
       url: E2E_BUNDLE_URL,
