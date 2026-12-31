@@ -50,7 +50,7 @@
   "devDependencies": {
     "@babel/core": "7.29.7",
     "@eslint/css": "2.0.1",
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.66.1",
     "@rolldown/plugin-babel": "0.3.2",
     "@stryker-mutator/core": "10.3.0",
     "@stryker-mutator/vitest-runner": "10.3.0",

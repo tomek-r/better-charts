@@ -24,6 +24,7 @@ import {
   savedBarsLabel,
   savedEntry,
   shownBars,
+  waitForLiveChart,
 } from './helpers/savedBarsPage';
 import { stubInvocations } from './helpers/tauriStub';
 
@@ -154,6 +155,7 @@ for (const invalid of INVALID_STORED_BARS) {
     const liveBars = await shownBars(page);
     await editSavedBars(page, EURUSD_CHART_ID, invalid.change);
     await page.reload();
+    await waitForLiveChart(page);
     await expect.poll(() => shownBars(page)).toEqual(liveBars);
     expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).savedLabelSeen === true)).toBe(
       false,

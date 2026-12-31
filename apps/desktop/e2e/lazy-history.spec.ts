@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { waitForAnimationFrames } from './helpers/rangeChart';
 import {
   gotoWithStub,
   holdIdleCallbacks,
@@ -10,6 +11,8 @@ import {
 /** A window wide enough that the default view shows no space before it. */
 const WINDOW_BARS = 400;
 const PAGE_BARS = 5;
+/** Frames a queued view needs to be drawn: the library applies it at its next paint. */
+const REANCHOR_PAINT_FRAMES = 2;
 
 // These specs drive the scroll-triggered path with exact page counts. The idle
 // prefetch (covered in initial-history.spec.ts) would add a page of its own, so
@@ -99,6 +102,17 @@ async function gotoPaged(
   });
 }
 
+/**
+ * Reveals the space before the oldest bar and waits for the page it takes. The
+ * library draws the re-anchored view at its next paint, so a scroll issued
+ * before that frame is lost.
+ */
+async function revealSpaceAndTakePage(page: Page, pageBars: number): Promise<void> {
+  await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 8 }));
+  await expect.poll(async () => (await data(page)).length).toBe(WINDOW_BARS + pageBars);
+  await waitForAnimationFrames(page, REANCHOR_PAINT_FRAMES);
+}
+
 test('revealing space before the oldest bar prepends a page and keeps the view anchored', async ({ page }) => {
   await gotoPaged(page, { pages: 2, pageBars: PAGE_BARS });
   await ready(page);
@@ -107,8 +121,7 @@ test('revealing space before the oldest bar prepends a page and keeps the view a
   const oldest = before[0].time;
 
   // A negative logical index exposes empty space left of the data: the trigger.
-  await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 8 }));
-  await expect.poll(async () => (await data(page)).length).toBe(WINDOW_BARS + PAGE_BARS);
+  await revealSpaceAndTakePage(page, PAGE_BARS);
 
   const after = await data(page);
   // The page asked for bars strictly older than the oldest bar it held.
@@ -138,8 +151,7 @@ test('paging stops when the broker reports the end of history', async ({ page })
   await gotoPaged(page, { pages: 1, pageBars: PAGE_BARS });
   await ready(page);
 
-  await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 8 }));
-  await expect.poll(async () => (await data(page)).length).toBe(WINDOW_BARS + PAGE_BARS);
+  await revealSpaceAndTakePage(page, PAGE_BARS);
   const oldest = (await data(page))[0].time;
 
   // A second reveal asks again; this time the broker answers short, so nothing
@@ -161,8 +173,7 @@ test('switching timeframe after paging keeps candles on screen', async ({ page }
 
   // Page once, then park the view 40% deep into the longer series, which the 1m
   // window (five hours, ending an hour ago) cannot reach.
-  await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 8 }));
-  await expect.poll(async () => (await data(page)).length).toBe(WINDOW_BARS + 400);
+  await revealSpaceAndTakePage(page, 400);
   await page.evaluate(() => window.__chartTest?.scrollToRange({ from: 359, to: 479 }));
 
   // The pane must show candles rather than inherit a logical index that means a
@@ -181,8 +192,7 @@ test('switching timeframe keeps the view where it was left, not at the right edg
   await gotoPaged(page, { pages: 1, pageBars: 400, m1: windowCandles(400, 1.2, 12) });
   await ready(page);
 
-  await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 8 }));
-  await expect.poll(async () => (await data(page)).length).toBe(WINDOW_BARS + 400);
+  await revealSpaceAndTakePage(page, 400);
   // Park the right edge 120 bars before the newest candle, far enough from the
   // 1m series' start that the new pane needs no older bars of its own.
   await page.evaluate(() => window.__chartTest?.scrollToRange({ from: 559, to: 679 }));
@@ -210,8 +220,7 @@ test('switching timeframe from a deep position keeps the view instead of sliding
 
   // Page once, then sit at the oldest bars: the second request is answered with
   // no bars, which is how the client learns this is the end of history.
-  await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 8 }));
-  await expect.poll(async () => (await data(page)).length).toBe(WINDOW_BARS + 400);
+  await revealSpaceAndTakePage(page, 400);
   await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -50, to: 70 }));
   await expect.poll(async () => (await pages(page)).length).toBe(2);
 
@@ -221,6 +230,7 @@ test('switching timeframe from a deep position keeps the view instead of sliding
   // from where the view was left.
   await page.getByRole('button', { name: '1m', exact: true }).click();
   await expect.poll(async () => (await data(page)).some((bar) => bar.open === 1.2)).toBe(true);
+  await waitForAnimationFrames(page, REANCHOR_PAINT_FRAMES);
   const landed = await visibleRange(page);
   expect(landed?.to).toBeLessThan(5);
   expect(landed?.from).toBeLessThan(0);
@@ -229,6 +239,7 @@ test('switching timeframe from a deep position keeps the view instead of sliding
   // bars it added: the oldest 1m bars stay where they were put.
   await expect.poll(async () => (await pages(page)).length).toBe(3);
   await expect.poll(async () => await barsOnScreen(page)).toBeGreaterThan(50);
+  await waitForAnimationFrames(page, REANCHOR_PAINT_FRAMES);
   expect((await visibleRange(page))?.to).toBeCloseTo((landed?.to ?? 0) + 400, 0);
 });
 
