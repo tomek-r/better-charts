@@ -129,8 +129,9 @@ fn temporary_path(destination: &Path) -> PathBuf {
 /// file. A folder that does not exist yet is created.
 ///
 /// Shared with `restart`, whose startup ini and preset must never be read
-/// half-written by a terminal that is about to start.
-pub(super) fn write_atomically(destination: &Path, bytes: &[u8]) -> io::Result<()> {
+/// half-written by a terminal that is about to start, and with the tick store's
+/// size limit file.
+pub(crate) fn write_atomically(destination: &Path, bytes: &[u8]) -> io::Result<()> {
     let folder = destination.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "the destination has no folder")
     })?;

@@ -1,4 +1,5 @@
 use std::fs;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +13,7 @@ use super::{
     APPLICATION_ID, INSERT_BLOCK_SQL, MIGRATIONS, REQUEST_ID,
 };
 use crate::tick_store::block::{encode, TickBlockError};
+use crate::tick_store::size_limit::SizeLimit;
 
 const ACCOUNT_KEY: &str = "account-1";
 const OTHER_ACCOUNT_KEY: &str = "account-2";
@@ -29,6 +31,7 @@ fn in_memory_store() -> TickStore {
     TickStore {
         database: SqliteDatabase::in_memory(APPLICATION_ID, MIGRATIONS)
             .expect("create in-memory database"),
+        size_limit: SizeLimit::load(temporary_path().with_extension("json")),
     }
 }
 
@@ -145,6 +148,10 @@ fn temporary_path() -> PathBuf {
         "tick-store-{}-{stamp}-{sequence}.sqlite",
         process::id()
     ))
+}
+
+fn limit_of(bytes: u64) -> NonZeroU64 {
+    NonZeroU64::new(bytes).expect("the limit is above zero")
 }
 
 #[test]
@@ -598,4 +605,164 @@ fn a_range_holds_its_start_and_not_its_end() {
     assert!(within_range(&[tick(1_000), tick(1_999)], (1_000, 2_000)));
     assert!(!within_range(&[tick(999)], (1_000, 2_000)));
     assert!(!within_range(&[tick(2_000)], (1_000, 2_000)));
+}
+
+#[test]
+fn saving_without_a_limit_never_deletes() {
+    let store = in_memory_store();
+    let pages = [
+        page(&[1_000, 2_000], (1_000, 3_000)),
+        page(&[4_000], (4_000, 5_000)),
+        page(&[6_000], (6_000, 7_000)),
+    ];
+    for saved in &pages {
+        save(&store, saved, SETTLED_BEFORE_MS);
+    }
+    for saved in &pages {
+        let answered = answer(&store, (saved.from_ms, saved.to_ms), MAX_TICKS)
+            .expect("every page is kept without a limit");
+        assert_eq!(tick_times(&answered), tick_times(saved));
+    }
+}
+
+#[test]
+fn a_save_over_the_limit_deletes_the_oldest_ticks_of_any_account_and_symbol() {
+    let store = in_memory_store();
+    let mut oldest = page(&[1_000, 2_000], (1_000, 3_000));
+    oldest.symbol = OTHER_SYMBOL.to_owned();
+    let middle = page(&[4_000, 5_000], (4_000, 6_000));
+    let newest = page(&[7_000, 8_000], (7_000, 9_000));
+    let oldest_bytes = bytes_for_account(OTHER_ACCOUNT_KEY, &oldest);
+    let middle_bytes = bytes_for_account(ACCOUNT_KEY, &middle);
+    let newest_bytes = bytes_for_account(ACCOUNT_KEY, &newest);
+    let limit_bytes = oldest_bytes + middle_bytes + newest_bytes - 1;
+    store
+        .set_size_limit(Some(limit_of(limit_bytes)))
+        .expect("set the size limit");
+
+    save_for(&store, OTHER_ACCOUNT_KEY, &oldest);
+    save(&store, &middle, SETTLED_BEFORE_MS);
+    let oldest_request = TickHistoryRequest {
+        symbol: OTHER_SYMBOL.to_owned(),
+        ..request((1_000, 3_000), MAX_TICKS)
+    };
+    assert!(store
+        .answer(OTHER_ACCOUNT_KEY, &oldest_request)
+        .expect("answer the oldest page")
+        .is_some());
+
+    save(&store, &newest, SETTLED_BEFORE_MS);
+
+    assert!(store
+        .answer(OTHER_ACCOUNT_KEY, &oldest_request)
+        .expect("answer the oldest page")
+        .is_none());
+    assert!(answer(&store, (4_000, 6_000), MAX_TICKS).is_some());
+    assert!(answer(&store, (7_000, 9_000), MAX_TICKS).is_some());
+    let remaining_bytes = stored_bytes(&store);
+    assert_eq!(remaining_bytes, middle_bytes + newest_bytes);
+    assert!(remaining_bytes * 10 <= limit_bytes * 9);
+}
+
+#[test]
+fn a_store_at_the_limit_deletes_nothing() {
+    let store = in_memory_store();
+    let saved = page(&[1_000, 2_000], (1_000, 3_000));
+    let saved_bytes = bytes_for_account(ACCOUNT_KEY, &saved);
+    store
+        .set_size_limit(Some(limit_of(saved_bytes)))
+        .expect("set the size limit");
+
+    save(&store, &saved, SETTLED_BEFORE_MS);
+
+    assert_eq!(stored_bytes(&store), saved_bytes);
+    assert!(answer(&store, (1_000, 3_000), MAX_TICKS).is_some());
+}
+
+#[test]
+fn setting_a_limit_below_the_stored_size_deletes_at_once() {
+    let store = in_memory_store();
+    let oldest = page(&[1_000, 2_000], (1_000, 3_000));
+    let middle = page(&[4_000], (4_000, 5_000));
+    let newest = page(&[6_000, 7_000], (6_000, 8_000));
+    save(&store, &oldest, SETTLED_BEFORE_MS);
+    save(&store, &middle, SETTLED_BEFORE_MS);
+    save(&store, &newest, SETTLED_BEFORE_MS);
+    let stored = stored_bytes(&store);
+    let limit_bytes = stored - 1;
+
+    store
+        .set_size_limit(Some(limit_of(limit_bytes)))
+        .expect("set the size limit");
+
+    assert!(answer(&store, (1_000, 3_000), MAX_TICKS).is_none());
+    assert!(answer(&store, (6_000, 8_000), MAX_TICKS).is_some());
+    let remaining_bytes = stored_bytes(&store);
+    assert!(remaining_bytes < stored);
+    assert!(remaining_bytes * 10 <= limit_bytes * 9);
+}
+
+#[test]
+fn removing_the_limit_deletes_nothing() {
+    let store = in_memory_store();
+    let saved = page(&[1_000, 2_000], (1_000, 3_000));
+    let saved_bytes = bytes_for_account(ACCOUNT_KEY, &saved);
+    store
+        .set_size_limit(Some(limit_of(saved_bytes)))
+        .expect("set the size limit");
+    save(&store, &saved, SETTLED_BEFORE_MS);
+    let stored = stored_bytes(&store);
+
+    store.set_size_limit(None).expect("remove the size limit");
+
+    assert_eq!(stored_bytes(&store), stored);
+    assert!(answer(&store, (1_000, 3_000), MAX_TICKS).is_some());
+    assert!(store.size_limit().is_none());
+}
+
+#[test]
+fn an_older_page_saved_into_a_full_store_is_itself_deleted() {
+    let store = in_memory_store();
+    let newer = page(&[5_000, 6_000], (5_000, 7_000));
+    let older = page(&[1_000, 2_000], (1_000, 3_000));
+    let newer_bytes = bytes_for_account(ACCOUNT_KEY, &newer);
+    let older_bytes = bytes_for_account(ACCOUNT_KEY, &older);
+    store
+        .set_size_limit(Some(limit_of(newer_bytes + older_bytes - 1)))
+        .expect("set the size limit");
+
+    save(&store, &newer, SETTLED_BEFORE_MS);
+    save(&store, &older, SETTLED_BEFORE_MS);
+
+    assert!(answer(&store, (1_000, 3_000), MAX_TICKS).is_none());
+    assert!(answer(&store, (5_000, 7_000), MAX_TICKS).is_some());
+    assert_eq!(stored_bytes(&store), newer_bytes);
+}
+
+#[test]
+fn size_limit_survives_reopening_a_store_on_disk() {
+    let folder = temporary_path().with_extension("folder");
+    fs::create_dir_all(&folder).expect("create the store folder");
+    let path = folder.join("tick-store.sqlite3");
+    let older = page(&[1_000, 2_000], (1_000, 3_000));
+    let newer = page(&[5_000, 6_000], (5_000, 7_000));
+    let limit_bytes =
+        bytes_for_account(ACCOUNT_KEY, &older) + bytes_for_account(ACCOUNT_KEY, &newer) - 1;
+    let limit = limit_of(limit_bytes);
+    {
+        let store = TickStore::open(&path).expect("open the store");
+        store
+            .set_size_limit(Some(limit))
+            .expect("set the size limit");
+        save(&store, &older, SETTLED_BEFORE_MS);
+    }
+    let reopened = TickStore::open(&path).expect("reopen the store");
+    assert_eq!(reopened.size_limit(), Some(limit));
+
+    save(&reopened, &newer, SETTLED_BEFORE_MS);
+
+    assert!(answer(&reopened, (1_000, 3_000), MAX_TICKS).is_none());
+    assert!(answer(&reopened, (5_000, 7_000), MAX_TICKS).is_some());
+    drop(reopened);
+    fs::remove_dir_all(&folder).expect("remove the store folder");
 }

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { clearBrokerTicks, clearTickStore, loadTickStoreBrokers, type TickStoreBroker } from './appSettingsCommands';
+import { useMounted } from './useMounted';
 
 const READ_FAILURE_MESSAGE = 'Could not read the stored ticks.';
 const CLEAR_FAILURE_MESSAGE = 'Could not clear the stored ticks.';
@@ -19,9 +20,10 @@ type StoredTicks = {
   readonly error: string | undefined;
   readonly clearBroker: (server: string) => void;
   readonly clearAll: () => void;
+  readonly reload: () => void;
 };
 
-function failureMessage(failure: unknown, fallback: string): string {
+export function failureMessage(failure: unknown, fallback: string): string {
   return typeof failure === 'string' && failure.length > 0 ? failure : fallback;
 }
 
@@ -29,20 +31,13 @@ function totalBytesOf(brokers: readonly TickStoreBroker[]): number {
   return brokers.reduce((total, broker) => total + broker.bytes, EMPTY_TICK_STORE_BYTES);
 }
 
-/** Reads the stored ticks of every broker and clears one broker or all of them, reading them again after a clear. */
+/** Reads the stored ticks of every broker, clears one or all of them, and reads them again on clear or reload. */
 export function useStoredTicks(): StoredTicks {
   const [state, setState] = useState<StoredTicksState>({ phase: 'reading' });
   const [clearing, setClearing] = useState<ClearingTarget | null>(null);
   const [error, setError] = useState<string>();
   const [readAttempt, setReadAttempt] = useState(0);
-  const mounted = useRef(true);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
 
   useEffect(() => {
     let current = true;
@@ -68,6 +63,11 @@ export function useStoredTicks(): StoredTicks {
 
   const totalBytes = state.phase === 'ready' ? totalBytesOf(state.brokers) : EMPTY_TICK_STORE_BYTES;
 
+  function reload(): void {
+    setState({ phase: 'reading' });
+    setReadAttempt((attempt) => attempt + 1);
+  }
+
   async function clearThenReload(target: ClearingTarget, command: () => Promise<void>): Promise<void> {
     setClearing(target);
     setError(undefined);
@@ -76,8 +76,7 @@ export function useStoredTicks(): StoredTicks {
       if (!mounted.current) {
         return;
       }
-      setState({ phase: 'reading' });
-      setReadAttempt((attempt) => attempt + 1);
+      reload();
     } catch (failure) {
       if (mounted.current) {
         setError(failureMessage(failure, CLEAR_FAILURE_MESSAGE));
@@ -103,5 +102,5 @@ export function useStoredTicks(): StoredTicks {
     void clearThenReload({ kind: 'all' }, clearTickStore);
   }
 
-  return { state, totalBytes, clearing, error, clearBroker, clearAll };
+  return { state, totalBytes, clearing, error, clearBroker, clearAll, reload };
 }

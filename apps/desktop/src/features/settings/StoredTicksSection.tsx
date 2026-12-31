@@ -3,6 +3,7 @@ import { ErrorNotification } from '../../shared/ui/notification/ErrorNotificatio
 import type { TickStoreBroker } from './appSettingsCommands';
 import { formatByteSize } from './formatByteSize';
 import { StoredTicksBrokerList } from './StoredTicksBrokerList';
+import { StoredTicksLimitField } from './StoredTicksLimitField';
 import { EMPTY_TICK_STORE_BYTES, useStoredTicks, type StoredTicksState } from './useStoredTicks';
 
 const NO_BROKERS: readonly TickStoreBroker[] = [];
@@ -19,7 +20,7 @@ function sizeLine(state: StoredTicksState, totalBytes: number): string {
 
 /** App Settings -> MT5 setup: the disk space stored ticks take per broker, with buttons that clear them. */
 export function StoredTicksSection() {
-  const { state, totalBytes, clearing, error, clearBroker, clearAll } = useStoredTicks();
+  const { state, totalBytes, clearing, error, clearBroker, clearAll, reload } = useStoredTicks();
   const clearAllButton = useRef<HTMLButtonElement>(null);
   const focusedBroker = useRef<string | null>(null);
 
@@ -70,6 +71,7 @@ export function StoredTicksSection() {
         Ticks of past days are kept on this device, so charts built from ticks open without downloading them again. A
         broker lists all of its accounts together. Clearing deletes no chart, drawing or setting.
       </p>
+      <StoredTicksLimitField onApplied={reload} />
       {error && <ErrorNotification message={error} />}
     </>
   );

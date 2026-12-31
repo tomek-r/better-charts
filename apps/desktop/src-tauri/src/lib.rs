@@ -66,7 +66,10 @@ use mt5_install::commands::{
 use std::time::Duration;
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, Runtime, WebviewWindow};
-use tick_store::{clear_broker_ticks, clear_tick_store, get_tick_store_brokers, TickStoreState};
+use tick_store::{
+    clear_broker_ticks, clear_tick_store, get_tick_store_brokers, get_tick_store_limit,
+    set_tick_store_limit, TickStoreState,
+};
 
 /// Label of the window declared in `tauri.conf.json`; the config creates it hidden.
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -241,6 +244,8 @@ pub fn run() {
             get_tick_store_brokers,
             clear_tick_store,
             clear_broker_ticks,
+            get_tick_store_limit,
+            set_tick_store_limit,
             load_chart_settings,
             save_chart_setting_overrides,
             set_chart_footprint,
