@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppWorkspaceView } from './features/app-workspace/AppWorkspaceView';
 import { SideDrawerProvider } from './features/side-drawers/SideDrawerProvider';
+import { loadAppFont } from './shared/theme/appFont';
 import { initAppTheme } from './shared/theme/appTheme';
 import { offersTextEditing } from './shared/ui/textEditing/textEditingTarget';
 import { ErrorNotificationsProvider } from './shared/ui/notification/ErrorNotifications';
@@ -33,9 +34,7 @@ if (import.meta.env.DEV) {
 
 initAppTheme();
 
-// Text drawn in a substitute font would shift the layout once the bundled one arrives, so the app waits for it.
-// A font that cannot be loaded must not keep the app closed: it then draws with the next font of the list.
-await document.fonts.load('1em "Inter Variable"').catch(() => undefined);
+await loadAppFont(document.fonts);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
