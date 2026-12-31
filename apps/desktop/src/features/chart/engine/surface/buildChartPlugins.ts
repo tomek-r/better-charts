@@ -13,6 +13,17 @@ export interface ChartOverlayState {
   priceLines: PriceLinesState;
 }
 
+/**
+ * A painted hit area finds its prices through the chart's own viewport, so a workspace that keeps the
+ * overlay state of a closed tab would keep the whole destroyed chart alive; an empty hit is the state
+ * the workspace starts with.
+ */
+export function releaseHitAreas(state: ChartOverlayState): void {
+  state.positions.hit = {};
+  state.staged.hit = {};
+  state.priceLines.hit = {};
+}
+
 /** Final labels pass: both trading overlays queue rows, then this plugin
  * spaces and paints them together. Price lines and risk zones stay put. */
 function createTradingLabelsOverlay(state: TradingLabelLayoutState): OverlayRenderer {

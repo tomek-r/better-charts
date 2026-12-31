@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { useShallow } from 'zustand/react/shallow';
 import type { AccountSnapshot } from '../../shared/bridge/types';
 import { useEventCallback } from '../../shared/identity/useEventCallback';
 import { accountEnvironment, environmentLabel } from '../account-badge/accountEnvironment';
 import { useBridgeSessionStores } from '../bridge/BridgeSessionProvider';
-import { useBridgeAccount, useBridgeAccountSelector, useBridgeConnectionSelector } from '../bridge/bridgeSelectors';
+import {
+  useBridgeAccount,
+  useBridgeAccountIdentity,
+  useBridgeConnectionSelector,
+  type AccountIdentity,
+} from '../bridge/bridgeSelectors';
 import { useAllLiveCharts } from '../open-charts/OpenChartsProvider';
 import { clearChartAccountLeftovers, useResetOrderTicket } from '../order-ticket/lifecycle/useResetOrderTicket';
 import { AccountSwitchDialog } from './AccountSwitchDialog';
-
-type AccountIdentity = Pick<AccountSnapshot, 'accountLogin' | 'brokerServer'>;
 
 /**
  * A switch is a different login or server than the last account this app run
@@ -52,11 +54,7 @@ function LiveAccountSwitchDialog({ message, onDismiss }: { message: string; onDi
  * to the same account is silent.
  */
 export function AccountSwitchGuard() {
-  const accountIdentity = useBridgeAccountSelector(
-    useShallow((account) =>
-      account ? { accountLogin: account.accountLogin, brokerServer: account.brokerServer } : undefined,
-    ),
-  );
+  const accountIdentity = useBridgeAccountIdentity();
   const { account: accountStore } = useBridgeSessionStores();
   const charts = useAllLiveCharts();
   const resetTradingTicket = useResetOrderTicket();

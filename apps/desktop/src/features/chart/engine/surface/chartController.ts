@@ -2,7 +2,7 @@ import type { IChartApi, ISeriesApi } from 'lightweight-charts';
 import type { BridgeState, Candle, QuoteSnapshot } from '../../../../shared/bridge/types';
 import type { RenderBar } from '../bars/renderBar';
 import type { TimeModel } from '../bars/timeModel';
-import type { ChartOverlayState } from './buildChartPlugins';
+import { releaseHitAreas, type ChartOverlayState } from './buildChartPlugins';
 import type { RenderViewport } from './overlayRenderer';
 import { createChartSurface } from './chartSurface';
 import { ChartPointer } from './chartPointer';
@@ -550,6 +550,7 @@ export class ChartController {
     detachQuoteOverlay(this.quoteOverlay, { priceLines: this.priceLines, priceTags: this.priceTags });
     this.chart.remove();
     this.devTestApiHandle?.remove();
+    releaseHitAreas(this.overlayState);
   }
 
   /** Shows a changed trading display: the price lines take the new width first, then the overlays repaint. */
