@@ -531,7 +531,8 @@ Not implemented: break even.
   retries. A saved chart whose timeframe the terminal does not offer leaves the chart empty with "Your last chart,
   {symbol} {timeframe}, cannot be opened: MetaTrader 5 does not offer this timeframe. Choose a symbol to open a
   chart.", with the search in reach the same way; while the saved chart is retried and no chart is drawn yet, the top
-  bar shows its search button, and only that one. The notice and the "Loading
+  bar shows its search button, and only that one. The symbol search opens above the load screen, so another symbol
+  can be picked while a chart loads. The notice and the "Loading
   market data" message are centered on the window (a
   pointer-transparent fixed layer), not on the chart frame. The message's hint
   names the stage: "Connecting to MetaTrader 5…", "Connected to MetaTrader 5.
