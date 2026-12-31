@@ -82,14 +82,14 @@ test('macOS tab bar drops traffic-light inset in fullscreen and restores it afte
   await page.evaluate(() => {
     window.dispatchEvent(new Event('resize'));
   });
-  await expect(bar).toHaveCSS('padding-left', '6px');
+  await expect(bar).toHaveCSS('padding-left', '0px');
 
   // Simulate macOS exit animation: DOM resize fires while is_fullscreen is still true,
   // then fullscreen clears and tao emits tauri://resize without another DOM resize.
   await page.evaluate(() => {
     window.dispatchEvent(new Event('resize'));
   });
-  await expect(bar).toHaveCSS('padding-left', '6px');
+  await expect(bar).toHaveCSS('padding-left', '0px');
 
   await setStubResponse(page, 'plugin:window|is_fullscreen', false);
   await pushEvent(page, 'tauri://resize', { width: 1280, height: 800 });

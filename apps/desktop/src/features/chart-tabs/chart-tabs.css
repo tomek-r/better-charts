@@ -8,7 +8,7 @@
   gap: 4px;
   /* Exactly the token's height: the strip, both drawers and the tool rail all clear it by the same offset. */
   height: var(--tab-bar-height);
-  padding: 0 6px;
+  padding: 0 6px 0 0;
   background: var(--color-well);
   /* The hairline is a shadow, so it costs no height and the bar stays exactly --tab-bar-height tall. */
   box-shadow: inset 0 -1px 0 var(--color-border);
@@ -70,6 +70,12 @@
   border-color: var(--color-border);
   color: var(--color-text-bright);
   background: var(--color-panel);
+}
+
+/* The first tab starts at the window's edge, which already bounds it. On macOS it follows the traffic lights
+   and keeps its border. */
+.chart-tab-bar:not(.chart-tab-bar-macos) .chart-tab:first-child {
+  border-left-width: 0;
 }
 
 /* What the tab reads as: assistive tech reads no child of a tab, so the close button stands beside this
