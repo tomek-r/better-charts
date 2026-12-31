@@ -12,13 +12,24 @@ export const BID_ASK_DRAWING_MODES = ['lineAndLabel', 'line', 'label', 'hidden']
 
 export type BidAskDrawingMode = (typeof BID_ASK_DRAWING_MODES)[number];
 
+/** The names the four drawings are offered under, wherever a setting or a row offers them. */
+export const BID_ASK_DRAWING_MODE_LABELS: Readonly<Record<BidAskDrawingMode, string>> = {
+  lineAndLabel: 'Line and label',
+  line: 'Line',
+  label: 'Label',
+  hidden: 'Hidden',
+};
+
 /** How the price axis spaces its prices: evenly, or by their logarithm. */
 export const PRICE_SCALE_MODES = ['regular', 'logarithmic'] as const;
 
 export type ChartPriceScaleMode = (typeof PRICE_SCALE_MODES)[number];
 
-/** What the Last Price setting draws of the last traded price beside the quote: MT5 style, always, or never. */
-export const LAST_PRICE_MODES = ['followMt5', 'always', 'hidden'] as const;
+/**
+ * What the Last Price setting draws of the last traded price beside the quote: MT5 style, which draws it
+ * only where MT5 draws it, or one of the four drawings the Bid and ask setting offers.
+ */
+export const LAST_PRICE_MODES = ['followMt5', ...BID_ASK_DRAWING_MODES] as const;
 
 export type LastPriceMode = (typeof LAST_PRICE_MODES)[number];
 
@@ -29,7 +40,7 @@ export interface ChartBidAskAppearance {
   readonly ask: string;
 }
 
-/** The Last Price drawing the price axis offers, and its colour. */
+/** What the Last Price setting draws of the last traded price, and its colour. */
 export interface ChartLastPriceAppearance {
   readonly mode: LastPriceMode;
   readonly color: string;
@@ -88,17 +99,14 @@ export function sameBidAskAppearance(first: ChartBidAskAppearance, second: Chart
 }
 
 /**
- * Whether the price axis draws the last traded price beside the quote: the always and hidden modes
- * decide it themselves, and the MT5 mode draws it only while the candles end on it.
+ * The drawing the last traded price is drawn with: the MT5 mode draws its line and its label together while
+ * the candles end on it and nothing otherwise, and every other mode draws exactly what it names.
  */
-export function drawsLastPrice(mode: LastPriceMode, candlesEndOnLast: boolean): boolean {
-  if (mode === 'always') {
-    return true;
+export function lastPriceDrawing(mode: LastPriceMode, candlesEndOnLast: boolean): BidAskDrawingMode {
+  if (mode === 'followMt5') {
+    return candlesEndOnLast ? 'lineAndLabel' : 'hidden';
   }
-  if (mode === 'hidden') {
-    return false;
-  }
-  return candlesEndOnLast;
+  return mode;
 }
 
 /** Whether the price axis spaces its prices by their logarithm. */
@@ -121,7 +129,8 @@ export interface BidAskDrawingState {
 
 /** What the chart draws of the last traded price right now, as the dev test hook reports it. */
 export interface LastPriceDrawingState {
-  readonly visible: boolean;
+  readonly lineVisible: boolean;
+  readonly labelVisible: boolean;
   readonly color: string;
 }
 

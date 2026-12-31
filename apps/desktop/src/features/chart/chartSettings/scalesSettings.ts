@@ -1,5 +1,6 @@
 import { palette } from '../../../shared/theme/palette';
 import {
+  BID_ASK_DRAWING_MODE_LABELS,
   LAST_PRICE_MODES,
   PRICE_SCALE_MODES,
   SCALE_BUTTON_MODES,
@@ -53,11 +54,22 @@ const PRICE_SCALE_FIELDS: readonly ChartSettingField[] = [SCALE_MODE_BUTTONS_FIE
 
 const TIME_SCALE_FIELDS: readonly ChartSettingField[] = [DAY_OF_WEEK_FIELD, DATE_FORMAT_FIELD, HOUR_FORMAT_FIELD];
 
+/** The names the last price is offered under: MT5's own drawing, then the four drawings Bid and ask offers. */
 const LAST_PRICE_LABELS: Readonly<Record<LastPriceMode, string>> = {
   followMt5: 'Follow MT5',
-  always: 'Always, if the broker sends it',
-  hidden: 'Hidden',
+  ...BID_ASK_DRAWING_MODE_LABELS,
 };
+
+/** The last price modes the colour row is offered for: every mode but the one that draws nothing. */
+const LAST_PRICE_COLOUR_MODES: LastPriceMode[] = LAST_PRICE_MODES.filter((mode) => mode !== 'hidden');
+
+/** The mode an older build stored as 'always', which drew the line and the label together, and what it is now. */
+const RENAMED_LAST_PRICE_VALUES: ReadonlyMap<string, string> = new Map([['always', 'lineAndLabel']]);
+
+const LAST_PRICE_FIELD = settingField('choice', 'lastPrice', 'Last price', 'followMt5', {
+  options: LAST_PRICE_MODES.map((mode) => ({ value: mode, label: LAST_PRICE_LABELS[mode] })),
+  renamedValues: RENAMED_LAST_PRICE_VALUES,
+});
 
 function priceLabelsFields(): readonly ChartSettingField[] {
   // The bid line matches down candles (red) and the ask line matches up candles (teal). The last price
@@ -69,11 +81,9 @@ function priceLabelsFields(): readonly ChartSettingField[] {
       bid: palette.down,
       ask: palette.up,
     }),
-    settingField('choice', 'lastPrice', 'Last price', 'followMt5', {
-      options: LAST_PRICE_MODES.map((mode) => ({ value: mode, label: LAST_PRICE_LABELS[mode] })),
-    }),
+    LAST_PRICE_FIELD,
     settingField('color', 'lastPriceColor', 'Last price colour', palette.textTertiary, {
-      visibleWhen: { key: 'lastPrice', values: ['followMt5', 'always'] },
+      visibleWhen: { key: 'lastPrice', values: LAST_PRICE_COLOUR_MODES },
     }),
   ];
 }
