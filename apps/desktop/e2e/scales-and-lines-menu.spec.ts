@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { bidAskDrawingModeOf, bidAskDrawingsOf } from '../src/features/chart/scalesAndLinesMenu/bidAskDrawingMode';
-import { toggledLastPriceMode } from '../src/features/chart/scalesAndLinesMenu/lastPriceDrawingMode';
+import { lastPriceDrawingsOf, lastPriceModeOf } from '../src/features/chart/scalesAndLinesMenu/lastPriceDrawingMode';
 import { palette } from '../src/shared/theme/palette';
 import { OBJECT_SETTINGS_ICON_PATHS } from '../src/shared/ui/icons/objectSettingsIcon';
 import { RESIZE_HANDLE_SELECTOR, paneSeparatorCenter } from './helpers/chartHost';
@@ -27,7 +27,7 @@ const EURUSD_CHART = chartScopeKey(ACCOUNT_KEY, 'EURUSD');
 const LOGARITHMIC_MODE = 1;
 /** The auto scale's row, whose label is too long to repeat at every lookup. */
 const AUTO_ROW_LABEL = 'Auto (fits data to screen)';
-/** The room the anchored panel keeps between the menu and the chart frame's edges. */
+/** The room an anchored panel keeps between itself and the chart frame's edges. */
 const PANEL_EDGE_MARGIN = 8;
 /** The label of every row of one level: the menu's rows and a submenu's are the level's own children. */
 const ROW_LABELS = ':scope > .scales-and-lines-menu-row > .chart-context-menu-label';
@@ -44,7 +44,7 @@ const MENU_ROW_LABELS = [
 ];
 /** The rows each submenu draws, in the order they are drawn. */
 const SUBMENU_ROW_LABELS: Readonly<Record<'Labels' | 'Lines', readonly string[]>> = {
-  Labels: ['Symbol name label', 'Bid and ask labels', 'Countdown to bar close'],
+  Labels: ['Symbol name label', 'Bid and ask labels', 'Last price label', 'Countdown to bar close'],
   Lines: ['Bid and ask lines', 'Last price line'],
 };
 /** The hover band the app draws over a pane separator, and the panel every chart menu hangs in. */
@@ -352,7 +352,9 @@ test('the Labels submenu opens to the left of the menu', async ({ page }) => {
   const frameBox = await box(page.locator('.chart-frame'));
   // The gear sits against the frame's right edge, so the submenu has no room there and opens to the left.
   expect(submenuBox.x + submenuBox.width).toBeLessThanOrEqual(menuBox.x + 1);
-  expect(Math.abs(submenuBox.y - rowBox.y)).toBeLessThanOrEqual(1);
+  // The submenu starts level with its row, and moves up only as far as the frame's bottom edge asks.
+  const lowestTop = frameBox.y + frameBox.height - PANEL_EDGE_MARGIN - submenuBox.height;
+  expect(Math.abs(submenuBox.y - Math.min(rowBox.y, lowestTop))).toBeLessThanOrEqual(1);
   expect(submenuBox.x).toBeGreaterThanOrEqual(frameBox.x);
   expect(submenuBox.y + submenuBox.height).toBeLessThanOrEqual(frameBox.y + frameBox.height);
   expectNoErrors(collected);
@@ -607,17 +609,26 @@ test('the four line and label pairs are stored as the four quote drawings', () =
   }
 });
 
-test('the last price box hides a drawn line and draws a hidden one', () => {
-  const flips = [
-    { mode: 'followMt5', candlesEndOnLast: true, toggled: 'hidden' },
-    { mode: 'followMt5', candlesEndOnLast: false, toggled: 'always' },
-    { mode: 'always', candlesEndOnLast: true, toggled: 'hidden' },
-    { mode: 'always', candlesEndOnLast: false, toggled: 'hidden' },
-    { mode: 'hidden', candlesEndOnLast: true, toggled: 'followMt5' },
-    { mode: 'hidden', candlesEndOnLast: false, toggled: 'always' },
+test('the last price boxes draw what each mode names, and follow MT5 while the candles end on it', () => {
+  const bothDrawings = { lines: true, labels: true };
+  const lineOnly = { lines: true, labels: false };
+  const labelOnly = { lines: false, labels: true };
+  const neitherDrawn = { lines: false, labels: false };
+  const rows = [
+    { mode: 'followMt5', candlesEndOnLast: true, drawings: bothDrawings, stored: 'followMt5' },
+    { mode: 'followMt5', candlesEndOnLast: false, drawings: neitherDrawn, stored: 'hidden' },
+    { mode: 'lineAndLabel', candlesEndOnLast: true, drawings: bothDrawings, stored: 'followMt5' },
+    { mode: 'lineAndLabel', candlesEndOnLast: false, drawings: bothDrawings, stored: 'lineAndLabel' },
+    { mode: 'line', candlesEndOnLast: true, drawings: lineOnly, stored: 'line' },
+    { mode: 'line', candlesEndOnLast: false, drawings: lineOnly, stored: 'line' },
+    { mode: 'label', candlesEndOnLast: true, drawings: labelOnly, stored: 'label' },
+    { mode: 'label', candlesEndOnLast: false, drawings: labelOnly, stored: 'label' },
+    { mode: 'hidden', candlesEndOnLast: true, drawings: neitherDrawn, stored: 'hidden' },
+    { mode: 'hidden', candlesEndOnLast: false, drawings: neitherDrawn, stored: 'hidden' },
   ] as const;
 
-  for (const { mode, candlesEndOnLast, toggled } of flips) {
-    expect(toggledLastPriceMode(mode, candlesEndOnLast)).toBe(toggled);
+  for (const { mode, candlesEndOnLast, drawings, stored } of rows) {
+    expect(lastPriceDrawingsOf(mode, candlesEndOnLast)).toEqual(drawings);
+    expect(lastPriceModeOf(drawings, candlesEndOnLast)).toBe(stored);
   }
 });
