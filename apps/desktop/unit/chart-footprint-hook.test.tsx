@@ -5,6 +5,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { ChartBridge } from '../src/features/bridge/chartBridge';
 import type { VolumeFootprintAppearance } from '../src/features/chart/engine/barStyle/barStyleAppearance';
+import { NO_FOOTPRINT_NOTICES } from '../src/features/chart/engine/legend/footprintNotice';
 import type { ChartController } from '../src/features/chart/engine/surface/chartController';
 import { useChartFootprint } from '../src/features/footprint/useChartFootprint';
 import { ErrorNotificationsProvider } from '../src/shared/ui/notification/ErrorNotifications';
@@ -22,6 +23,7 @@ vi.mock('../src/features/footprint/chartFootprintRequest', () => ({
 afterEach(cleanup);
 
 const SYMBOL = 'EURUSD';
+const OTHER_SYMBOL = 'GBPUSD';
 const TIMEFRAME = 'M15';
 const OTHER_TIMEFRAME = 'H1';
 const TICKS_PER_ROW = 4;
@@ -32,6 +34,11 @@ const CHART_FOOTPRINT_FORMING_EVENT = 'chart-footprint-forming';
 
 const MICROTASK_SETTLE_TURNS = 8;
 const FOOTPRINT_APPEARANCE = { style: 'volumeFootprint' } as unknown as VolumeFootprintAppearance;
+/** The same style with another colour, as a colour edit or a theme switch hands the hook a new appearance object. */
+const RECOLOURED_FOOTPRINT_APPEARANCE = {
+  style: 'volumeFootprint',
+  sellColor: '#5cc4b4',
+} as unknown as VolumeFootprintAppearance;
 
 interface TestBar {
   readonly openMs: number;
@@ -43,9 +50,9 @@ const WINDOW_REPLACED_BAR: TestBar = { openMs: 2_000, origin: 'window' };
 const FINISHED_REPLACEMENT_BAR: TestBar = { openMs: 2_000, origin: 'finished' };
 const FINISHED_NEW_BAR: TestBar = { openMs: 3_000, origin: 'finished' };
 
-function windowEvent(bars: readonly TestBar[]) {
+function windowEvent(bars: readonly TestBar[], symbol: string = SYMBOL) {
   return {
-    symbol: SYMBOL,
+    symbol,
     timeframe: TIMEFRAME,
     ticksPerRow: TICKS_PER_ROW,
     bars,
@@ -144,26 +151,55 @@ function ChartFootprintScope({ children }: { children: ReactNode }) {
   return <ErrorNotificationsProvider>{children}</ErrorNotificationsProvider>;
 }
 
-function renderChartFootprint(recording: BridgeRecording, view: ViewRecording) {
+/** What the hook is rendered for: the bar style's appearance, the symbol the chart shows and its timeframe. */
+interface FootprintHookProps {
+  readonly appearance: VolumeFootprintAppearance | null;
+  readonly symbol: string | undefined;
+  readonly timeframe: string | undefined;
+}
+
+/** The props of a chart that shows the footprint style on a known symbol and timeframe. */
+const STANDING_PROPS: FootprintHookProps = {
+  appearance: FOOTPRINT_APPEARANCE,
+  symbol: SYMBOL,
+  timeframe: TIMEFRAME,
+};
+
+/** The standing props with `overrides` laid over them, so one case can turn the style, symbol or timeframe off. */
+function propsWith(overrides: Partial<FootprintHookProps>): FootprintHookProps {
+  return Object.assign({ ...STANDING_PROPS }, overrides);
+}
+
+function renderChartFootprint(
+  recording: BridgeRecording,
+  view: ViewRecording,
+  overrides: Partial<FootprintHookProps> = {},
+) {
   return renderHook(
-    () =>
+    (current: FootprintHookProps) =>
       useChartFootprint({
         chart: view.chart,
-        appearance: FOOTPRINT_APPEARANCE,
-        symbol: SYMBOL,
-        timeframe: TIMEFRAME,
+        appearance: current.appearance,
+        symbol: current.symbol,
+        timeframe: current.timeframe,
         bridge: recording.bridge,
       }),
-    { wrapper: ChartFootprintScope },
+    { wrapper: ChartFootprintScope, initialProps: propsWith(overrides) },
   );
 }
 
+/** The listener `eventName` stands on: a fresh activation registers its own, so the newest registered is it. */
 function listenNamed(recording: BridgeRecording, eventName: string): PendingListen {
-  const listen = recording.listens.find((pending) => pending.eventName === eventName);
-  if (listen === undefined) {
+  let standing: PendingListen | undefined;
+  for (const pending of recording.listens) {
+    if (pending.eventName === eventName) {
+      standing = pending;
+    }
+  }
+  if (standing === undefined) {
     throw new Error(`No listener registered for ${eventName}`);
   }
-  return listen;
+  return standing;
 }
 
 function settingsOf(invocation: InvokedCommand): unknown {
@@ -191,6 +227,15 @@ async function standAllListens(recording: BridgeRecording): Promise<void> {
     }
   });
   await settleBridge();
+}
+
+/** Renders the hook on the standing props and stands every listener the footprint registers. */
+async function renderStandingFootprint() {
+  const recording = recordingBridge();
+  const view = viewRecording();
+  const hook = renderChartFootprint(recording, view);
+  await standAllListens(recording);
+  return { recording, view, hook };
 }
 
 test('the footprint is asked for only after every listener stands', async () => {
@@ -235,6 +280,24 @@ test('an effect cleaned up before its listeners stand never turns the footprint 
   }
 });
 
+test('a new appearance asking for the same request turns nothing off and on again', async () => {
+  const recording = recordingBridge();
+  const view = viewRecording();
+  const hook = renderChartFootprint(recording, view);
+  await standAllListens(recording);
+  const listensBefore = recording.listens.length;
+  expect(recording.commands.map(settingsOf)).toEqual([footprintRequest]);
+
+  hook.rerender(propsWith({ appearance: RECOLOURED_FOOTPRINT_APPEARANCE }));
+  await settleBridge();
+
+  // A recolour asks the host for the same request: the listeners stay standing, the host is not asked again and
+  // the columns it painted stay painted.
+  expect(recording.listens).toHaveLength(listensBefore);
+  expect(recording.commands.map(settingsOf)).toEqual([footprintRequest]);
+  expect(view.publishedFootprints).toEqual([]);
+});
+
 test('a closed event adds the finished bars and replaces the bar of the same openMs', async () => {
   const recording = recordingBridge();
   const view = viewRecording();
@@ -272,3 +335,71 @@ for (const ignored of IGNORED_CLOSED_EVENTS) {
     expect(view.publishedForming).toEqual([]);
   });
 }
+
+const UNPAINTED_CASES: readonly { readonly scenario: string; readonly props: Partial<FootprintHookProps> }[] = [
+  { scenario: 'no appearance', props: { appearance: null } },
+  { scenario: 'no symbol', props: { symbol: undefined } },
+  { scenario: 'no timeframe', props: { timeframe: undefined } },
+];
+
+for (const unpainted of UNPAINTED_CASES) {
+  test(`with ${unpainted.scenario} the footprint is never asked for, listened to or painted`, async () => {
+    const recording = recordingBridge();
+    const view = viewRecording();
+    const hook = renderChartFootprint(recording, view, unpainted.props);
+    await settleBridge();
+    expect(recording.listens).toEqual([]);
+    expect(recording.commands).toEqual([]);
+    hook.unmount();
+    await settleBridge();
+    expect(recording.commands).toEqual([]);
+    expect(view.publishedFootprints).toEqual([]);
+    expect(view.publishedNotices).toEqual([]);
+  });
+}
+
+test('turning the footprint style off stops the host and clears the paint', async () => {
+  const { recording, view, hook } = await renderStandingFootprint();
+  hook.rerender(propsWith({ appearance: null }));
+  await settleBridge();
+  expect(recording.commands.map(settingsOf)).toEqual([footprintRequest, null]);
+  for (const listen of recording.listens) {
+    expect(listen.unlisten).toHaveBeenCalledTimes(1);
+  }
+  expect(view.publishedFootprints).toEqual([[]]);
+  expect(view.publishedNotices).toEqual([NO_FOOTPRINT_NOTICES]);
+});
+
+test('a new symbol asks the host again, drops the old listeners and clears the old paint', async () => {
+  const { recording, view, hook } = await renderStandingFootprint();
+  const firstListens = [...recording.listens];
+  hook.rerender(propsWith({ symbol: OTHER_SYMBOL }));
+  await settleBridge();
+  expect(recording.commands.map(settingsOf)).toEqual([footprintRequest, null]);
+  for (const listen of firstListens) {
+    expect(listen.unlisten).toHaveBeenCalledTimes(1);
+  }
+  await standAllListens(recording);
+  expect(recording.commands.map(settingsOf)).toEqual([footprintRequest, null, footprintRequest]);
+  expect(view.publishedFootprints).toEqual([[]]);
+  expect(view.publishedNotices).toEqual([NO_FOOTPRINT_NOTICES]);
+
+  const windowListen = listenNamed(recording, CHART_FOOTPRINT_EVENT);
+  act(() => {
+    windowListen.deliver(windowEvent([WINDOW_KEPT_BAR], SYMBOL));
+  });
+  expect(view.publishedFootprints).toEqual([[]]);
+  act(() => {
+    windowListen.deliver(windowEvent([WINDOW_KEPT_BAR], OTHER_SYMBOL));
+  });
+  expect(view.publishedFootprints).toEqual([[], [WINDOW_KEPT_BAR]]);
+});
+
+test('a new timeframe asks the host again and clears the paint', async () => {
+  const { recording, view, hook } = await renderStandingFootprint();
+  hook.rerender(propsWith({ timeframe: OTHER_TIMEFRAME }));
+  await settleBridge();
+  expect(view.publishedFootprints).toEqual([[]]);
+  await standAllListens(recording);
+  expect(recording.commands.map(settingsOf)).toEqual([footprintRequest, null, footprintRequest]);
+});
