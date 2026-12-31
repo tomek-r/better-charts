@@ -8,7 +8,7 @@ export type EnableOneClickDialogProps = {
 export function EnableOneClickDialog({ onConfirm, onCancel }: EnableOneClickDialogProps) {
   return (
     <ConfirmModalDialog
-      title="Enable one-click trading?"
+      title="Enable one-click trading"
       confirmLabel="Enable"
       onConfirm={onConfirm}
       onCancel={onCancel}

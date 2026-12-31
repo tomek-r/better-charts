@@ -329,7 +329,7 @@ test('a preset asks before closing while one-click trading is off and sends that
   expect(rig.port()?.isFullCloseBlocked(POSITION_ID)).toBe(false);
   expect(host.calls).toEqual([]);
   expect(screen.getByRole('dialog')).toBeDefined();
-  expect(screen.getByText('Close part of position?')).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Close part of position' })).toBeDefined();
   expect(screen.getByText('EURUSD BUY, 0.5 units')).toBeDefined();
   expect(screen.getByText('Enable one-click trading in Trading settings to skip this confirmation.')).toBeDefined();
   expect(screen.getByRole('button', { name: 'Close 0.5 units' })).toBeDefined();

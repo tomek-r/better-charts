@@ -101,7 +101,7 @@ afterEach(() => {
 test('confirming a close sends the close of the position the dialog named, with no volume', async () => {
   const rig = renderExecutionRig();
   openCloseConfirmation(rig);
-  expect(screen.getByRole('heading', { name: 'Close position?' })).not.toBeNull();
+  expect(screen.getByRole('heading', { name: 'Close position' })).not.toBeNull();
 
   pressDialogButton('Close position');
   await flushCommand();
@@ -113,7 +113,7 @@ test('confirming a close takes the dialog away at once instead of playing its ex
   await confirmListedClose();
 
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(screen.queryByText('Close position?')).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Close position' })).toBeNull();
   expect(document.querySelector('.is-closing')).toBeNull();
 });
 
@@ -121,7 +121,7 @@ test('a partial close asks first and shows the volume it is about to close', () 
   const rig = renderExecutionRig();
   openCloseConfirmation(rig, '0.25');
 
-  expect(screen.getByRole('heading', { name: 'Close part of position?' })).not.toBeNull();
+  expect(screen.getByRole('heading', { name: 'Close part of position' })).not.toBeNull();
   expect(screen.getByText('EURUSD BUY, 0.25 units')).not.toBeNull();
   expect(screen.getByRole('button', { name: 'Close 0.25 units' })).not.toBeNull();
   expect(host.calls).toStrictEqual([]);
@@ -134,7 +134,7 @@ test('confirming a reverse hands the listed position to the reverse, not to a cl
     rig.runtime().confirmPositionReverse(OPEN_POSITION.positionId);
   });
 
-  expect(screen.getByRole('heading', { name: 'Reverse position?' })).not.toBeNull();
+  expect(screen.getByRole('heading', { name: 'Reverse position' })).not.toBeNull();
   pressDialogButton('Reverse position');
   await flushCommand();
 

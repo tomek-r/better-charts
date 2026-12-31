@@ -33,9 +33,9 @@ function oppositeSideLabel(position: OpenPosition): string {
 
 function dialogTitle(action: PendingPositionAction): string {
   if (action.kind === 'reverse') {
-    return 'Reverse position?';
+    return 'Reverse position';
   }
-  return action.volume === null ? 'Close position?' : 'Close part of position?';
+  return action.volume === null ? 'Close position' : 'Close part of position';
 }
 
 function confirmLabel(action: PendingPositionAction): string {

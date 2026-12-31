@@ -72,7 +72,7 @@ interface CloseEntry {
 const PARTIAL_PRESET_LABEL = 'Close 0.25 units';
 
 const chartCloseChip: CloseEntry = {
-  title: 'Close position?',
+  title: 'Close position',
   confirmLabel: 'Close position',
   summary: 'EURUSD BUY, 1 units',
   open: async (page) => {
@@ -82,7 +82,7 @@ const chartCloseChip: CloseEntry = {
 };
 
 const chartPartialPreset: CloseEntry = {
-  title: 'Close part of position?',
+  title: 'Close part of position',
   confirmLabel: PARTIAL_PRESET_LABEL,
   summary: 'EURUSD BUY, 0.25 units',
   open: async (page) => {
@@ -93,7 +93,7 @@ const chartPartialPreset: CloseEntry = {
 };
 
 const portfolioCloseButton: CloseEntry = {
-  title: 'Close position?',
+  title: 'Close position',
   confirmLabel: 'Close position',
   summary: 'EURUSD BUY, 1 units',
   open: async (page) => {
@@ -102,7 +102,7 @@ const portfolioCloseButton: CloseEntry = {
 };
 
 const portfolioPartialPreset: CloseEntry = {
-  title: 'Close part of position?',
+  title: 'Close part of position',
   confirmLabel: PARTIAL_PRESET_LABEL,
   summary: 'EURUSD BUY, 0.25 units',
   open: async (page) => {
@@ -157,7 +157,7 @@ test('one-click trading starts off, asks before turning on, and both settings sh
 
   // Turning it on asks first; Cancel leaves it off.
   await chartToggle.click();
-  const enableDialog = page.getByRole('dialog', { name: 'Enable one-click trading?' });
+  const enableDialog = page.getByRole('dialog', { name: 'Enable one-click trading', exact: true });
   await expect(enableDialog).toBeVisible();
   await enableDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(enableDialog).toBeHidden();
@@ -204,7 +204,7 @@ test('the enable dialog opened from App settings frames its own panel, not its o
   await appSettings.getByRole('button', { name: 'Trading', exact: true }).click();
   await appSettings.getByRole('checkbox', { name: 'One-click trading' }).click();
 
-  const enableDialog = page.getByRole('dialog', { name: 'Enable one-click trading?' });
+  const enableDialog = page.getByRole('dialog', { name: 'Enable one-click trading', exact: true });
   await expect(enableDialog).toBeVisible();
   const panelBox = await boxOf(enableDialog, 'The enable dialog panel');
   for (const selector of FRAME_SELECTORS) {
@@ -219,7 +219,7 @@ test('with one-click trading off every close entry point asks before it sends th
   await openCloseFixture(page);
   let sent = 0;
   for (const entry of CLOSE_ENTRIES) {
-    const dialog = page.getByRole('dialog', { name: entry.title });
+    const dialog = page.getByRole('dialog', { name: entry.title, exact: true });
 
     await entry.open(page);
     await expect(dialog).toBeVisible();
