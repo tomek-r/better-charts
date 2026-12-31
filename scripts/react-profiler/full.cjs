@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { settle } = require("./shared.cjs");
+const { openOrderTicket, settle } = require("./shared.cjs");
 
 // PerformedWork, Fiber.actualStartTime, and Fiber.actualDuration are private React implementation details.
 // Bit 0 is PerformedWork in the pinned React used by this comparison; revisit this
@@ -664,12 +664,7 @@ async function runVersion(browser, label, round, options) {
       "ticketStage",
       1,
       async () => {
-        await page.getByRole("button", { name: "Toggle trade panel" }).click();
-        const ticket = page.getByRole("region", {
-          name: "Order ticket",
-          exact: true,
-        });
-        await options.expect(ticket).toBeVisible();
+        const ticket = await openOrderTicket(page, options.expect);
         await ticket.locator(".ticket-quote-side.buy").click();
         await ticket
           .getByRole("button", { name: "Limit", exact: true })

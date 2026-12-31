@@ -12,8 +12,7 @@ import {
   pointsRuleOf,
 } from '../fibonacci/fibLevelToolFactory';
 import { fibAnchorPointsOf, fibToolPluginOf } from '../fibonacci/fibToolPlugin';
-import { LINE_ICON_FRAME } from '../lines/lineSettings';
-import { GANN_RAIL_GROUP, GannIconAnchors } from './gannFanPlugin';
+import { GANN_RAIL_GROUP, gannGlyphOf } from './gannFanPlugin';
 import {
   gannSquareArcOutlineOf,
   gannSquareArcReachOf,
@@ -226,21 +225,15 @@ function paintGannSquareRings(
 }
 
 /** The rail glyph: the square A opens, with its grid, the fan lines out of A and the arcs centred on it. */
-const GANN_SQUARE_ICON: ChartToolIconSpec = {
-  node: (
-    <>
-      <path d="M4 21 L21 21 L21 4 L4 4 Z" />
-      <path d="M12 4 L12 21" />
-      <path d="M4 12 L21 12" />
-      <path d="M4 21 L21 4" />
-      <path d="M4 21 L21 13" />
-      <path d="M10 21 A6 6 0 0 0 4 15" />
-      <path d="M15 21 A11 11 0 0 0 4 10" />
-      <GannIconAnchors start={{ x: 4, y: 21 }} end={{ x: 21, y: 4 }} />
-    </>
-  ),
-  ...LINE_ICON_FRAME,
-};
+const GANN_SQUARE_ICON: ChartToolIconSpec = gannGlyphOf([
+  'M4 21 L21 21 L21 4 L4 4 Z',
+  'M12 4 L12 21',
+  'M4 12 L21 12',
+  'M4 21 L21 4',
+  'M4 21 L21 13',
+  'M10 21 A6 6 0 0 0 4 15',
+  'M15 21 A11 11 0 0 0 4 10',
+]);
 
 /** The rows and the anchors the square declares, which its plugin and its drawing tool share. */
 const GANN_SQUARE_RULES: GeometricToolSpec['rules'] = {

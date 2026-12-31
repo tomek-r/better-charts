@@ -26,16 +26,16 @@ import { positionOutcome, type BarAt, type PositionOutcome } from './positionOut
  */
 
 /** The anchor of each part of a position: its entry, its right edge, its stop and its target. */
-const ENTRY_ANCHOR = 0;
-const RIGHT_EDGE_ANCHOR = 1;
-const STOP_ANCHOR = 2;
-const TARGET_ANCHOR = 3;
+export const ENTRY_ANCHOR = 0;
+export const RIGHT_EDGE_ANCHOR = 1;
+export const STOP_ANCHOR = 2;
+export const TARGET_ANCHOR = 3;
 
 /** The ids a selected position's four handles are grabbed and hovered by. */
-const ENTRY_HANDLE_ID = 'entry';
-const RIGHT_EDGE_HANDLE_ID = 'rightEdge';
-const STOP_HANDLE_ID = 'stop';
-const TARGET_HANDLE_ID = 'target';
+export const ENTRY_HANDLE_ID = 'entry';
+export const RIGHT_EDGE_HANDLE_ID = 'rightEdge';
+export const STOP_HANDLE_ID = 'stop';
+export const TARGET_HANDLE_ID = 'target';
 
 /** The decimals a chart that names no price precision of its own shows its prices with. */
 const FALLBACK_PRICE_PRECISION = 2;

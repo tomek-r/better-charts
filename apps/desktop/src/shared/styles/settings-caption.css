@@ -1,0 +1,10 @@
+/* The caption above a group of settings: small, spaced capitals. The settings dialog's content captions and the
+   drawing settings dialog's style captions both wear this look; each keeps the room it opens with. */
+.settings-content h3,
+.drawing-settings-style-section {
+  color: var(--color-muted-strong);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}

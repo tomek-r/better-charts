@@ -12,16 +12,13 @@
   visibility: visible;
 }
 
-/* The cover's own words, at the top centre of the chart. */
+/* The cover's own words, at the top centre of the chart; their floating-text look is shared in
+   shared/styles/chart-floating-text.css. */
 .saved-bars-cover-label {
   position: absolute;
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 9px;
-  border-radius: var(--border-radius);
-  color: var(--color-muted-strong);
-  background: var(--color-overlay);
-  font-size: 12px;
   white-space: nowrap;
 }

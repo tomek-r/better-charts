@@ -150,6 +150,8 @@
   display: none;
 }
 
+/* The close button wears the shared quiet icon button's look declared in shared/styles/quiet-icon-button.css;
+   the overlay fill is its own, so the glyph reads on the chart it floats over. */
 .chart-pane-close {
   position: absolute;
   top: 6px;
@@ -160,12 +162,7 @@
   place-items: center;
   width: 20px;
   height: 20px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--border-radius);
-  color: var(--color-muted-strong);
   background: var(--color-overlay);
-  cursor: pointer;
 }
 
 .chart-pane-close-icon {

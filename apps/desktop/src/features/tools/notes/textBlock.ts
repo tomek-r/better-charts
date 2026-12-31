@@ -2,6 +2,7 @@ import { measureTextWidth } from '../../chart/engine/text/textMeasure';
 import { textFont } from '../geometry/canvasDraw';
 import type { PanePoint } from '../geometry/lineGeometry';
 import type { TextHorizontalAlign } from '../geometry/lineSettingsSchemas';
+import { paneBoxHolds } from '../geometry/paneBox';
 
 /**
  * The pure text block the note tools share: the lines a text wraps into at the width it is given, the size
@@ -151,7 +152,7 @@ function layoutWidthOf(lines: readonly string[], font: string, look: TextBlockLo
 
 /** Whether a pane point lies inside a box, the box's edges included. */
 export function boxHolds(box: TextBlockBox, x: number, y: number): boolean {
-  return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+  return paneBoxHolds(box, x, y);
 }
 
 /**

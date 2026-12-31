@@ -84,15 +84,8 @@
 }
 
 .go-to-date-tab {
-  margin-bottom: -1px;
-  padding: 6px 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--color-muted-strong);
-  background: none;
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
+  --dialog-tab-padding: 6px 0;
+  --dialog-tab-font-size: 14px;
 }
 
 .go-to-date-tab:hover,

@@ -165,21 +165,10 @@ export interface HighLowAppearance {
 }
 
 /**
- * Each bar's exact footprint — a sell column, a buy column and a thin candle between them — which a custom series
- * draws from the rows the host publishes for every bar it read whole. These settings are what the chart asks the
- * host to compute its rows with, and what the bars' cells are drawn as.
+ * What a footprint bar's cells say and how they are shaded: where the two columns sit, what they write, and the
+ * four shades each side is graded through. The appearance and the series options both hold these fields.
  */
-export interface VolumeFootprintAppearance {
-  readonly style: 'volumeFootprint';
-  readonly candles: CandleAppearance;
-  /** How wide one row is: the host's automatic ATR rows, or a count of the symbol's ticks. */
-  readonly rowSize: ChartFootprintRequest['rowSize'];
-  /** The share of a bar's volume its value area covers, in percent. */
-  readonly valueAreaPercent: number;
-  /** Whether the value area's rows are marked with a dotted line and a marker on each bar. */
-  readonly showValueArea: boolean;
-  /** The share of opposite volume a row needs to count as an imbalance, in percent. */
-  readonly imbalancePercent: number;
+export interface FootprintCellAppearance {
   /** Whether each bar's cells are graded through its own range, instead of one shade per side. */
   readonly gradient: boolean;
   /** How the cells are placed: in two columns of their own, or in one they are scaled inside. */
@@ -194,6 +183,24 @@ export interface VolumeFootprintAppearance {
   readonly buyShades: readonly string[];
   /** Whether each bar writes the box under its columns holding its delta and the volume it traded. */
   readonly showSummary: boolean;
+}
+
+/**
+ * Each bar's exact footprint — a sell column, a buy column and a thin candle between them — which a custom series
+ * draws from the rows the host publishes for every bar it read whole. These settings are what the chart asks the
+ * host to compute its rows with, and what the bars' cells are drawn as.
+ */
+export interface VolumeFootprintAppearance extends FootprintCellAppearance {
+  readonly style: 'volumeFootprint';
+  readonly candles: CandleAppearance;
+  /** How wide one row is: the host's automatic ATR rows, or a count of the symbol's ticks. */
+  readonly rowSize: ChartFootprintRequest['rowSize'];
+  /** The share of a bar's volume its value area covers, in percent. */
+  readonly valueAreaPercent: number;
+  /** Whether the value area's rows are marked with a dotted line and a marker on each bar. */
+  readonly showValueArea: boolean;
+  /** The share of opposite volume a row needs to count as an imbalance, in percent. */
+  readonly imbalancePercent: number;
   /** Whether the summary table is drawn and which of its rows it writes. */
   readonly summaryTable: FootprintSummaryTable;
   /** Whether an imbalanced cell is marked on its outer edge, and the colours of the two sides' marks. */

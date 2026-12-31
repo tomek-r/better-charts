@@ -11,7 +11,7 @@ import {
   type ChartToolHost,
   type ChartToolResetReason,
 } from '../../chart/engine/tools/toolContract';
-import { routePress } from '../geometry/paneBounds';
+import { routePress, type PressBranches } from '../geometry/paneBounds';
 import { finishBoundaryDrag, moveBoundary, startBoundaryDrag, type BoundaryDrag } from './boundaryDrag';
 import { FixedRangeProfileDrawing, type FixedRangeProfileDrawingContext } from './drawing/fixedRangeProfileDrawing';
 import { drawHandles, handleXsFor } from './drawing/handles';
@@ -64,6 +64,11 @@ export class FixedRangeProfileTool implements ChartTool {
   readonly drawings: ChartDrawingCollection<FixedRangeProfileDrawing>;
   private readonly queueHold: TickProfileQueueHold;
   private readonly drawingContext: FixedRangeProfileDrawingContext;
+  /** The tool's two press branches: place a range at the pointer, or drag a selected boundary there. */
+  private readonly profileBranches: PressBranches = {
+    place: (x) => this.beginPlacement(x),
+    edit: (x) => this.beginBoundaryDrag(x),
+  };
 
   constructor(
     private readonly host: ChartToolHost,
@@ -84,10 +89,7 @@ export class FixedRangeProfileTool implements ChartTool {
   }
 
   pointerDown(x: number, y: number, purpose: ChartPointerDownPurpose): boolean {
-    return routePress(this.host, x, y, purpose, {
-      place: () => this.beginPlacement(x),
-      edit: () => this.beginBoundaryDrag(x),
-    });
+    return routePress(this.host, x, y, purpose, this.profileBranches);
   }
 
   pointerMove(x: number): boolean {

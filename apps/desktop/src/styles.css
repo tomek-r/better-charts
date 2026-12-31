@@ -1,5 +1,13 @@
 @import './styles/tokens.css';
 @import './styles/base.css';
+@import './shared/styles/quiet-icon-button.css';
+@import './shared/styles/bordered-surface.css';
+@import './shared/styles/field-look.css';
+@import './shared/styles/dialog-tab.css';
+@import './shared/styles/chart-floating-text.css';
+@import './shared/styles/settings-caption.css';
+@import './shared/styles/floating-menu.css';
+@import './shared/styles/panel-drag-handle.css';
 @import './features/app-workspace/app-workspace.css';
 @import './features/topbar/topbar.css';
 @import './features/account-badge/account-badge.css';
@@ -42,7 +50,6 @@
 @import './shared/ui/popup/popup-surface.css';
 @import './shared/ui/popup/popup-menu-row.css';
 @import './shared/ui/popup/menu-switch.css';
-@import './shared/styles/panel-drag-handle.css';
 @import './shared/ui/focus/field-focus.css';
 @import './shared/ui/select/select.css';
 @import './shared/ui/datePicker/date-picker.css';

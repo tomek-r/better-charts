@@ -43,7 +43,7 @@ import {
 import { MIN_FREEHAND_ANCHORS, type FreehandStroke } from './freehandStroke';
 import type { PanePoint } from './lineGeometry';
 import type { LineDrawStyle } from './lineSettingsSchemas';
-import { routePress } from './paneBounds';
+import { routePress, type PressBranches } from './paneBounds';
 
 /**
  * The placement and edit gestures every geometric drawing shares: a trend line, a horizontal line, a
@@ -469,6 +469,11 @@ export class PointDrawingTool implements ChartTool {
     }
     return this.grabAt(entry, x, y);
   };
+  /** The tool's two press branches: place a drawing at the pointer, or edit the drawing at it. */
+  private readonly drawingBranches: PressBranches = {
+    place: (x, y) => this.beginPlacement(x, y),
+    edit: (x, y) => this.beginEdit(x, y),
+  };
 
   constructor(
     private readonly host: ChartToolHost,
@@ -488,10 +493,7 @@ export class PointDrawingTool implements ChartTool {
   }
 
   pointerDown(x: number, y: number, purpose: ChartPointerDownPurpose): boolean {
-    return routePress(this.host, x, y, purpose, {
-      place: () => this.beginPlacement(x, y),
-      edit: () => this.beginEdit(x, y),
-    });
+    return routePress(this.host, x, y, purpose, this.drawingBranches);
   }
 
   /**

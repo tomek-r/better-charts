@@ -1,0 +1,15 @@
+/*
+ * The app's bordered surface: a hairline border, the app's radius, and the surface colour behind it. The
+ * colour swatch and segments, the drawing settings dialog's colour field and square toggles, and the order
+ * check's summary box all sit on it.
+ */
+.color-trigger,
+.color-segment,
+.drawing-settings-color-input,
+.drawing-settings-plot-type-trigger,
+.drawing-settings-text-toggle,
+.order-check-result {
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius);
+  background: var(--color-surface);
+}

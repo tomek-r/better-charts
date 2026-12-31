@@ -1,10 +1,11 @@
-"""Frame codec of bridge protocol v1, shared by the MT5 bridge scripts.
+"""Frame codec and message envelope of bridge protocol v1, shared by the MT5 bridge scripts.
 
 Every frame is a 4-byte big-endian length prefix plus a UTF-8 JSON payload, and
 no frame may outgrow the `max_frame_bytes` of the `transfer_limits` the two
 sides negotiated. scripts/mock_mt5_bridge.py (the EA the Rust host drives) and
 scripts/capture_reconcile_snapshot.py (the read-only tool that plays the host)
-both read their peer's frames through this module.
+both read their peer's frames through this module and wrap their payloads in
+its `envelope`.
 
 Python 3.9+, standard library only.
 """
@@ -19,6 +20,18 @@ LENGTH_PREFIX_BYTES = 4
 # One socket read waits at most this long, so a sooner deadline still fires on time.
 POLL_INTERVAL_S = 0.2
 READ_CHUNK_BYTES = 8192
+
+
+def envelope(message_type: str, message_id: str, session_id: str | None, payload: dict) -> dict:
+    """The protocol v1 message envelope either side puts around `payload`."""
+    return {
+        "v": 1,
+        "type": message_type,
+        "id": message_id,
+        "session_id": session_id,
+        "sent_at_ms": int(time.time() * 1000),
+        "payload": payload,
+    }
 
 
 class FrameReader:

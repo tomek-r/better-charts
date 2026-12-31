@@ -7,8 +7,8 @@
   display: block;
 }
 
-/* Room on the right for the toggle, which sits over the field's own end. Its look is shared with the select's button
-   in select.css. */
+/* Room on the right for the toggle, which sits over the field's own end. Its look is the app's field look in
+   shared/styles/field-look.css. */
 .date-picker-input {
   display: block;
   padding: 7px 32px 7px 9px;
@@ -18,18 +18,23 @@
   border-color: var(--color-sell-border);
 }
 
-.date-picker-toggle {
-  position: absolute;
-  top: 50%;
-  right: 4px;
+/* Shared frame of the two bare icon buttons: the field's toggle and the calendar's month arrows. */
+.date-picker-toggle,
+.date-picker-month-button {
   display: flex;
   padding: 4px;
   border: none;
   border-radius: calc(var(--border-radius) - 3px);
   color: var(--color-muted-strong);
   background: transparent;
-  transform: translateY(-50%);
   cursor: pointer;
+}
+
+.date-picker-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
 }
 
 .date-picker-toggle:hover {
@@ -75,16 +80,6 @@
   font-size: 15px;
   font-weight: 600;
   text-align: center;
-}
-
-.date-picker-month-button {
-  display: flex;
-  padding: 4px;
-  border: none;
-  border-radius: calc(var(--border-radius) - 3px);
-  color: var(--color-muted-strong);
-  background: transparent;
-  cursor: pointer;
 }
 
 .date-picker-month-button:hover {

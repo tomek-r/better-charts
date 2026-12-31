@@ -1,0 +1,8 @@
+/* Text floating over the chart on the overlay colour: the history-wait notice and the saved-bars cover label. */
+.chart-wait-notice,
+.saved-bars-cover-label {
+  border-radius: var(--border-radius);
+  color: var(--color-muted-strong);
+  background: var(--color-overlay);
+  font-size: 12px;
+}

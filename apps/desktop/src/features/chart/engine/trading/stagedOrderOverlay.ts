@@ -1,5 +1,5 @@
 import { paintTradingLabel } from './labels/paintTradingLabel';
-import type { TradingLabelHit, TradingLabelLayoutState, TradingLabelTarget } from './labels/tradingLabelTypes';
+import type { TradingLabelLayoutState, TradingLabelTarget } from './labels/tradingLabelTypes';
 import type { OverlayRenderer } from '../surface/overlayRenderer';
 import type { RiskSide } from '../../../../shared/bridge/types';
 import { isPositiveFinite } from '../../../../shared/finiteNumber';
@@ -8,6 +8,7 @@ import type { StagedSlBand } from './stopLossClamp';
 import { palette } from '../../../../shared/theme/palette';
 import { DEFAULT_TRADING_DISPLAY_OPTIONS, type TradingDisplayOptions } from './tradingDisplayOptions';
 import {
+  beginPanePaint,
   bindViewportHit,
   drawBracketConnector,
   drawCancelChip,
@@ -25,6 +26,7 @@ import {
   TRADING_COLORS,
   type TradingHitCircle,
   type TradingHitRect,
+  type TradingViewportHit,
   type OverlayPass,
 } from './tradingOverlayDrawing';
 
@@ -80,33 +82,31 @@ export interface StagedOrderState {
   barCloseAt?: number;
   currentPrice?: number;
   quote?: StagedOrderQuote;
-  /** Fresh geometry every paint; read by the host pointer handlers. */
-  hit: {
-    labels?: TradingLabelHit[];
-    chartRect?: { x: number; y: number; width: number; height: number };
-    /** Viewport px → price inverse transform from the last paint. */
-    toPrice?: (y: number) => number;
-    entryLineY?: number;
-    /** Set SL/TP line y — the WHOLE line is draggable (order-price-line rule),
-     *  not just the small handle box. */
-    slLineY?: number;
-    tpLineY?: number;
-    /** Viewport y of the allowed-SL band edges (risk sizing only). */
-    slBandY?: { nearY: number; farY: number };
-    /** Painted band edge labels (viewport px). Informational only: never a grab target. */
-    slBandLabels?: Array<TradingHitRect & { edge: 'near' | 'far'; text: string; held: boolean }>;
-    entryCancel?: TradingHitCircle;
-    slHandle?: TradingHitRect;
-    slCancel?: TradingHitCircle;
-    tpHandle?: TradingHitRect;
-    tpCancel?: TradingHitCircle;
-    /** Viewport snapshots for the dev-only test helper (pan/zoom assertions). */
-    priceRange?: { min: number; max: number };
-    /** zoom() mutates barWidth — test watches this. */
-    barWidth?: number;
-    offset?: number;
-    visibleRange?: { from: number; to: number };
-  };
+  hit: StagedOrderHit;
+}
+
+/** Fresh geometry every paint; read by the host pointer handlers. */
+export interface StagedOrderHit extends TradingViewportHit {
+  entryLineY?: number;
+  /** Set SL/TP line y — the WHOLE line is draggable (order-price-line rule),
+   *  not just the small handle box. */
+  slLineY?: number;
+  tpLineY?: number;
+  /** Viewport y of the allowed-SL band edges (risk sizing only). */
+  slBandY?: { nearY: number; farY: number };
+  /** Painted band edge labels (viewport px). Informational only: never a grab target. */
+  slBandLabels?: Array<TradingHitRect & { edge: 'near' | 'far'; text: string; held: boolean }>;
+  entryCancel?: TradingHitCircle;
+  slHandle?: TradingHitRect;
+  slCancel?: TradingHitCircle;
+  tpHandle?: TradingHitRect;
+  tpCancel?: TradingHitCircle;
+  /** Viewport snapshots for the dev-only test helper (pan/zoom assertions). */
+  priceRange?: { min: number; max: number };
+  /** zoom() mutates barWidth — test watches this. */
+  barWidth?: number;
+  offset?: number;
+  visibleRange?: { from: number; to: number };
 }
 
 /** ±px slop around painted geometry when hit-testing pointerdown. */
@@ -297,15 +297,7 @@ export function createStagedOrderOverlay(
       // Right edge of every row this pass paints: the bracket connector groups them.
       const rowRights: number[] = [];
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, width, height);
-      ctx.clip();
-      ctx.textBaseline = 'middle';
-      // Deterministic text state: the chart leaves textAlign wherever its own
-      // label pass ended, and a handle drawn before any cancelChip used to
-      // inherit 'center' — which shoved the ⋮⋮ grip half out of its box.
-      ctx.textAlign = 'left';
+      beginPanePaint(ctx, viewport.chartRect);
 
       // Risk zones (same language the owner approved on the draft overlay):
       // entry↔SL red/brown, entry↔TP green, 12% fill.

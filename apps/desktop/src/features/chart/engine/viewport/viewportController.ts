@@ -1,5 +1,6 @@
 import type { IChartApi, ISeriesApi, Logical, UTCTimestamp } from 'lightweight-charts';
-import { timeframeBarOffset } from '../../../../shared/bridge/timeframes';
+import { MS_PER_SECOND } from '../../../../shared/time/units';
+import { slotPastNewestBar } from '../bars/barSlotTime';
 import type { RenderBar } from '../bars/renderBar';
 import type { TimeModel } from '../bars/timeModel';
 import { fitPriceScale } from '../priceScale/fitPriceScale';
@@ -57,12 +58,10 @@ function fractionalLogicalIndex(bars: readonly RenderBar[], timeframe: string, t
   if (!bars.length || !Number.isFinite(timeMs)) {
     return NaN;
   }
-  const time = timeMs / 1000;
-  const newest = bars[bars.length - 1];
-  if (time >= newest.time) {
-    // A minute selection can lie inside the current hourly candle. Retain
-    // its sub-bar time rather than collapsing both boundaries to its open.
-    return bars.length - 1 + timeframeBarOffset(timeframe, newest.time, time);
+  const time = timeMs / MS_PER_SECOND;
+  const pastNewest = slotPastNewestBar(bars, timeframe, time);
+  if (pastNewest !== null) {
+    return pastNewest;
   }
   if (time <= bars[0].time) {
     return 0;

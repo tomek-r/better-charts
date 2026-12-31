@@ -194,15 +194,11 @@
   cursor: pointer;
 }
 
+/* The field's room in the control column and its padding: its border, radius, fill and font are the app's field
+   look declared in shared/styles/field-look.css. */
 .drawing-settings-control {
   width: 100%;
-  font: inherit;
   padding: 7px 9px;
-  box-sizing: border-box;
-  background: var(--color-surface);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
 }
 
 /* Room for four digits and the spin buttons, wherever the field sits. */
@@ -229,14 +225,13 @@
   gap: 9px;
 }
 
+/* The colour field's border, radius and fill are the shared bordered surface declared in
+   shared/styles/bordered-surface.css. */
 .drawing-settings-color-input {
   flex: 0 0 auto;
   width: 40px;
   height: 28px;
   padding: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-surface);
 }
 
 .drawing-settings-color-hex {
@@ -251,16 +246,11 @@
   border-bottom: 1px solid var(--color-border);
 }
 
+/* The tab look is the shared dialog tab declared in shared/styles/dialog-tab.css; the dialog only sizes its own
+   here. */
 .drawing-settings-tab {
-  margin-bottom: -1px;
-  padding: 8px 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--color-muted-strong);
-  background: none;
-  font: inherit;
-  font-size: 16px;
-  cursor: pointer;
+  --dialog-tab-padding: 8px 0;
+  --dialog-tab-font-size: 16px;
 }
 
 .drawing-settings-tab:hover,
@@ -323,14 +313,10 @@
   gap: var(--drawing-settings-row-gap);
 }
 
-/* The caption a style opens its group with, written like the chart settings' own captions. */
+/* The caption a style opens its group with wears the shared settings caption declared in
+   shared/styles/settings-caption.css; only the room it keeps above its first row is its own. */
 .drawing-settings-style-section {
   margin: 8px 0 0;
-  color: var(--color-muted-strong);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .drawing-settings-style-row {
@@ -397,8 +383,8 @@
 }
 
 /*
- * The Plot type row's button and the Text tab's toggles: the same small square, showing the type in use or a
- * formatting state, in the dialog's control column.
+ * The Plot type row's button and the Text tab's toggles: the same small square on the shared bordered surface,
+ * showing the type in use or a formatting state, in the dialog's control column.
  */
 .drawing-settings-plot-type-trigger,
 .drawing-settings-text-toggle {
@@ -409,10 +395,7 @@
   width: 30px;
   height: 30px;
   padding: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
   color: var(--color-text);
-  background: var(--color-surface);
   cursor: pointer;
 }
 
@@ -632,16 +615,13 @@
   gap: 8px;
 }
 
-/* The Text tab's toggles take the shared square's size from their row and the text's font. */
+/*
+ * The Text tab's toggles take the shared square's size from their row and the text's font; pressed, they wear
+ * the shared held look declared in shared/styles/quiet-icon-button.css.
+ */
 .drawing-settings-text-toggle {
   flex: 0 0 auto;
   font: inherit;
-}
-
-.drawing-settings-text-toggle[aria-pressed='true'] {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
-  background: var(--color-accent-fill);
 }
 
 .drawing-settings-text-area {

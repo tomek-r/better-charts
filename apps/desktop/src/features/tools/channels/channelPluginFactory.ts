@@ -32,6 +32,7 @@ import {
   drawAnchorPriceLabels,
   drawClippedStyledSegment,
   drawFillPolygon,
+  midpointOf,
   type AnchorPriceLabel,
 } from '../geometry/canvasDraw';
 import { paintDrawingText } from '../geometry/drawingText';
@@ -497,11 +498,6 @@ function startOf({ x1, y1 }: PaneSegment): PanePoint {
 /** The second point of a segment. */
 function endOf({ x2, y2 }: PaneSegment): PanePoint {
   return { x: x2, y: y2 };
-}
-
-/** The point halfway between two pane points. */
-function midpointOf(from: PanePoint, to: PanePoint): PanePoint {
-  return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
 }
 
 /** The channel on the pane: its fill under the lines its own rows stroke, then its prices and its label. */

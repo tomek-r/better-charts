@@ -14,6 +14,17 @@ const escapeHtml = (value) =>
       })[char],
   );
 
+/** Opens the trade panel and returns the order ticket once it is visible. */
+async function openOrderTicket(page, expect) {
+  await page.getByRole("button", { name: "Toggle trade panel" }).click();
+  const ticket = page.getByRole("region", {
+    name: "Order ticket",
+    exact: true,
+  });
+  await expect(ticket).toBeVisible();
+  return ticket;
+}
+
 /** Waits two animation frames so a state change has rendered and committed. */
 async function settle(page) {
   await page.evaluate(
@@ -24,4 +35,4 @@ async function settle(page) {
   );
 }
 
-module.exports = { escapeHtml, settle };
+module.exports = { escapeHtml, openOrderTicket, settle };

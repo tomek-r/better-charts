@@ -1,5 +1,5 @@
 /* Colour picker: a swatch button and its portalled popover. Colours come from palette tokens. Its hex field,
-   Add button and opacity percent field take the app's field look from the selector list in select.css. */
+   Add button and opacity percent field take the app's field look from shared/styles/field-look.css. */
 
 /* A checkerboard under translucent colours, drawn from two tokens. */
 .color-face,
@@ -11,9 +11,6 @@
   box-sizing: border-box;
   height: 30px;
   padding: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-surface);
   cursor: pointer;
 }
 
@@ -275,10 +272,7 @@
   justify-content: center;
   height: 30px;
   padding: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
   color: var(--color-muted-strong);
-  background: var(--color-surface);
   cursor: pointer;
 }
 

@@ -25,9 +25,9 @@ Read-only guarantee: this process only ever sends `hello_ack`, one
 
 Framing matches scripts/mock_mt5_bridge.py: 4-byte big-endian length prefix +
 JSON UTF-8 payload, explicitly negotiating legacy MAX_FRAME = 1 MiB, envelope
-{v, type, id, session_id, sent_at_ms, payload}. The frame codec is the shared
-scripts/bridge_framing.py module; the other helpers are copied, so the tool
-imports nothing from the mock.
+{v, type, id, session_id, sent_at_ms, payload}. The frame codec and the
+envelope are the shared scripts/bridge_framing.py module; the other helpers are
+copied, so the tool imports nothing from the mock.
 
 Usage:
     python3 scripts/capture_reconcile_snapshot.py --help
@@ -47,7 +47,7 @@ import struct
 import sys
 import time
 
-from bridge_framing import FrameReader
+from bridge_framing import FrameReader, envelope
 
 MAX_FRAME = 1024 * 1024
 # The legacy transfer limits this tool negotiates: 1 MiB frames, 5000 ticks a page.
@@ -138,24 +138,13 @@ def env_float(name: str, default: float) -> float:
         raise AssertionError(f"{name} must be a number") from None
 
 
-# --- protocol helpers (the frame reader is the shared bridge_framing module) --
+# --- protocol helpers (frame codec and envelope: the shared bridge_framing module) ---
 
 
 def send_frame(conn: socket.socket, message: dict) -> None:
     payload = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     assert 0 < len(payload) <= MAX_FRAME, "capture frame exceeds protocol limit"
     conn.sendall(struct.pack(">I", len(payload)) + payload)
-
-
-def envelope(message_type: str, message_id: str, session_id, payload: dict) -> dict:
-    return {
-        "v": 1,
-        "type": message_type,
-        "id": message_id,
-        "session_id": session_id,
-        "sent_at_ms": int(time.time() * 1000),
-        "payload": payload,
-    }
 
 
 def expect_type(message: dict, expected: str) -> dict:

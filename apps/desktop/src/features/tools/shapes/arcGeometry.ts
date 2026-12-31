@@ -1,3 +1,4 @@
+import { midpointOf } from '../geometry/canvasDraw';
 import { pointInPolygon, type PanePoint } from '../geometry/lineGeometry';
 import { nearOutline } from './multiPointShape';
 import { ovalSpanPoints, type Oval } from './ovalGeometry';
@@ -54,7 +55,7 @@ export function arcOf(chordStart: PanePoint, chordEnd: PanePoint, offAxis: PaneP
   if (!Number.isFinite(height)) {
     return null;
   }
-  const middle = middleOf(chordStart, chordEnd);
+  const middle = midpointOf(chordStart, chordEnd);
   const top = pointOffAxis(middle, span, height);
   const curve = Math.abs(height) < FLAT_ARC_HEIGHT_PX ? null : arcCurveOf(middle, span, height);
   return { start: chordStart, end: chordEnd, top, height, curve };
@@ -72,7 +73,7 @@ export function arcBulgePointOf(chordStart: PanePoint, chordEnd: PanePoint, heig
   if (span === null) {
     return null;
   }
-  return pointOffAxis(middleOf(chordStart, chordEnd), span, height);
+  return pointOffAxis(midpointOf(chordStart, chordEnd), span, height);
 }
 
 /**
@@ -109,11 +110,6 @@ function arcOutlineOf(arc: Arc): PanePoint[] {
     return [arc.start, arc.end];
   }
   return ovalSpanPoints(arc.curve, arc.curve.startAngle, arc.curve.endAngle);
-}
-
-/** The middle of two pane points. */
-function middleOf(from: PanePoint, to: PanePoint): PanePoint {
-  return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
 }
 
 /** The point a signed height off the axis' middle names: on the axis' normal side while the height is positive. */

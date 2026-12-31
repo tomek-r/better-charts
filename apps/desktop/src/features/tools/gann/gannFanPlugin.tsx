@@ -353,6 +353,27 @@ export function GannIconAnchors({ start, end }: GannIconAnchorsProps) {
   );
 }
 
+/** The two corners every Gann rail glyph marks its anchors at: the low left one and the high right one. */
+const GANN_ICON_ANCHOR_START: GannIconAnchor = { x: 4, y: 21 };
+const GANN_ICON_ANCHOR_END: GannIconAnchor = { x: 21, y: 4 };
+
+/**
+ * One Gann rail glyph: the paths its figure draws, the two anchor dots every Gann glyph marks its corners
+ * with and the frame every tool icon draws in.
+ */
+export function gannGlyphOf(figurePaths: readonly string[]): ChartToolIconSpec {
+  const figureLines = figurePaths.map((pathData) => <path key={pathData} d={pathData} />);
+  return {
+    node: (
+      <>
+        {figureLines}
+        <GannIconAnchors start={GANN_ICON_ANCHOR_START} end={GANN_ICON_ANCHOR_END} />
+      </>
+    ),
+    ...LINE_ICON_FRAME,
+  };
+}
+
 /** The rail glyph: the rays of a fan out of A, the diagonal among them, with both anchors marked. */
 const GANN_FAN_ICON: ChartToolIconSpec = {
   node: (

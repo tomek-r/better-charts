@@ -1,6 +1,11 @@
 import { customSeriesDefaultOptions, type CustomSeriesOptions } from 'lightweight-charts';
 import { candleSeriesColors, defaultCandleAppearance, type CandleSeriesColors } from '../../bars/candleAppearance';
-import type { FootprintImbalanceHighlight, FootprintStackedImbalance, ToggledColor } from '../barStyleAppearance';
+import type {
+  FootprintCellAppearance,
+  FootprintImbalanceHighlight,
+  FootprintStackedImbalance,
+  ToggledColor,
+} from '../barStyleAppearance';
 import {
   FOOTPRINT_DEFAULT_BUY_SHADES,
   FOOTPRINT_DEFAULT_DISPLAY,
@@ -14,7 +19,6 @@ import {
   FOOTPRINT_DEFAULT_TYPE,
   FOOTPRINT_DEFAULT_VALUES,
 } from './footprintDefaults';
-import type { FootprintDisplay, FootprintType, FootprintValues } from './footprintModes';
 
 /**
  * What the volume footprint series is drawn with: the library's custom series options, the candle colours
@@ -22,16 +26,8 @@ import type { FootprintDisplay, FootprintType, FootprintValues } from './footpri
  * imbalance marks, the value area and the colour of the row a bar traded most at are drawn from here too.
  */
 export type VolumeFootprintOptions = CustomSeriesOptions &
-  CandleSeriesColors & {
-    /** Whether each bar's cells are graded through its own values, instead of one shade per side. */
-    readonly gradient: boolean;
-    readonly display: FootprintDisplay;
-    readonly type: FootprintType;
-    readonly values: FootprintValues;
-    readonly sellShades: readonly string[];
-    readonly buyShades: readonly string[];
-    /** Whether each bar's cells are followed by a box holding its delta and the volume it traded. */
-    readonly showSummary: boolean;
+  CandleSeriesColors &
+  FootprintCellAppearance & {
     /** Whether the value area's rows are marked on each bar. */
     readonly showValueArea: boolean;
     readonly imbalanceHighlight: FootprintImbalanceHighlight;

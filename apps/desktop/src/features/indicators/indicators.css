@@ -18,7 +18,7 @@
 
 /* The search field, then one row per indicator, scrolling instead of growing past the window.
    `appearance: none` drops WebKit's native search-field chrome; box, border, radius, colour, surface and font
-   are the app's field look, shared through the selector list in shared/ui/select/select.css.
+   are the app's field look, shared through shared/styles/field-look.css.
    Its 10px padding plus 1px border equals the rows' 11px, so the placeholder and the titles share one edge. */
 .indicators-dialog-search {
   appearance: none;

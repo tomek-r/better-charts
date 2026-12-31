@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
-const { settle } = require("./shared.cjs");
+const { openOrderTicket, settle } = require("./shared.cjs");
 
 function loadTypeScriptModule(filePath, ts, req) {
   const compiled = ts.transpileModule(fs.readFileSync(filePath, "utf8"), {
@@ -146,12 +146,7 @@ async function runVersion(
   await page.waitForFunction(
     () => window.__E2E_TAURI_STUB__?.listenerCount("quote-update") === 1,
   );
-  await page.getByRole("button", { name: "Toggle trade panel" }).click();
-  const ticket = page.getByRole("region", {
-    name: "Order ticket",
-    exact: true,
-  });
-  await expect(ticket).toBeVisible();
+  const ticket = await openOrderTicket(page, expect);
   await expect(ticket.locator(".ticket-quote-side.buy b")).not.toHaveText("—");
   await page.waitForTimeout(250);
   await settle(page);

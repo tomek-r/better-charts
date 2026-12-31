@@ -1,10 +1,9 @@
 /* Order ticket, order panel, units sizing and the order surfaces. */
+/* The summary box's border, radius and fill are the shared bordered surface declared in
+   shared/styles/bordered-surface.css. */
 .order-check-result {
   margin-top: 13px;
   padding: 11px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius);
-  background: var(--color-surface);
 }
 
 .order-check-grid {
@@ -303,7 +302,8 @@
   border-color: var(--color-warn-border-soft);
 }
 
-/* Two classes outrank select.css's base `.select-button` whatever the stylesheet order. */
+/* Two classes outrank the base `.select-button` rules of shared/styles/field-look.css and select.css whatever
+   the stylesheet order. */
 .select-button.ticket-ref,
 .select-button.ticket-mode {
   gap: 4px;
@@ -666,7 +666,7 @@ span.ticket-mode {
 }
 
 /* Its border, panel fill, radius and shadow are the shared floating-menu surface
-   declared with .tool-flyout in shared/ui/popup/popup-surface.css. */
+   declared in shared/styles/floating-menu.css. */
 .ticket-menu {
   position: absolute;
   top: calc(100% + 4px);

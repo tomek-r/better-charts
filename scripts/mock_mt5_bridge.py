@@ -12,7 +12,7 @@ import struct
 import sys
 import time
 
-from bridge_framing import FrameReader
+from bridge_framing import FrameReader, envelope
 
 BRIDGE_CONFIG = json.loads((Path(__file__).resolve().parent.parent / "config/bridge.json").read_text())
 MQ5_VERSIONS = json.loads((Path(__file__).resolve().parent.parent / "config/mq5-versions.json").read_text())
@@ -45,10 +45,6 @@ def send_frame(conn: socket.socket, message: dict, max_frame: int = MAX_FRAME) -
     payload = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     assert 0 < len(payload) <= max_frame, "mock frame exceeds protocol limit"
     conn.sendall(struct.pack(">I", len(payload)) + payload)
-
-
-def envelope(message_type: str, message_id: str, session_id: str | None, payload: dict) -> dict:
-    return {"v": 1, "type": message_type, "id": message_id, "session_id": session_id, "sent_at_ms": int(time.time() * 1000), "payload": payload}
 
 
 # The mock's synthetic tape: one tick record every TICK_INTERVAL_MS inside a range,
@@ -858,6 +854,17 @@ def maybe_heartbeat(conn: socket.socket, session_id: str, heartbeat_state: dict)
         heartbeat_state["next"] = now + HEARTBEAT_SECONDS
 
 
+def handle_history_or_reconcile_request(reader: FrameReader, conn: socket.socket, session_id: str | None,
+                                        message: dict) -> bool:
+    """Answers a reconcile_request, a tick_history_request or an older-history page that a
+    wait read while it was waiting for another frame; False for every other frame."""
+    if handle_reconcile(reader, conn, session_id, message):
+        return True
+    if handle_tick_history(reader, conn, session_id, message):
+        return True
+    return handle_history_page(reader, conn, session_id, message)
+
+
 def wait_for(reader: FrameReader, conn: socket.socket, expected_type: str | tuple[str, ...], session_id: str, deadline: float, heartbeat_state: dict) -> dict:
     expected_types = (expected_type,) if isinstance(expected_type, str) else expected_type
     while True:
@@ -871,11 +878,7 @@ def wait_for(reader: FrameReader, conn: socket.socket, expected_type: str | tupl
             assert message.get("session_id") == session_id
             continue
         assert message.get("session_id") == session_id, message
-        if handle_reconcile(reader, conn, session_id, message):
-            continue
-        if handle_tick_history(reader, conn, session_id, message):
-            continue
-        if handle_history_page(reader, conn, session_id, message):
+        if handle_history_or_reconcile_request(reader, conn, session_id, message):
             continue
         if handle_close_request(conn, session_id, message):
             continue
@@ -895,11 +898,7 @@ def wait_for(reader: FrameReader, conn: socket.socket, expected_type: str | tupl
 def next_non_reconcile(reader: FrameReader, conn: socket.socket, session_id: str | None, deadline: float) -> dict:
     while True:
         message = reader.next_message(deadline)
-        if handle_reconcile(reader, conn, session_id, message):
-            continue
-        if handle_tick_history(reader, conn, session_id, message):
-            continue
-        if handle_history_page(reader, conn, session_id, message):
+        if handle_history_or_reconcile_request(reader, conn, session_id, message):
             continue
         if handle_chart_feed(message):
             continue
