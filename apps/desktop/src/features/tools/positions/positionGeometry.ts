@@ -3,6 +3,7 @@ import type { RenderBar } from '../../chart/engine/bars/renderBar';
 import type { TimeModel } from '../../chart/engine/bars/timeModel';
 import type { ChartToolHost } from '../../chart/engine/tools/toolContract';
 import { fractionalSlotOf, slotToTimeMs, timePriceOf, type GeometricAnchor } from '../geometry/anchorPoint';
+import { instrumentTickSizeOf } from '../geometry/instrumentTickSize';
 import { HIT_TOLERANCE_PX, type PanePoint, type PaneSegment } from '../geometry/lineGeometry';
 import { handleOf, type GeometricDrawingContext, type GeometricHandle } from '../geometry/pointDrawingTool';
 import {
@@ -491,11 +492,7 @@ function visibleBarCountOf(host: ChartToolHost): number {
 
 /** The price step the chart trades in: the instrument's tick, else one unit of its last shown decimal. */
 function tickSizeOf(host: ChartToolHost): number {
-  const tickSize = Number(host.currentMarket.instrument?.()?.tickSize);
-  if (isPositiveNumber(tickSize)) {
-    return tickSize;
-  }
-  return 1 / 10 ** (host.barSeries.pricePrecision ?? FALLBACK_PRICE_PRECISION);
+  return instrumentTickSizeOf(host) ?? 1 / 10 ** (host.barSeries.pricePrecision ?? FALLBACK_PRICE_PRECISION);
 }
 
 /** The time one bar slot sits at, or undefined while the chart cannot place that slot. */

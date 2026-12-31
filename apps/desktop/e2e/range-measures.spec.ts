@@ -7,8 +7,8 @@ import {
   showBarsRange,
   showDateTimeRange,
   showPercentRange,
-  showPipsRange,
   showPriceRange,
+  showTicksRange,
   showVolume,
 } from '../src/features/tools/measurers/rangeMeasures';
 
@@ -39,11 +39,20 @@ const LATER_SLOT = 5;
 const OPENING_PRICE = 1.1;
 const CLOSING_PRICE = 1.4;
 
+/** A quote as the app holds it, with its bid and its ask. */
+interface Quote {
+  readonly bid: string;
+  readonly ask: string;
+}
+
 /**
  * A quote written with one decimal on both sides. No pane reads a price with fewer than two decimals, so a
- * change of 0.3 between two ends reads '0.30' and counts as 30 pips.
+ * change of 0.3 between two ends reads '0.30' and counts as 30 ticks while the symbol names no tick size.
  */
-const ONE_DECIMAL_QUOTE = { bid: '1.1', ask: '1.2' };
+const ONE_DECIMAL_QUOTE: Quote = { bid: '1.1', ask: '1.2' };
+
+/** The tick size a symbol names: twenty-five of the quote's two-decimal price steps. */
+const SYMBOL_TICK_SIZE = '0.25';
 
 /** How long the earlier and the later slot are apart: three M1 bars. */
 const THREE_MINUTES_MS = 180_000;
@@ -59,12 +68,15 @@ function endAt(slot: number, price = OPENING_PRICE): RangeEnd {
   return { timeMs: (FIRST_BAR_SECONDS + slot * BAR_SECONDS) * MS_PER_SECOND, price };
 }
 
-/** The host a range measures against: the ten loaded bars, and the quote its price decimals come from. */
-function hostOf(quote: { bid: string; ask: string } | undefined): unknown {
+/** The host a range measures against: the ten loaded bars, the quote's decimals and the symbol's tick size. */
+function hostOf(quote: Quote | undefined, tickSize?: string): unknown {
   const bars = BAR_TICKS.map((volume, slot) => ({ time: FIRST_BAR_SECONDS + slot * BAR_SECONDS, volume }));
   return {
     barSeries: { bars, timeframe: 'M1', intervalSeconds: BAR_SECONDS },
-    currentMarket: { quote: () => quote },
+    currentMarket: {
+      quote: () => quote,
+      instrument: () => (tickSize === undefined ? undefined : { tickSize }),
+    },
   };
 }
 
@@ -72,31 +84,37 @@ function hostOf(quote: { bid: string; ask: string } | undefined): unknown {
 function rangeContextOf(
   anchors: readonly RangeEnd[],
   switches: readonly string[],
-  quote?: { bid: string; ask: string },
+  quote?: Quote,
+  tickSize?: string,
 ): GeometricDrawingContext {
   const settings = Object.fromEntries(switches.map((id): [string, boolean] => [id, true]));
-  return { host: hostOf(quote), anchors, settings } as unknown as GeometricDrawingContext;
+  return { host: hostOf(quote, tickSize), anchors, settings } as unknown as GeometricDrawingContext;
 }
 
 /** The range from the earlier slot to the later one, whose second end sits at the closing price. */
-function forwardRange(switches: readonly string[], quote?: { bid: string; ask: string }): GeometricDrawingContext {
-  return rangeContextOf([endAt(EARLIER_SLOT), endAt(LATER_SLOT, CLOSING_PRICE)], switches, quote);
+function forwardRange(switches: readonly string[], quote?: Quote, tickSize?: string): GeometricDrawingContext {
+  return rangeContextOf([endAt(EARLIER_SLOT), endAt(LATER_SLOT, CLOSING_PRICE)], switches, quote, tickSize);
 }
 
-test('a forward price range reads its change, percentage and pips', () => {
-  const range = forwardRange([showPriceRange, showPercentRange, showPipsRange], ONE_DECIMAL_QUOTE);
-  expect(priceRangeText(range)).toBe('0.30 (27.27%), 30 pips');
+test('a forward price range reads its change, percentage and ticks', () => {
+  const range = forwardRange([showPriceRange, showPercentRange, showTicksRange], ONE_DECIMAL_QUOTE);
+  expect(priceRangeText(range)).toBe('0.30 (27.27%), 30 ticks');
 });
 
-test('a price range without a quote leaves the pips out', () => {
-  const range = forwardRange([showPriceRange, showPercentRange, showPipsRange]);
+test('a symbol tick size replaces the quote fallback', () => {
+  const range = forwardRange([showPriceRange, showPercentRange, showTicksRange], ONE_DECIMAL_QUOTE, SYMBOL_TICK_SIZE);
+  expect(priceRangeText(range)).toBe('0.30 (27.27%), 1 ticks');
+});
+
+test('a price range without a quote leaves the ticks out', () => {
+  const range = forwardRange([showPriceRange, showPercentRange, showTicksRange]);
   expect(priceRangeText(range)).toBe('0.30 (27.27%)');
 });
 
 test('each price switch that is off drops its part of the row', () => {
   const quote = ONE_DECIMAL_QUOTE;
-  expect(priceRangeText(forwardRange([showPercentRange, showPipsRange], quote))).toBe('27.27%, 30 pips');
-  expect(priceRangeText(forwardRange([showPriceRange, showPipsRange], quote))).toBe('0.30, 30 pips');
+  expect(priceRangeText(forwardRange([showPercentRange, showTicksRange], quote))).toBe('27.27%, 30 ticks');
+  expect(priceRangeText(forwardRange([showPriceRange, showTicksRange], quote))).toBe('0.30, 30 ticks');
   expect(priceRangeText(forwardRange([showPriceRange, showPercentRange], quote))).toBe('0.30 (27.27%)');
   expect(priceRangeText(forwardRange([], quote))).toBe('');
 });

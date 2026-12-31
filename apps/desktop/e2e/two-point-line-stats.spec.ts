@@ -19,8 +19,8 @@ import {
   distanceText,
   durationText,
   percentText,
-  pipsText,
   priceChangeText,
+  ticksText,
 } from '../src/features/tools/lines/lineStats';
 import { drawLineStatsCard } from '../src/features/tools/lines/lineStatsCard';
 import { trendAnglePlugin } from '../src/features/tools/lines/trendAnglePlugin';
@@ -52,7 +52,7 @@ import {
 const STATS_IDS: ReadonlyArray<readonly [string, string]> = [
   ['showPriceRange', 'Price range'],
   ['showPercentPriceRange', 'Percent change'],
-  ['showPipsPriceRange', 'Change in pips'],
+  ['showTicksPriceRange', 'Change in ticks'],
   ['showBarsRange', 'Bars range'],
   ['showDateTimeRange', 'Date/time range'],
   ['showDistance', 'Distance'],
@@ -65,7 +65,7 @@ const STATS_IDS: ReadonlyArray<readonly [string, string]> = [
 const SELECTED_ONLY_STATS: Readonly<Record<string, string | boolean>> = {
   showPriceRange: false,
   showPercentPriceRange: false,
-  showPipsPriceRange: false,
+  showTicksPriceRange: false,
   showBarsRange: false,
   showDateTimeRange: false,
   showDistance: false,
@@ -78,7 +78,7 @@ const SELECTED_ONLY_STATS: Readonly<Record<string, string | boolean>> = {
 const INFO_LINE_STATS: Readonly<Record<string, string | boolean>> = {
   showPriceRange: true,
   showPercentPriceRange: true,
-  showPipsPriceRange: true,
+  showTicksPriceRange: true,
   showBarsRange: true,
   showDateTimeRange: true,
   showDistance: true,
@@ -91,7 +91,7 @@ const INFO_LINE_STATS: Readonly<Record<string, string | boolean>> = {
 const TREND_ANGLE_STATS: Readonly<Record<string, string | boolean>> = {
   showPriceRange: false,
   showPercentPriceRange: false,
-  showPipsPriceRange: false,
+  showTicksPriceRange: false,
   showBarsRange: false,
   statsPosition: 'right',
   alwaysShowStats: false,
@@ -108,13 +108,13 @@ const STATS_POSITION_CHOICES = [
 const STATS_GROUP = 'Stats';
 
 /** The measure ids an info line stored before TradingView's Stats options renamed them. */
-const RENAMED_MEASURE_IDS = ['showPercentRange', 'showPipsRange', 'showDateRange'];
+const RENAMED_MEASURE_IDS = ['showPercentRange', 'showDateRange'];
 
 /** Every measure switched on, which is the one card that carries all four rows. */
 const EVERY_STAT_ON: SettingValues = {
   showPriceRange: true,
   showPercentPriceRange: true,
-  showPipsPriceRange: true,
+  showTicksPriceRange: true,
   showBarsRange: true,
   showDateTimeRange: true,
   showDistance: true,
@@ -126,9 +126,15 @@ const FIRST_PRICE = 1.1005;
 const SECOND_PRICE = 1.103;
 const PRICE_CHANGE = SECOND_PRICE - FIRST_PRICE;
 
-/** The quote the app has arrived at, whose five decimals make a pip span ten price steps. */
+/** The quote the app has arrived at, whose five decimals make the fallback tick one price step. */
 const QUOTE = { bid: '1.10000', ask: '1.10025' };
 const QUOTE_DIGITS = quoteDigits(QUOTE.bid, QUOTE.ask);
+
+/**
+ * The tick size the host falls back to while it names no instrument tick: one unit of the quote's last
+ * decimal.
+ */
+const QUOTE_TICK_SIZE = 10 ** -QUOTE_DIGITS;
 
 /** The plot area the card is held inside, in pane CSS px. */
 const PANE = { x: 0, y: 0, width: 800, height: 600 };
@@ -166,12 +172,12 @@ const LINE_MIDDLE_X = (FIRST_POINT.x + SECOND_POINT.x) / 2;
 
 /**
  * The row a card with all seven stats on opens with: the change and its percentage paired in parentheses,
- * then its pips, joined the way the info line joins the same measures.
+ * then its ticks, joined the way the info line joins the same measures.
  */
 function priceRowOfAllStats(): string {
   const change = priceChangeText(PRICE_CHANGE, QUOTE_DIGITS);
   const percent = percentText(PRICE_CHANGE, FIRST_PRICE);
-  return `${change} (${percent}), ${pipsText(PRICE_CHANGE, QUOTE_DIGITS)}`;
+  return `${change} (${percent}), ${ticksText(PRICE_CHANGE, QUOTE_TICK_SIZE)}`;
 }
 
 /** The loaded history every case shares: whole bars, so each anchor lands on a bar's own slot. */
@@ -192,7 +198,7 @@ function barsOfHistory(): RenderBar[] {
   return bars;
 }
 
-/** A host that answers what a card reads: the plot area, the bars, and the quote its pips count in. */
+/** A host that answers what a card reads: the plot area, the bars, and the quote its ticks count in. */
 function statsHost(): ChartToolHost {
   return {
     geometry: { viewport: () => ({ chartRect: PANE }) },
@@ -364,7 +370,7 @@ test('the trend angle declares its own subset: no line ends, no date range, dist
     'showPriceLabels',
     'showPriceRange',
     'showPercentPriceRange',
-    'showPipsPriceRange',
+    'showTicksPriceRange',
     'showBarsRange',
     'statsPosition',
     'alwaysShowStats',
@@ -399,18 +405,24 @@ test('an info line saved before the Stats options resolves to a centred card tha
   expect(settings.alwaysShowStats).toBe(true);
 });
 
-test('an info line saved under the old measure ids keeps an explicit false and turns a missing switch on', () => {
-  const settings = exportedSettings({ showPercentRange: false, showPipsRange: true });
+test('an info line saved with an old measure id keeps an explicit false and turns a missing switch on', () => {
+  const settings = exportedSettings({ showPercentRange: false });
 
   expect(settings.showPercentPriceRange).toBe(false);
-  expect(settings.showPipsPriceRange).toBe(true);
-  for (const keptId of ['showPriceRange', 'showBarsRange', 'showDateTimeRange', 'showDistance', 'showAngle']) {
+  for (const keptId of [
+    'showPriceRange',
+    'showTicksPriceRange',
+    'showBarsRange',
+    'showDateTimeRange',
+    'showDistance',
+    'showAngle',
+  ]) {
     expect(settings[keptId]).toBe(true);
   }
 });
 
 test('the measure ids an older info line stored are gone from the settings it exports', () => {
-  const storedOldIds: SettingValues = { showPercentRange: true, showPipsRange: true, showDateRange: true };
+  const storedOldIds: SettingValues = { showPercentRange: true, showDateRange: true };
   const exportedIds = Object.keys(exportedSettings(storedOldIds));
 
   for (const renamedId of RENAMED_MEASURE_IDS) {
