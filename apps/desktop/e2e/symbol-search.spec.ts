@@ -353,7 +353,10 @@ test('a stale symbol history failure cannot affect a newer accepted selection', 
   });
 
   const selectSearchResult = async (symbol: string) => {
-    const { dialog, input } = await openSymbolSearch(page);
+    // While OLD's history is pending the load screen lies over the header and this dialog, so only keys reach them.
+    await page.keyboard.press('Control+k');
+    const dialog = page.getByRole('dialog', { name: 'Search symbols' });
+    const input = dialog.getByPlaceholder('Search symbol — e.g. NAS100');
     await answerSymbolSearch(
       page,
       input,
@@ -361,7 +364,9 @@ test('a stale symbol history failure cannot affect a newer accepted selection', 
       [brokerSymbolFixture(symbol, `${symbol} description`)],
       symbol === 'OLD' ? 1 : 2,
     );
-    await chooseSearchResult(dialog, symbol);
+    await expect(dialog.getByText(`${symbol} description`)).toBeVisible();
+    await input.press('Enter');
+    await expect(dialog).toBeHidden();
   };
 
   await selectSearchResult('OLD');
