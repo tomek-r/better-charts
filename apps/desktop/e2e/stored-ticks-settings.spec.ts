@@ -22,6 +22,15 @@ const FIRST_BROKER_SUM_LABEL = 'Size: 4.0 MB';
 const SECOND_BROKER_BYTES = 2_097_152;
 const SECOND_BROKER_LABEL = '2.0 MB';
 const BOTH_BROKERS_LABEL = 'Size: 6.0 MB';
+const LIMIT_FIELD_LABEL = 'Maximum size (GB)';
+const NO_LIMIT_PLACEHOLDER = 'No limit';
+const APPLY_BUTTON_NAME = 'Apply';
+/** 4 MiB written in the GB the field takes: the size of the first broker, typed as text. */
+const LIMIT_GB_TEXT = '0.00390625';
+const LIMIT_BYTES = FIRST_BROKER_BYTES;
+const LIMITED_SIZE_LABEL = FIRST_BROKER_SUM_LABEL;
+const INVALID_LIMIT_TEXT = 'abc';
+const INVALID_LIMIT_HINT = 'Enter a size above 0, or leave it empty for no limit.';
 
 type StoredTicksBroker = { readonly server: string; readonly bytes: number };
 
@@ -46,17 +55,22 @@ type StoredTicksDialog = {
   sizeLine: Locator;
   clearAllButton: Locator;
   brokerList: Locator;
+  limitInput: Locator;
+  applyLimitButton: Locator;
 };
 
 async function showStoredTicks(page: Page): Promise<StoredTicksDialog> {
   await page.getByRole('button', { name: 'App settings', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'App settings' });
   await expect(dialog).toBeVisible();
+  const limitRow = dialog.locator('.settings-stored-ticks-limit');
   return {
     dialog,
     sizeLine: dialog.locator(SIZE_LINE),
     clearAllButton: dialog.getByRole('button', { name: CLEAR_ALL_BUTTON_NAME, exact: true }),
     brokerList: dialog.getByRole('list', { name: BROKER_LIST_NAME }),
+    limitInput: dialog.getByLabel(LIMIT_FIELD_LABEL, { exact: true }),
+    applyLimitButton: limitRow.getByRole('button', { name: APPLY_BUTTON_NAME, exact: true }),
   };
 }
 
@@ -102,6 +116,11 @@ async function openStoredTicksWithRejection(
   await gotoWithStub(page, { responses: { get_tick_store_brokers: brokers } });
   await rejectCommand(page, command);
   return showStoredTicks(page);
+}
+
+async function enterStoredTicksLimit(storedTicks: StoredTicksDialog, limitText: string): Promise<void> {
+  await storedTicks.limitInput.fill(limitText);
+  await storedTicks.applyLimitButton.click();
 }
 
 test('the stored ticks size shows in MB', async ({ page }) => {
@@ -206,4 +225,56 @@ test('clearing stored ticks saves no app setting', async ({ page }) => {
   await clearStoredTicks(storedTicks);
   const invocations = await stubInvocations(page);
   expect(invocations.some(({ cmd }) => cmd === 'save_app_settings')).toBe(false);
+});
+
+test('no saved limit leaves the field empty with the No limit placeholder', async ({ page }) => {
+  const storedTicks = await openStoredTicks(page, SAMPLE_STORED_BROKERS);
+  await expect(storedTicks.limitInput).toHaveValue('');
+  await expect(storedTicks.limitInput).toHaveAttribute('placeholder', NO_LIMIT_PLACEHOLDER);
+  await expect(storedTicks.applyLimitButton).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('applying a 4 MiB limit sends maxBytes, trims the store and shows 4.0 MB', async ({ page }) => {
+  const storedTicks = await openStoredTicks(page, BOTH_STORED_BROKERS);
+  await enterStoredTicksLimit(storedTicks, LIMIT_GB_TEXT);
+  await expect(storedTicks.sizeLine).toHaveText(LIMITED_SIZE_LABEL);
+  const limits = (await stubInvocations(page)).filter(({ cmd }) => cmd === 'set_tick_store_limit');
+  expect(limits.map(({ args }) => args)).toEqual([{ maxBytes: LIMIT_BYTES }]);
+});
+
+test('reopening the settings dialog shows the applied limit', async ({ page }) => {
+  const storedTicks = await openStoredTicks(page, BOTH_STORED_BROKERS);
+  await enterStoredTicksLimit(storedTicks, LIMIT_GB_TEXT);
+  await expect(storedTicks.sizeLine).toHaveText(LIMITED_SIZE_LABEL);
+  await page.keyboard.press('Escape');
+  await expect(storedTicks.dialog).toBeHidden();
+  const reopened = await showStoredTicks(page);
+  await expect(reopened.limitInput).not.toHaveValue('');
+  expect(Number(await reopened.limitInput.inputValue())).toBeCloseTo(Number(LIMIT_GB_TEXT), 3);
+});
+
+test('Enter in the field applies the limit without saving the app settings', async ({ page }) => {
+  const storedTicks = await openStoredTicks(page, BOTH_STORED_BROKERS);
+  await storedTicks.limitInput.fill(LIMIT_GB_TEXT);
+  await storedTicks.limitInput.press('Enter');
+  await expect(storedTicks.sizeLine).toHaveText(LIMITED_SIZE_LABEL);
+  await expect(storedTicks.dialog).toBeVisible();
+  const invocations = await stubInvocations(page);
+  expect(invocations.some(({ cmd }) => cmd === 'save_app_settings')).toBe(false);
+});
+
+test('a size that is not a number shows the invalid hint and applies nothing', async ({ page }) => {
+  const storedTicks = await openStoredTicks(page, BOTH_STORED_BROKERS);
+  await storedTicks.limitInput.fill(INVALID_LIMIT_TEXT);
+  await storedTicks.applyLimitButton.click({ force: true });
+  await expect(storedTicks.dialog.getByText(INVALID_LIMIT_HINT)).toBeVisible();
+  const limits = (await stubInvocations(page)).filter(({ cmd }) => cmd === 'set_tick_store_limit');
+  expect(limits).toHaveLength(0);
+});
+
+test('a rejected limit shows the host reason and keeps the typed size', async ({ page }) => {
+  const storedTicks = await openStoredTicksWithRejection(page, BOTH_STORED_BROKERS, 'set_tick_store_limit');
+  await enterStoredTicksLimit(storedTicks, LIMIT_GB_TEXT);
+  await expect(page.getByRole('alert')).toContainText(HOST_FAILURE);
+  await expect(storedTicks.limitInput).toHaveValue(LIMIT_GB_TEXT);
 });

@@ -583,6 +583,8 @@ export async function installTauriStub(
       get_tick_store_brokers: [],
       clear_tick_store: 'reactive',
       clear_broker_ticks: 'reactive',
+      get_tick_store_limit: null,
+      set_tick_store_limit: 'reactive',
       get_bridge_status: {
         state: 'connected',
         protocolVersion: '2.1',
@@ -2528,8 +2530,14 @@ export async function installTauriStub(
         return null;
       }
       if (cmd === 'clear_broker_ticks' && responses[cmd] === 'reactive') {
-        const listedBrokers = responses.get_tick_store_brokers as Array<{ server: string; bytes: number }>;
+        const listedBrokers = listedStoredTicksBrokers();
         responses.get_tick_store_brokers = listedBrokers.filter((broker) => broker.server !== args.server);
+        return null;
+      }
+      if (cmd === 'set_tick_store_limit' && responses[cmd] === 'reactive') {
+        const maxBytes = typeof args.maxBytes === 'number' ? args.maxBytes : null;
+        responses.get_tick_store_limit = maxBytes;
+        responses.get_tick_store_brokers = trimmedStoredTicksBrokers(listedStoredTicksBrokers(), maxBytes);
         return null;
       }
       const scripted = responses[cmd];
@@ -2538,6 +2546,35 @@ export async function installTauriStub(
       }
       const json = JSON.stringify(scripted);
       return json === undefined ? null : JSON.parse(json);
+    }
+
+    /** One broker's stored ticks as `get_tick_store_brokers` lists them: its server and the bytes it holds. */
+    type StubStoredTicksBroker = { server: string; bytes: number };
+
+    /** The brokers the store lists right now, none until a test scripts some. */
+    function listedStoredTicksBrokers(): StubStoredTicksBroker[] {
+      const listed = responses.get_tick_store_brokers;
+      return Array.isArray(listed) ? (listed as StubStoredTicksBroker[]) : [];
+    }
+
+    /**
+     * `brokers` under `maxBytes`: what is over the limit is dropped off the first listed brokers, as the
+     * store deletes its oldest ticks once the limit is saved. No limit leaves every broker as listed.
+     */
+    function trimmedStoredTicksBrokers(
+      brokers: readonly StubStoredTicksBroker[],
+      maxBytes: number | null,
+    ): StubStoredTicksBroker[] {
+      const totalBytes = brokers.reduce((total, broker) => total + broker.bytes, 0);
+      if (maxBytes === null || totalBytes <= maxBytes) {
+        return [...brokers];
+      }
+      let excessBytes = totalBytes - maxBytes;
+      return brokers.map((broker) => {
+        const droppedBytes = Math.min(broker.bytes, excessBytes);
+        excessBytes -= droppedBytes;
+        return { ...broker, bytes: broker.bytes - droppedBytes };
+      });
     }
 
     // The real Tauri runtime sets this; @tauri-apps/api/core isTauri() reads it.

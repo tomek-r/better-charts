@@ -2,9 +2,11 @@
 //! Disposable: never an input to an order.
 
 mod block;
+mod size_limit;
 mod store;
 
 use crate::chart_database::run_blocking;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::Arc;
 use store::{BrokerTickSize, TickStore};
@@ -126,6 +128,20 @@ impl TickStoreState {
         run_blocking(UNAVAILABLE_MESSAGE, move || store.clear()).await
     }
 
+    /// Answers the maximum bytes the stored ticks may hold, or that the store is
+    /// unavailable.
+    pub(crate) fn size_limit(&self) -> Result<Option<NonZeroU64>, String> {
+        Ok(self.store_or_unavailable()?.size_limit())
+    }
+
+    /// Stores the maximum bytes the stored ticks may hold, or removes the limit
+    /// for None, trimming the stored ticks at once, or reports that the store is
+    /// unavailable.
+    pub(crate) async fn set_size_limit(&self, max_bytes: Option<NonZeroU64>) -> Result<(), String> {
+        let store = self.store_or_unavailable()?;
+        run_blocking(UNAVAILABLE_MESSAGE, move || store.set_size_limit(max_bytes)).await
+    }
+
     fn store_or_unavailable(&self) -> Result<Arc<TickStore>, String> {
         self.0
             .clone()
@@ -156,6 +172,23 @@ pub(crate) async fn clear_tick_store(
     state: tauri::State<'_, TickStoreState>,
 ) -> Result<(), String> {
     state.clear().await
+}
+
+/// Answers the maximum bytes the stored ticks may hold, or None when no limit is set.
+#[tauri::command]
+pub(crate) async fn get_tick_store_limit(
+    state: tauri::State<'_, TickStoreState>,
+) -> Result<Option<NonZeroU64>, String> {
+    state.size_limit()
+}
+
+/// Sets the maximum bytes the stored ticks may hold, or removes the limit for None.
+#[tauri::command]
+pub(crate) async fn set_tick_store_limit(
+    state: tauri::State<'_, TickStoreState>,
+    max_bytes: Option<NonZeroU64>,
+) -> Result<(), String> {
+    state.set_size_limit(max_bytes).await
 }
 
 #[cfg(all(test, not(windows)))]

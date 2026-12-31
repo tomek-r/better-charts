@@ -128,6 +128,47 @@
   cursor: default;
 }
 
+/* The maximum-size field and its Apply button: one row, the label text above both, the button as tall
+   as the input and flush with its bottom edge. The field's own margins sit on the row, not doubled. */
+.settings-stored-ticks-limit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  column-gap: 8px;
+  row-gap: 9px;
+  min-width: 0;
+  margin: 18px 0 8px;
+}
+
+/* Dissolved so the label text, the input and the button share the row's own grid tracks. */
+.settings-stored-ticks-limit .settings-field {
+  display: contents;
+}
+
+.settings-stored-ticks-limit .settings-field > span {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.settings-stored-ticks-limit .settings-field input {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.settings-stored-ticks-limit .settings-clear-ticks-button {
+  grid-column: 2;
+  grid-row: 2;
+  white-space: nowrap;
+}
+
+.settings-field input[aria-invalid='true'] {
+  border-color: var(--color-danger-text);
+}
+
+.settings-field input:disabled {
+  color: var(--color-muted-strong);
+}
+
 /* Stored ticks by broker: one compact row per server, the name yielding to an ellipsis so a long
    server name never pushes the size or the clear button past a narrow 320 px page. */
 

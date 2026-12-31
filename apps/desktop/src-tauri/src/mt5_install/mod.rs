@@ -31,6 +31,8 @@ pub(crate) mod install;
 pub(crate) mod locate;
 pub(crate) mod restart;
 
+pub(crate) use install::write_atomically;
+
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

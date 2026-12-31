@@ -1,3 +1,5 @@
+use std::io;
+use std::num::NonZeroU64;
 use std::path::Path;
 
 use sqlite_store::{rusqlite, Migration, SqliteDatabase, StoreError};
@@ -7,11 +9,19 @@ use trading_core::protocol::{MarketTick, TickHistoryRequest, TickHistorySnapshot
 use trading_core::tick_bars::PricedTick;
 
 use super::block::{decode, decode_priced_range, decode_range, encode, TickBlockError};
+use super::size_limit::SizeLimit;
 use crate::disposable_database::open_disposable;
 
 const APPLICATION_ID: i32 = 0x4243_5431;
 const SCHEMA_VERSION: u32 = 1;
 const REQUEST_ID: &str = "tick-store";
+/// The file beside the database that keeps the store's size limit, outside the
+/// database because the database file is replaced when SQLite cannot use it.
+const SIZE_LIMIT_FILE_NAME: &str = "tick-store-limit.json";
+/// The limit is trimmed to nine tenths of itself once the store is over it: the
+/// freed room holds the next pages, so a full store does not delete on every save.
+const TRIM_TARGET_NUMERATOR: u64 = 9;
+const TRIM_TARGET_DENOMINATOR: u64 = 10;
 
 /// The ticks one block answers: its kept ticks, how many raw ticks of the query it answered, and
 /// whether it held a query tick past the limit.
@@ -69,6 +79,14 @@ const INSERT_BLOCK_SQL: &str = "\
 INSERT INTO tick_blocks (account_key, symbol, from_ms, to_ms, tick_size, ticks)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
+const TOTAL_TICK_BYTES_SQL: &str = "SELECT coalesce(sum(length(ticks)), 0) FROM tick_blocks";
+
+const OLDEST_BLOCK_BYTES_SQL: &str = "\
+SELECT rowid, length(ticks) FROM tick_blocks
+ORDER BY from_ms, rowid";
+
+const DELETE_BLOCK_BY_ROWID_SQL: &str = "DELETE FROM tick_blocks WHERE rowid = ?1";
+
 /// One row per broker server: the account key's slice after its first `@`, or
 /// the whole key when it holds none (`instr` answers 0, so the slice starts at 1).
 const BROKER_SIZES_SQL: &str = "\
@@ -85,6 +103,8 @@ pub(super) enum TickStoreError {
     Block(#[from] TickBlockError),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error("Could not save the size limit of the stored ticks: {0}")]
+    SizeLimit(io::Error),
 }
 
 /// The bytes the stored ticks of one broker server hold.
@@ -113,13 +133,19 @@ pub(crate) struct PricedTickPage {
 /// Raw ticks stored as binary blocks in a disposable SQLite file.
 pub(super) struct TickStore {
     database: SqliteDatabase,
+    size_limit: SizeLimit,
 }
 
 impl TickStore {
-    /// Opens the store, replacing the file when SQLite cannot use it.
+    /// Opens the store, replacing the file when SQLite cannot use it, and loads the
+    /// size limit kept beside it.
     pub(super) fn open(path: &Path) -> Result<Self, StoreError> {
         let database = open_disposable(path, APPLICATION_ID, MIGRATIONS)?;
-        Ok(Self { database })
+        let size_limit = SizeLimit::load(path.with_file_name(SIZE_LIMIT_FILE_NAME));
+        Ok(Self {
+            database,
+            size_limit,
+        })
     }
 
     /// Stores the ticks of the range the page certifies, cut at the settled time.
@@ -157,6 +183,13 @@ impl TickStore {
                 delete_symbol_blocks(connection, account_key, page.symbol.as_str())?;
             }
             insert_blocks(connection, account_key, page, &blocks)?;
+            if blocks.is_empty() {
+                return Ok(());
+            }
+            if let Some(max_bytes) = self.size_limit.max_bytes() {
+                // SQLite reuses the freed pages, so no space reclaim is needed here.
+                delete_oldest_over(connection, max_bytes)?;
+            }
             Ok(())
         })?;
         match encode_error {
@@ -253,6 +286,34 @@ impl TickStore {
     /// Deletes the blocks of every account on `server` and reclaims their disk space.
     pub(super) fn clear_broker(&self, server: &str) -> Result<(), StoreError> {
         self.delete_blocks(DELETE_BROKER_BLOCKS_SQL, rusqlite::params![server])
+    }
+
+    /// Answers the maximum bytes the stored ticks may hold, or None when the store
+    /// has no limit.
+    pub(super) fn size_limit(&self) -> Option<NonZeroU64> {
+        self.size_limit.max_bytes()
+    }
+
+    /// Stores `max_bytes` as the maximum bytes the stored ticks may hold, trimming
+    /// the stored ticks at once and reclaiming their disk space; None removes the
+    /// limit and deletes nothing.
+    pub(super) fn set_size_limit(
+        &self,
+        max_bytes: Option<NonZeroU64>,
+    ) -> Result<(), TickStoreError> {
+        self.size_limit
+            .replace(max_bytes)
+            .map_err(TickStoreError::SizeLimit)?;
+        let Some(max_bytes) = max_bytes else {
+            return Ok(());
+        };
+        let trimmed = self
+            .database
+            .write(|connection| Ok(delete_oldest_over(connection, max_bytes)?))?;
+        if trimmed {
+            self.database.reclaim_space()?;
+        }
+        Ok(())
     }
 
     fn delete_blocks(&self, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<(), StoreError> {
@@ -549,6 +610,67 @@ fn insert_blocks(
                 block.block_bytes.as_slice(),
             ],
         )?;
+    }
+    Ok(())
+}
+
+fn total_stored_bytes(connection: &rusqlite::Connection) -> rusqlite::Result<u64> {
+    let total: i64 = connection.query_row(TOTAL_TICK_BYTES_SQL, [], |row| row.get(0))?;
+    Ok(u64::try_from(total).unwrap_or_default())
+}
+
+/// Nine tenths of `limit`, rounded down.
+fn trim_target(limit: u64) -> u64 {
+    let whole_tenths = limit / TRIM_TARGET_DENOMINATOR;
+    let partial_tenths =
+        limit % TRIM_TARGET_DENOMINATOR * TRIM_TARGET_NUMERATOR / TRIM_TARGET_DENOMINATOR;
+    whole_tenths * TRIM_TARGET_NUMERATOR + partial_tenths
+}
+
+/// Deletes the oldest whole blocks, across every account and symbol, until the
+/// stored ticks fit the trim target, and answers whether it deleted any.
+fn delete_oldest_over(
+    connection: &rusqlite::Connection,
+    max_bytes: NonZeroU64,
+) -> rusqlite::Result<bool> {
+    let stored_bytes = total_stored_bytes(connection)?;
+    if stored_bytes <= max_bytes.get() {
+        return Ok(false);
+    }
+    let rowids = oldest_rowids_over(connection, stored_bytes, trim_target(max_bytes.get()))?;
+    delete_blocks_by_rowid(connection, &rowids)?;
+    Ok(true)
+}
+
+/// The rowids of the oldest blocks whose removal brings the stored total down to
+/// `target_bytes`, collected before any of them is deleted.
+fn oldest_rowids_over(
+    connection: &rusqlite::Connection,
+    stored_bytes: u64,
+    target_bytes: u64,
+) -> rusqlite::Result<Vec<i64>> {
+    let mut statement = connection.prepare(OLDEST_BLOCK_BYTES_SQL)?;
+    let mut rows = statement.query([])?;
+    let mut remaining_bytes = stored_bytes;
+    let mut rowids = Vec::new();
+    while remaining_bytes > target_bytes {
+        let Some(row) = rows.next()? else {
+            break;
+        };
+        let rowid: i64 = row.get(0)?;
+        let block_bytes = u64::try_from(row.get::<_, i64>(1)?).unwrap_or_default();
+        rowids.push(rowid);
+        remaining_bytes = remaining_bytes.saturating_sub(block_bytes);
+    }
+    Ok(rowids)
+}
+
+fn delete_blocks_by_rowid(
+    connection: &rusqlite::Connection,
+    rowids: &[i64],
+) -> rusqlite::Result<()> {
+    for &rowid in rowids {
+        connection.execute(DELETE_BLOCK_BY_ROWID_SQL, rusqlite::params![rowid])?;
     }
     Ok(())
 }
