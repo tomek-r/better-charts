@@ -159,7 +159,7 @@ function detachRecordedPrimitive<Primitive extends ChartSeriesPrimitive>(
  */
 function recordScaleBase(series: IndicatorPlotSeries): void {
   const provider = series.options().autoscaleInfoProvider;
-  if (provider !== undefined) {
+  if (provider !== undefined && provider !== null) {
     plotScaleBases.set(series, provider);
   }
 }

@@ -26,11 +26,11 @@ const REWRITE_SPECS: readonly RewriteSpec[] = [
   },
   {
     fileNameSuffix: 'lightweight-charts.production.mjs',
-    itemsExpression: 'this.kg',
-    rowsExpression: 'this.ae.Ua().Bh()',
+    itemsExpression: 'this.Ng',
+    rowsExpression: 'this.le.Ka().Ah()',
     itemIndexKey: 'wt',
     rowIndexKey: '$n',
-    sitePattern: /this\.kg=this\.ae\.Ua\(\)\.Bh\(\)\.map\(/g,
+    sitePattern: /this\.Ng=this\.le\.Ka\(\)\.Ah\(\)\.map\(/g,
   },
 ];
 

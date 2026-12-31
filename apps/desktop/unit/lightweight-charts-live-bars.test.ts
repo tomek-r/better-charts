@@ -38,7 +38,7 @@ const DIST_REWRITES = [
   },
   {
     fileName: PRODUCTION_FILE_NAME,
-    originalSite: /this\.kg=this\.ae\.Ua\(\)\.Bh\(\)\.map\(/,
+    originalSite: /this\.Ng=this\.le\.Ka\(\)\.Ah\(\)\.map\(/,
     expectedKeys: "'wt', '$n', ",
   },
 ];
