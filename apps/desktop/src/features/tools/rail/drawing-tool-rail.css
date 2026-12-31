@@ -173,16 +173,28 @@
   box-shadow: 0 10px 30px var(--color-scrim);
 }
 
-/* One menu row with the star beside it, so starring never widens the row it belongs to. */
+/* One menu row with the star beside it, so starring never widens the row it belongs to.
+   The hover light covers the row and the star as one surface up to the star's right edge. */
 .tool-flyout-item {
   display: flex;
   align-items: center;
   gap: 2px;
+  border-radius: 6px;
 }
 
 .tool-flyout-item .tool-flyout-row {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* The light lives on the item, so the row keeps its own hover only where it stands alone. */
+.tool-flyout-item:hover {
+  background: var(--color-raised);
+}
+
+/* Specificity over the row's own colour further down, which would otherwise win by source order. */
+.tool-flyout-item:hover .tool-flyout-row {
+  color: var(--color-text);
 }
 
 /* Heading of a section: the kind of tool the rows below it make. */
@@ -291,9 +303,9 @@
   color: var(--color-warn);
 }
 
+/* A step stronger than the row's highlight, so the star keeps a background of its own. */
 .tool-flyout-star:hover {
-  border-color: var(--color-border);
-  background: var(--color-raised);
+  background: var(--color-border);
 }
 
 .tool-flyout-star:focus-visible {
