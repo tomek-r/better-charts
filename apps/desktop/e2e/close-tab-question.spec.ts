@@ -26,11 +26,11 @@ function appSettingsDialog(page: Page): Locator {
   return page.getByRole('dialog', { name: 'App settings' });
 }
 
-/** The "Ask before closing a tab" switch of App settings, Appearance, its dialog left open. */
+/** The "Ask before closing a tab" switch of App settings, Tabs, its dialog left open. */
 async function openAskBeforeCloseSwitch(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: 'App settings', exact: true }).click();
   const settings = appSettingsDialog(page);
-  await settings.getByRole('button', { name: 'Appearance' }).click();
+  await settings.getByRole('button', { name: 'Tabs', exact: true }).click();
   return settings.getByRole('checkbox', { name: ASK_BEFORE_CLOSE_LABEL });
 }
 
@@ -114,4 +114,15 @@ test("Don't ask again ticked then Cancel asks again next time with the box untic
   await closeTabButton(page, GBPUSD).click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('checkbox', { name: DONT_ASK_AGAIN_LABEL })).not.toBeChecked();
+});
+
+test('the switch sits on the Tabs page and no longer on Appearance', async ({ page }) => {
+  const askSwitch = await openAskBeforeCloseSwitch(page);
+  await expect(askSwitch).toBeVisible();
+  const settings = appSettingsDialog(page);
+  const appearancePage = settings.getByRole('button', { name: 'Appearance', exact: true });
+  await appearancePage.click();
+  await expect(appearancePage).toHaveAttribute('aria-current', 'page');
+  await expect(askSwitch).toHaveCount(0);
+  await closeAppSettings(page);
 });

@@ -633,7 +633,7 @@ saved there.
   visible dates.
 - **Tabs.** The + button opens the symbol search and puts the pick in a new tab. Tabs can be renamed, moved and
   closed by mouse and keyboard; the last one stays. Closing a tab asks first; "Don't ask again" in the question
-  and the "Ask before closing a tab" switch in App settings, Appearance are one setting, kept on this device.
+  and the "Ask before closing a tab" switch in App settings, Tabs are one setting, kept on this device.
   Visited tabs stay mounted and live in the bridge up to the eight-chart cap (evicting the least-recently-used
   hidden tab when another tab would push past eight charts), so switching between cached tabs is instant with no
   reload of bars, ticks, drawings or indicators.

@@ -37,10 +37,21 @@ function AppearanceGlyph() {
   );
 }
 
+/** The glyph the nav shows beside tabs: a window with a row of tabs. */
+function TabsGlyph() {
+  return (
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <rect x="2.75" y="4.75" width="18.5" height="14.5" rx="2" />
+      <path d="M2.75 9.75h18.5M9 4.75v5M15 4.75v5" />
+    </svg>
+  );
+}
+
 const APP_SETTINGS_TABS = [
   { id: 'mt5Setup', title: 'MT5 setup', Icon: BridgeGlyph },
   { id: 'trading', title: 'Trading', Icon: TradingGlyph },
   { id: 'appearance', title: 'Appearance', Icon: AppearanceGlyph },
+  { id: 'tabs', title: 'Tabs', Icon: TabsGlyph },
   { id: 'about', title: 'About', Icon: InfoIcon },
 ] as const satisfies readonly SettingsNavTab[];
 
@@ -297,7 +308,7 @@ export function AppSettingsDialog({
             )}
             {category === 'trading' && <OneClickTradingSection />}
             {category === 'appearance' && <AppearanceSettingsSection />}
-            {category === 'appearance' && <ChartTabsSettingsSection />}
+            {category === 'tabs' && <ChartTabsSettingsSection />}
             {category === 'about' && <AboutSettingsPanel />}
             {draft && category === 'mt5Setup' && (
               <>

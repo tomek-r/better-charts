@@ -154,6 +154,34 @@ function mountStrictSettingsView(): StrictSettingsRig {
   };
 }
 
+/** Mounts the view and opens the settings dialog, the state every dialog case starts from. */
+async function openSettingsView(): Promise<SettingsRig> {
+  const rig = mountSettingsView();
+  await act(async () => {
+    rig.read().actions.openSettings();
+  });
+  return rig;
+}
+
+/** The nav row of one settings category. */
+function categoryRow(title: string): HTMLElement {
+  return screen.getByRole('button', { name: title });
+}
+
+/** The icon drawn beside a nav row's title. */
+function categoryIcon(title: string): Element {
+  const icon = categoryRow(title).querySelector('.settings-nav-icon');
+  if (icon === null) {
+    throw new Error(`The ${title} row draws no icon.`);
+  }
+  return icon;
+}
+
+/** The switch that asks before closing a tab, wherever the dialog currently shows it. */
+function askBeforeClosingTabSwitch(): HTMLElement | null {
+  return screen.queryByRole('checkbox', { name: 'Ask before closing a tab' });
+}
+
 /** Opens the setup guide the way a surface does, through the store's handlers. */
 function openGuide(rig: SettingsRig): void {
   act(() => {
@@ -178,12 +206,21 @@ function expectGuideNotFinishing(rig: SettingsRig): void {
 // ---- AppSettingsView.tsx ----
 
 test('settings that are open show the settings dialog', async () => {
-  const rig = mountSettingsView();
-  await act(async () => {
-    rig.read().actions.openSettings();
-  });
+  await openSettingsView();
 
   expect(screen.queryByRole('heading', { name: 'App settings' })).not.toBeNull();
+});
+
+test('the question before closing a tab is set on the Tabs page only', async () => {
+  await openSettingsView();
+  expect(askBeforeClosingTabSwitch()).toBeNull();
+
+  fireEvent.click(categoryRow('Tabs'));
+  expect(askBeforeClosingTabSwitch()).not.toBeNull();
+  expect(categoryIcon('Tabs').querySelector('svg')).not.toBeNull();
+
+  fireEvent.click(categoryRow('Appearance'));
+  expect(askBeforeClosingTabSwitch()).toBeNull();
 });
 
 test('a guide opened with no settings dialog beneath it stands alone on the window', async () => {
