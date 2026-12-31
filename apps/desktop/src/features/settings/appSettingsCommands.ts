@@ -26,3 +26,11 @@ export async function clearBrokerTicks(server: string): Promise<void> {
 export async function clearTickStore(): Promise<void> {
   await invoke<null>('clear_tick_store');
 }
+
+export function loadTickStoreLimit(): Promise<number | null> {
+  return invoke<number | null>('get_tick_store_limit');
+}
+
+export async function saveTickStoreLimit(maxBytes: number | null): Promise<void> {
+  await invoke<null>('set_tick_store_limit', { maxBytes });
+}

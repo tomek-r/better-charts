@@ -689,6 +689,11 @@ not have yet.
   file that cannot be opened leaves every read going to MT5. A changed tick size drops the ticks of that symbol.
 - **Settings.** App settings, MT5 setup, shows the size and lists it per broker, all accounts on one server together.
   One broker or everything can be cleared, which gives the disk space back.
+- **Size limit.** The same place takes a maximum size in GB; it starts empty, which is no limit. Applying a limit the
+  store is over deletes the oldest ticks at once, of any account and symbol, and gives the disk space back. A save that
+  goes over it does the same, down to nine tenths of the limit so that not every save deletes. The limit counts the
+  stored ticks, not the file, whose freed space is reused by later saves. It is kept in `tick-store-limit.json` beside
+  the database, so replacing an unusable database keeps it. Deleted ticks are read from MT5 again when a chart needs them.
 
 Known gaps:
 
@@ -698,7 +703,8 @@ Known gaps:
 - Nothing is kept until the account is bound and MT5 has reported the broker's clock.
 - A page without a single tick is not kept, so a closed day alone in a window is asked again.
 - A stored answer still waits for its turn behind a tick read MT5 is working on.
-- There is no size limit; generated ticks took about 8 bytes each.
+- Generated ticks took about 8 bytes each.
+- A size limit file that cannot be read counts as no limit, with a warning in the log.
 - The time saved on a real terminal is not measured, and history reader 1.008 is not compiled in this environment.
 
 ## Chart settings

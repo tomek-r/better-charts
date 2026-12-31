@@ -1,9 +1,23 @@
 //! The stored tick commands of the settings window, over a store in a temporary folder.
 use super::*;
+use std::num::NonZeroU64;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 use trading_core::protocol::MarketTick;
 
 const SETTLED_BEFORE_MS: i64 = 10_000;
+
+fn temporary_folder(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("the clock is past the epoch")
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "tick-commands-{label}-{}-{nanos}",
+        std::process::id()
+    ))
+}
 
 fn page() -> TickHistorySnapshot {
     TickHistorySnapshot {
@@ -56,6 +70,46 @@ fn the_commands_list_and_clear_the_stored_ticks() {
             .await
             .expect("the store clears");
         assert!(servers().await.is_empty());
+    });
+    drop(app);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn the_limit_commands_report_and_trim_the_stored_ticks() {
+    let folder = temporary_folder("limit");
+    std::fs::create_dir_all(&folder).expect("test folder is creatable");
+    let app = tauri::test::mock_app();
+    app.manage(TickStoreState::open(Some(folder.clone())));
+    tauri::async_runtime::block_on(async {
+        let state = app.state::<TickStoreState>();
+        assert_eq!(
+            get_tick_store_limit(app.state()).await.expect("limit"),
+            None
+        );
+        for account_key in ["1@First", "2@Second"] {
+            state
+                .save(account_key.into(), page(), SETTLED_BEFORE_MS)
+                .await;
+        }
+        let stored_bytes = || async {
+            get_tick_store_brokers(app.state())
+                .await
+                .expect("broker sizes")
+                .into_iter()
+                .map(|broker| broker.bytes)
+                .sum::<u64>()
+        };
+        let stored = stored_bytes().await;
+        let limit = NonZeroU64::new(stored - 1).expect("two stored blocks exceed one byte");
+        set_tick_store_limit(app.state(), Some(limit))
+            .await
+            .expect("the limit is saved");
+        assert_eq!(
+            get_tick_store_limit(app.state()).await.expect("limit"),
+            Some(limit)
+        );
+        assert!(stored_bytes().await < stored);
     });
     drop(app);
     let _ = std::fs::remove_dir_all(&folder);
