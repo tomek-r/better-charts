@@ -5,7 +5,13 @@ import { CHART_INDICATOR_PLUGINS } from '../../indicators/registry';
 import { indicatorStatusLineWords } from '../../indicators/indicatorLegendTitle';
 import { Mt5DataAdapter } from '../engine/bars/mt5DataAdapter';
 import { bridgeIdentityKey } from '../../../shared/bridge/bridgeIdentity';
-import { isStaleMarketQuote, marketStatusLabel, marketStatusOf, sessionOfSymbol } from '../engine/legend/marketStatus';
+import {
+  isStaleMarketQuote,
+  marketStatusLabel,
+  marketStatusOf,
+  openMarketClockOf,
+  sessionOfSymbol,
+} from '../engine/legend/marketStatus';
 import { positiveTickSize, quoteDigits } from '../../../shared/format';
 import { parsePositiveNumber } from '../../../shared/finiteNumber';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
@@ -365,6 +371,7 @@ export function useChartWorkspaceChartEffects(
         shownStatus = marketStatus;
         shownLabel = marketLabel;
         chart.current?.setMarketStatus(marketStatus, marketLabel);
+        chart.current?.setOpenMarketClock(openMarketClockOf(marketStatus, marketSession));
       }
       state.digits = instrument?.digits ?? (nextQuote ? quoteDigits(nextQuote.bid, nextQuote.ask) : 2);
       // The saved picture keeps its own decimals while it shows, so live precision waits for the live window.
