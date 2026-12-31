@@ -1,7 +1,7 @@
 /* Full-window blurred screen: the workspace below stays visible but blurred while a first setup waits for the
    bridge; a finished setup's wait and a chart's own wait cover it opaquely instead, so nothing behind them shows
-   through. Above the workspace, below the notifications and the dialogs. The finished screen's rules live here
-   too, because it stands on this same backdrop. */
+   through. Above the workspace, below the notifications, the symbol search and the dialogs. The finished screen's
+   rules live here too, because it stands on this same backdrop. */
 
 .bridge-screen {
   position: fixed;
