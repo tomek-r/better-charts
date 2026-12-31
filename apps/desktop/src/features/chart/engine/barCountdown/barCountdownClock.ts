@@ -10,20 +10,21 @@ const BOUNDARY_GUARD_MS = 20;
 
 /**
  * How long the countdown may run past the newest bar's close without a new
- * tick. MT5 confirms a new bar with its first tick, so a live feed covers this
- * within milliseconds; a quiet or closed feed must not keep a countdown on
- * screen for a bar that may never have opened.
+ * tick while the market is not open. MT5 confirms a new bar with its first
+ * tick, so a live feed covers this within milliseconds; outside market hours
+ * a quiet feed must not keep a countdown on screen for a bar that may never
+ * have opened.
  */
 const ROLLOVER_GRACE_MS = 5_000;
 
 interface BarCountdownReading {
-  /** Broker time now: last quote timestamp plus monotonic elapsed time. */
+  /** Broker time now: the anchor timestamp plus monotonic elapsed time. */
   nowMs: number;
   /** Time left in the bar being counted down; never zero. */
   remainingMs: number;
   /** True while counting a bar the broker has not confirmed with a tick yet. */
   rolling: boolean;
-  /** Age of the newest accepted tick. */
+  /** Age of the newest accepted tick or open market server-time report. */
   ageMs: number;
 }
 
@@ -58,15 +59,15 @@ export class BarCountdownClock {
       return null;
     }
     const delays = [1000 - (reading.nowMs % 1000), reading.remainingMs];
-    if (reading.rolling) {
+    if (reading.rolling && !this.brokerTime.marketOpen(symbol)) {
       delays.push(ROLLOVER_GRACE_MS - reading.ageMs);
     }
     return Math.min(...delays) + BOUNDARY_GUARD_MS;
   }
 
   private read(symbol: string, barTime: number | undefined, timeframe: string): BarCountdownReading | null {
-    const reading = this.brokerTime.read();
-    if (!reading || reading.symbol !== symbol || barTime === undefined) {
+    const reading = this.brokerTime.readFor(symbol);
+    if (!reading || barTime === undefined) {
       return null;
     }
     const { nowMs, ageMs } = reading;
@@ -76,10 +77,10 @@ export class BarCountdownClock {
     }
     // Past the newest bar's close the countdown continues into the bar the
     // broker has not confirmed yet, so the tag rolls over instead of blinking
-    // off at every bar close; the grace keeps a stale feed from counting down a
-    // bar that never opened.
+    // off at every bar close; an open market never expires, and otherwise the
+    // grace keeps a stale feed from counting down a bar that never opened.
     const rolled = Math.floor(timeframeBarOffset(timeframe, barTime, nowMs / 1000));
-    if (rolled > 0 && ageMs > ROLLOVER_GRACE_MS) {
+    if (rolled > 0 && !this.brokerTime.marketOpen(symbol) && ageMs > ROLLOVER_GRACE_MS) {
       return null;
     }
     return {

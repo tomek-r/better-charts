@@ -83,11 +83,27 @@ async function activate(page: Page, timeframe = 'M5', offset = 15_500) {
   await page.evaluate(() => window.__chartTest?.scrollToRange({ from: -2, to: 14 }));
   await page.clock.runFor(16);
 }
+/**
+ * Reports EURUSD's market closed. The stub reports it open, which keeps the
+ * countdown rolling, so a test of the closed-market grace and expiry closes it
+ * with the stub's own connection identity first.
+ */
+async function closeMarket(page: Page) {
+  await pushEvent(page, 'bridge-status', {
+    state: 'connected',
+    terminal: 'MetaTrader 5 (demo)',
+    account: '50123456',
+    server: 'Broker-Demo',
+    marketSession: { symbol: 'EURUSD', isOpen: false, tradeMode: 4, serverTimeMs: STUB_NOW },
+  });
+  await page.clock.runFor(50);
+}
 
 test('price-axis countdown follows broker time, ignores repeated/old quotes and expires without rolling over', async ({
   page,
 }, testInfo) => {
   const errors = await start(page);
+  await closeMarket(page);
   expect(await countdownText(page)).toBe(''); // Historical last bar is already closed.
   await pushEvent(page, 'bar-update', { symbol: 'EURUSD', timeframe: 'M5', candle });
   await pushEvent(page, 'quote-update', quote(STUB_NOW));
@@ -248,6 +264,27 @@ test('the tag rolls into the next bar at a close with a live feed instead of goi
   expect(await framesWithoutTag(page)).toEqual([]);
 });
 
+test('an open market shows the countdown with only a cached tick', async ({ page }) => {
+  await start(page);
+  await pushEvent(page, 'bar-update', { symbol: 'EURUSD', timeframe: 'M5', candle });
+  await pushEvent(page, 'quote-update', quote(STUB_NOW));
+  await page.clock.runFor(50);
+  expect(await countdownText(page)).toMatch(COUNTDOWN_TEXT);
+});
+
+test('an open market rolls past the close with no tick until it is reported closed', async ({ page }) => {
+  await start(page);
+  await activate(page);
+  expect(await countdownText(page)).toBe('04:45');
+  await page.clock.fastForward(290_000);
+  await page.clock.runFor(32);
+  expect(await countdownText(page)).toBe('04:55');
+  await clearAxisPaints(page);
+  await closeMarket(page);
+  expect((await axisFrame(page)).length).toBeGreaterThan(0);
+  expect(await countdownText(page)).toBe('');
+});
+
 test('an idle countdown wakes the axis about once a second, not once a frame', async ({ page }) => {
   await start(page);
   await activate(page);
@@ -263,6 +300,7 @@ test('an idle countdown wakes the axis about once a second, not once a frame', a
 
 test('disconnection clears the quote clock and reconnect requires a fresh quote', async ({ page }) => {
   await start(page);
+  await closeMarket(page);
   await activate(page);
   expect(await countdownText(page)).toBe('04:45');
   await pushEvent(page, 'bridge-status', { state: 'disconnected' });
