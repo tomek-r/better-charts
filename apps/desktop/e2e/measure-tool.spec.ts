@@ -314,17 +314,17 @@ for (const { name, first, second, color, otherColor } of MEASURE_COLOR_CASES) {
   });
 }
 
-test('a measurement lists every row on the price pane and leaves pips and volume off an indicator pane', () => {
+test('a measurement lists every row on the price pane and leaves ticks and volume off an indicator pane', () => {
   const priceRows = paintedRowsOf(createMeasureHost(PRICE_PANE), PRICE_PANE).join('\n');
   expect(priceRows).toContain('%');
-  expect(priceRows).toContain('pips');
+  expect(priceRows).toContain('ticks');
   expect(priceRows).toContain('bars');
   expect(priceRows).toContain('Vol ');
 
   const indicatorRows = paintedRowsOf(createMeasureHost(INDICATOR_PANE_ID), INDICATOR_PANE_ID).join('\n');
   expect(indicatorRows).toContain('%');
   expect(indicatorRows).toContain('bars');
-  expect(indicatorRows).not.toContain('pips');
+  expect(indicatorRows).not.toContain('ticks');
   expect(indicatorRows).not.toContain('Vol ');
 });
 
@@ -355,7 +355,7 @@ test('deactivate keeps a fixed measurement painted', () => {
   tool.deactivate();
   expect(tool.hasGesture()).toBe(false);
   expect(tool.holdsResult()).toBe(true);
-  expect(paintOf(env, tool, PRICE_PANE).calls.fillText.join('\n')).toContain('pips');
+  expect(paintOf(env, tool, PRICE_PANE).calls.fillText.join('\n')).toContain('ticks');
 });
 
 /** The rail's labels the page cases press. */
@@ -380,7 +380,7 @@ const ORDER_LINE_DRAG_PX = 24;
 const ORDER_LINE_MOVED_MIN_PX = 2;
 
 /** A row only a measurement card writes, which no axis label or trading overlay carries. */
-const MEASURE_CARD_TEXT = /\b(?:Vol|pips)\b/;
+const MEASURE_CARD_TEXT = /\b(?:Vol|ticks)\b/;
 
 /** One pending order line's page y, as the staged widget's trading geometry reports it. */
 interface TradingOrderLine {

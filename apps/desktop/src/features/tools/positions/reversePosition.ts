@@ -48,7 +48,7 @@ function unitsOf(price: DecimalPrice, decimals: number): number | undefined {
 
 /**
  * A position's entry, stop and target in whole units of the most decimal places any of their texts is
- * written with, so a level half a pip away subtracts as exactly as one a whole pip away. Undefined while
+ * written with, so a level half a tick away subtracts as exactly as one a whole tick away. Undefined while
  * a price is missing, is no decimal price, or carries more digits than a number counts exactly.
  */
 function positionUnitsOf(points: readonly ChartDrawingPoint[]): PositionUnits | undefined {

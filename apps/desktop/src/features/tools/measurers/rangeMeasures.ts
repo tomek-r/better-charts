@@ -16,7 +16,7 @@ import { joinText, signedText } from '../lines/lineStats';
 /** The ids of the switches a range card reads: one id per measure, so every measurer names its own card. */
 export const showPriceRange = 'showPriceRange';
 export const showPercentRange = 'showPercentRange';
-export const showPipsRange = 'showPipsRange';
+export const showTicksRange = 'showTicksRange';
 export const showBarsRange = 'showBarsRange';
 export const showDateTimeRange = 'showDateTimeRange';
 export const showVolume = 'showVolume';
@@ -24,11 +24,11 @@ export const showVolume = 'showVolume';
 /** What the volume row reads while the loaded bars cover only part of the range: any total would be too small. */
 const UNKNOWN_VOLUME_TEXT = 'Vol —';
 
-/** The switches a price range's price row reads: the price change, its percentage and its pips. */
+/** The switches a price range's price row reads: the price change, its percentage and its ticks. */
 const PRICE_CHANGE_SWITCHES: PriceChangeSwitches = {
   priceRange: showPriceRange,
   percentRange: showPercentRange,
-  pipsRange: showPipsRange,
+  ticksRange: showTicksRange,
 };
 
 /** The switches a date range's span row reads: the bars and the time it spans. */
@@ -52,7 +52,7 @@ interface SlotWindow {
 /** A loaded bar as the volume row reads it. */
 type LoadedBar = ChartToolHost['barSeries']['bars'][number];
 
-/** The price change row: the change with its percentage, then its pips, each part while its switch is on. */
+/** The price change row: the change with its percentage, then its ticks, each part while its switch is on. */
 export function priceRangeText(context: GeometricDrawingContext): string {
   return priceChangeRowOf(priceChangeTextsOf(context, PRICE_CHANGE_SWITCHES));
 }

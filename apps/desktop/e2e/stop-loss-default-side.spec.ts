@@ -53,7 +53,7 @@ test('a stop inside the band is left alone by quote ticks that keep it inside', 
   await expect(input).toHaveValue('1.0841');
   await pushEvent(page, 'quote-update', eurusdQuote(STUB_NOW + 1000, '1.0847', '1.0851'));
   await expect(page.locator('.ticket-quote-side.buy')).toContainText('1.0851');
-  // The follow translates the stop by the entry move (1 pip); nothing snaps it.
+  // The follow translates the stop by the entry move (1 price step); nothing snaps it.
   await expect(input).toHaveValue('1.0842');
 });
 
