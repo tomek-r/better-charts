@@ -177,33 +177,6 @@
   min-width: 24px;
 }
 
-/* The "Don't ask again" row of the close question: the box and its text read as one line, and the whole
-   line is the hit area, which is why the label wraps the box. */
-.close-tab-dialog-choice {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 4px;
-  color: var(--color-text);
-  font-size: 14px;
-  cursor: pointer;
-}
-
-/* The same box the App settings switches draw, so the choice reads as the setting it is. */
-.close-tab-dialog-choice input {
-  width: 19px;
-  height: 19px;
-  margin: 0;
-  accent-color: var(--color-accent);
-}
-
-/* Where the switch can be turned back on: secondary ink under the choice it explains. */
-.close-tab-dialog-hint {
-  margin: 4px 0 20px;
-  color: var(--color-muted);
-  font-size: 12px;
-}
-
 .window-controls {
   display: flex;
   align-items: stretch;

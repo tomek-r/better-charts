@@ -8,6 +8,8 @@ const STORAGE_KEY = 'better-charts.confirmTabClose.v1';
 const TAB_LABEL = 'EURUSD, M5';
 /** The text of the dialog's checkbox. */
 const DONT_ASK_LABEL = "Don't ask again";
+/** The hint under the dialog's checkbox, naming the settings page that turns the question back on. */
+const TURN_BACK_ON_HINT = 'You can turn this back on in App settings, under Tabs.';
 /** The label of the switch in App settings. */
 const SETTINGS_LABEL = 'Ask before closing a tab';
 /** The hint under the switch in App settings. */
@@ -125,15 +127,19 @@ test('the question names the tab, what is kept and where the switch is turned ba
   await renderCloseQuestion();
 
   const panel = screen.getByRole('dialog');
+  const box = dontAskAgainBox();
+  const hint = screen.getByText(TURN_BACK_ON_HINT);
 
   expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Close tab?');
   expect(panel.textContent).toContain(TAB_LABEL);
   expect(panel.textContent).toContain('will close.');
   expect(panel.textContent).toContain('Its drawings and chart settings are kept');
   expect(panel.textContent).toContain("The tab's layout is not kept.");
-  expect(panel.textContent).toContain('You can turn this back on in App settings, under Appearance.');
+  // The choice and its hint are the App settings controls, so they read as the setting they are.
+  expect(box.closest('label')?.className).toBe('settings-checkbox');
+  expect(hint.className).toBe('settings-hint');
+  expect(box.checked).toBe(false);
   expect(screen.getByRole('button', { name: 'Close tab' }).textContent).toBe('Close tab');
-  expect(dontAskAgainBox().checked).toBe(false);
 });
 
 test('confirming without the box closes the tab and leaves the question on', async () => {

@@ -35,7 +35,7 @@ export function ConfirmModalDialog({
     <ModalDialog
       size="compact"
       title={title}
-      onDismiss={onCancel}
+      onDismiss={close}
       closing={closing}
       backdropRef={backdropRef}
       headerActions={<ModalDialogCloseButton label="Close confirmation" onClick={close} />}

@@ -144,6 +144,21 @@ test('without reduced motion the command leaves at the click and the cancel wait
   expect(calls).toStrictEqual(['confirm', 'cancel']);
 });
 
+test('without reduced motion Escape plays the exit before the cancel lands', () => {
+  stubReducedMotion(false);
+  const calls: string[] = [];
+  renderConfirmation(calls);
+
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+  expect(backdropOf().className).toBe('modal-dialog-backdrop is-closing');
+  expect(calls).toStrictEqual([]);
+
+  fireEvent.animationEnd(backdropOf());
+
+  expect(calls).toStrictEqual(['cancel']);
+});
+
 for (const cancelCase of CANCEL_CASES) {
   test(`${cancelCase.name} closes the dialog without sending the command`, () => {
     stubReducedMotion(true);

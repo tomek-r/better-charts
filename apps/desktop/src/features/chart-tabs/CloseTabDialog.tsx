@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ConfirmModalDialog } from '../execution/ConfirmModalDialog';
+import { SettingsCheckboxField } from '../settings/SettingsTextField';
 import { setAsksBeforeTabClose } from './tabCloseConfirmation';
 
 interface CloseTabDialogProps {
@@ -26,11 +27,8 @@ export function CloseTabDialog({ label, onConfirm, onDismiss }: CloseTabDialogPr
         <strong>{label}</strong> will close. Its drawings and chart settings are kept and return when you open the
         symbol again. The tab's layout is not kept.
       </p>
-      <label className="close-tab-dialog-choice">
-        <input type="checkbox" checked={dontAskAgain} onChange={(event) => setDontAskAgain(event.target.checked)} />
-        Don't ask again
-      </label>
-      <p className="close-tab-dialog-hint">You can turn this back on in App settings, under Appearance.</p>
+      <SettingsCheckboxField label="Don't ask again" checked={dontAskAgain} onChange={setDontAskAgain} />
+      <p className="settings-hint">You can turn this back on in App settings, under Tabs.</p>
     </ConfirmModalDialog>
   );
 }

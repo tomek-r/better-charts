@@ -44,11 +44,24 @@
   outline: none;
 }
 
+/* A confirmation's text reads at the size of the settings pages; :where keeps this below the specificity of any
+   class the paragraph carries itself. */
+:where(.modal-dialog) > p {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
 .modal-dialog-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 0 0 20px;
+  /* A long title stops short of the close button instead of touching it. */
+  gap: 16px;
+  /* The divider spans the panel edge to edge, like the footer's. */
+  margin: -24px -28px 20px;
+  padding: 24px 28px;
+  border-bottom: 1px solid var(--color-border-dialog);
   /* The header drags the panel (see useDraggablePanel); its buttons keep their own cursor. */
   cursor: move;
   touch-action: none;
@@ -56,8 +69,8 @@
 
 .modal-dialog-title {
   margin: 0;
-  color: var(--color-text-bright);
-  font-size: 18px;
+  color: inherit;
+  font-size: 25px;
   font-weight: 500;
 }
 
@@ -149,16 +162,10 @@
   height: var(--modal-height-wide);
 }
 
-.scrollable .modal-dialog-header {
+/* Direct children only: a dialog opened inside a scrollable one keeps its own frame. */
+.modal-dialog.scrollable > .modal-dialog-header {
   flex-shrink: 0;
   margin: 0;
-  padding: 24px 28px;
-  border-bottom: 1px solid var(--color-border-dialog);
-}
-
-.scrollable .modal-dialog-title {
-  color: inherit;
-  font-size: 25px;
 }
 
 .modal-dialog-form {
@@ -178,7 +185,8 @@
   overflow: hidden;
 }
 
-.scrollable .modal-dialog-footer {
+.modal-dialog.scrollable > .modal-dialog-footer,
+.modal-dialog.scrollable > .modal-dialog-form > .modal-dialog-footer {
   flex-shrink: 0;
   margin: 0;
 }
@@ -192,15 +200,16 @@
     max-height: calc(100dvh - 20px);
   }
 
-  .scrollable .modal-dialog-header {
+  .modal-dialog.scrollable > .modal-dialog-header {
     padding: 18px;
   }
 
-  .scrollable .modal-dialog-title {
+  .modal-dialog-title {
     font-size: 21px;
   }
 
-  .scrollable .modal-dialog-footer {
+  .modal-dialog.scrollable > .modal-dialog-footer,
+  .modal-dialog.scrollable > .modal-dialog-form > .modal-dialog-footer {
     padding: 16px 18px;
     flex-wrap: wrap;
     justify-content: flex-start;

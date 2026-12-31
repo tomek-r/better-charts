@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openChartSettingsTab } from './helpers/chartSettingsDialog';
 import { readStoredJson } from './helpers/pageStorage';
 import { openTradePanel } from './helpers/panel';
@@ -47,6 +47,15 @@ function rowCloseButton(page: Page) {
 /** Waits until the close a confirmation sent has settled, so the row can take the next one. */
 async function expectCloseSettled(page: Page): Promise<void> {
   await expect(rowCloseButton(page)).toBeEnabled();
+}
+
+/** A locator's own laid-out box, failing when the page has not laid it out. */
+async function boxOf(locator: Locator, description: string) {
+  const box = await locator.boundingBox();
+  if (box === null) {
+    throw new Error(`${description} is not laid out.`);
+  }
+  return box;
 }
 
 /** One entry point that closes or partly closes the position, as the trader reaches it. */
@@ -179,6 +188,31 @@ test('one-click trading starts off, asks before turning on, and both settings sh
   await expect(appSettings).toBeHidden();
   const reopened = await openChartSettingsTab(page, 'Trading');
   await expect(reopened.getByRole('checkbox', { name: 'One-click trading' })).not.toBeChecked();
+});
+
+/** The dialog frame a dialog keeps whole even when it opens inside a scrollable one. */
+const FRAME_SELECTORS = ['.modal-dialog-header', '.modal-dialog-footer'] as const;
+/** The panel's own 1px border on each side, which its header and footer span up to. */
+const PANEL_BORDER_PX = 1;
+
+test('the enable dialog opened from App settings frames its own panel, not its opener', async ({ page }) => {
+  // Reduced motion keeps the panel untransformed, so the boxes read are the layout's own.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await gotoWithStub(page);
+  await page.getByRole('button', { name: 'App settings', exact: true }).click();
+  const appSettings = page.getByRole('dialog', { name: 'App settings' });
+  await appSettings.getByRole('button', { name: 'Trading', exact: true }).click();
+  await appSettings.getByRole('checkbox', { name: 'One-click trading' }).click();
+
+  const enableDialog = page.getByRole('dialog', { name: 'Enable one-click trading?' });
+  await expect(enableDialog).toBeVisible();
+  const panelBox = await boxOf(enableDialog, 'The enable dialog panel');
+  for (const selector of FRAME_SELECTORS) {
+    const frameBox = await boxOf(enableDialog.locator(selector), `The enable dialog's ${selector}`);
+    // The panel's own border on each side: the divider runs from one inner edge to the other.
+    expect(frameBox.x, selector).toBeCloseTo(panelBox.x + PANEL_BORDER_PX, 0);
+    expect(frameBox.width, selector).toBeCloseTo(panelBox.width - 2 * PANEL_BORDER_PX, 0);
+  }
 });
 
 test('with one-click trading off every close entry point asks before it sends the close', async ({ page }) => {
