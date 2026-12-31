@@ -24,8 +24,8 @@ import type { BarFootprint } from '../chart/engine/barStyle/volumeFootprint/foot
 import { NO_FOOTPRINT_NOTICES } from '../chart/engine/legend/footprintNotice';
 import type { ChartController } from '../chart/engine/surface/chartController';
 import type { ChartFootprintView } from '../chart/engine/surface/chartFootprintView';
-import { chartFootprintRequest } from './chartFootprintRequest';
 import { readBarFootprint } from './footprintRead';
+import { useFootprintRequest } from './useFootprintRequest';
 
 const CHART_FOOTPRINT_EVENT = 'chart-footprint';
 const CHART_FOOTPRINT_CLOSED_EVENT = 'chart-footprint-closed';
@@ -110,17 +110,20 @@ function formingFootprintOf(
 /**
  * Keeps the host's chart footprint on for exactly as long as the volume footprint style draws the bars, and
  * hands every footprint it publishes to the bar style series. A report the host makes for another symbol or
- * timeframe describes a chart that is not this one, so it is dropped.
+ * timeframe describes a chart that is not this one, so it is dropped. The host is asked again only for a request
+ * whose rows or percent settings differ, so a recolour or a theme switch never makes it publish the window again.
  */
 export function useChartFootprint({ chart, appearance, symbol, timeframe, bridge }: ChartFootprintSource): void {
   const notifyError = useNotifyError();
-  // Whether the columns are painted at all: the style draws the bars and the chart knows which symbol it shows.
-  const drawn = appearance !== null && symbol !== undefined && timeframe !== undefined;
+  // The request alone drives the host, and it is the same object while the appearance asks for the same footprints:
+  // a colour edit rebuilds the appearance without restarting anything here.
+  const request = useFootprintRequest(appearance);
+  // Whether the footprint style draws the bars: the request exists only while that style does.
+  const drawn = request !== null;
   useEffect(() => {
-    if (appearance === null || symbol === undefined || timeframe === undefined) {
+    if (request === null || symbol === undefined || timeframe === undefined) {
       return;
     }
-    const request = chartFootprintRequest(appearance);
     const byBar = new Map<number, BarFootprint>();
     // The newest bar the host read only partly, which the legend reports until the next whole window read.
     let incompleteBeforeMs: number | null = null;
@@ -205,7 +208,7 @@ export function useChartFootprint({ chart, appearance, symbol, timeframe, bridge
       // The host publishes nothing while the footprint is off, so the style cannot keep costing it reads.
       void setChartFootprint(bridge, null).catch(() => undefined);
     };
-  }, [appearance, bridge, chart, notifyError, symbol, timeframe]);
+  }, [bridge, chart, notifyError, request, symbol, timeframe]);
   // Rows of another symbol, of another chart or of a style that left must not stay painted on these bars. A
   // re-run that keeps the chart, the symbol and the timeframe keeps the paint: the host's next window replaces
   // the columns where they stand, where clearing them first would blank them for a frame.
