@@ -5,6 +5,7 @@ import { SideDrawerProvider } from './features/side-drawers/SideDrawerProvider';
 import { loadAppFont } from './shared/theme/appFont';
 import { initAppTheme } from './shared/theme/appTheme';
 import { offersTextEditing } from './shared/ui/textEditing/textEditingTarget';
+import { AppErrorBoundary } from './shared/ui/errorBoundary/AppErrorBoundary';
 import { ErrorNotificationsProvider } from './shared/ui/notification/ErrorNotifications';
 import '@fontsource-variable/inter/index.css';
 import 'virtual:palette.css';
@@ -38,10 +39,12 @@ await loadAppFont(document.fonts);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorNotificationsProvider>
-      <SideDrawerProvider>
-        <AppWorkspaceView />
-      </SideDrawerProvider>
-    </ErrorNotificationsProvider>
+    <AppErrorBoundary onReload={() => window.location.reload()}>
+      <ErrorNotificationsProvider>
+        <SideDrawerProvider>
+          <AppWorkspaceView />
+        </SideDrawerProvider>
+      </ErrorNotificationsProvider>
+    </AppErrorBoundary>
   </StrictMode>,
 );
