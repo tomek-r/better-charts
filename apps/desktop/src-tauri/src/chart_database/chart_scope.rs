@@ -6,10 +6,10 @@ use super::limits::is_present_within;
 
 /// Longest accepted chart id.
 const MAX_CHART_ID_BYTES: usize = 64;
-/// Longest accepted account identity that scopes one chart.
-const MAX_ACCOUNT_KEY_BYTES: usize = 256;
-/// Longest accepted symbol that scopes one chart.
-const MAX_SYMBOL_BYTES: usize = 64;
+/// Longest accepted account identity, which scopes a chart and the watchlists of its account.
+pub(crate) const MAX_ACCOUNT_KEY_BYTES: usize = 256;
+/// Longest accepted symbol, which scopes a chart and stands in the watchlists of an account.
+pub(crate) const MAX_SYMBOL_BYTES: usize = 64;
 
 /// The chart one list of drawings or one set of settings belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]

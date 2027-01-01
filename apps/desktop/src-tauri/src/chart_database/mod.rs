@@ -9,7 +9,7 @@ mod chart_scope;
 pub(crate) mod limits;
 mod migrations;
 
-pub(crate) use chart_scope::ChartScope;
+pub(crate) use chart_scope::{ChartScope, MAX_ACCOUNT_KEY_BYTES, MAX_SYMBOL_BYTES};
 
 use migrations::{APPLICATION_ID, MIGRATIONS};
 use sqlite_store::{SqliteDatabase, StoreError};

@@ -740,7 +740,8 @@ Known gaps:
 
 Every chart has a chart id and belongs to a chart group, which is one tab (see
 [Chart layouts and tabs](#chart-layouts-and-tabs)). The charts live in `better-charts.sqlite3`
-and return on every launch. A chart uses a template; today there is one, Default, whose
+and return on every launch. The same file holds the watchlists of each
+account (schema 10), which no screen shows yet. A chart uses a template; today there is one, Default, whose
 values are the built-in ones (today's candle colours, the exchange time zone).
 
 What a chart shows is the template, then the chart's own overrides for the account and
