@@ -16,6 +16,7 @@ import { SettingsCheckboxField, SettingsTextField } from '../src/features/settin
 import type { AppSettingsData } from '../src/features/settings/appSettingsData';
 import { SetupGuideStep } from '../src/features/settings/useAppSettings';
 import type { BridgeState, BridgeStatus } from '../src/shared/bridge/types';
+import { focusableElements } from '../src/shared/ui/dialog/focusCycle';
 import { ErrorNotificationsProvider } from '../src/shared/ui/notification/ErrorNotifications';
 import { createAppSettingsData } from './helpers/appSettingsData';
 import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
@@ -287,6 +288,23 @@ function keydownReachesWindowBubble(target: Element, key: string): boolean {
   return reached;
 }
 
+/** Presses Tab, or Shift+Tab, on whatever holds the focus, as the keyboard does. */
+function pressTab(shiftKey = false): void {
+  const active = document.activeElement;
+  if (active === null) {
+    throw new Error('No element holds the focus.');
+  }
+  fireEvent.keyDown(active, { key: 'Tab', shiftKey });
+}
+
+/** Appends a control outside the guide and gives it the focus, as a dialog mounting later does. */
+function focusOutsideControl(): HTMLElement {
+  const control = document.createElement('button');
+  document.body.appendChild(control);
+  control.focus();
+  return control;
+}
+
 // ---- AppSettingsView.tsx ----
 
 test('settings that are open show the settings dialog', async () => {
@@ -396,6 +414,13 @@ async function mountLockedGuide(): Promise<SettingsRig> {
   const rig = mountSettingsView();
   rig.publish(OUTDATED_SESSION);
   await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+  return rig;
+}
+
+/** Mounts the view locked by the outdated component, waiting for the reason its guide gives to show. */
+async function lockWindow(): Promise<SettingsRig> {
+  const rig = await mountLockedGuide();
+  await screen.findByText(OUTDATED_COMPONENT_MESSAGE);
   return rig;
 }
 
@@ -517,15 +542,86 @@ test('the guide backdrop is locked only while the update lock holds the window',
   expect(guideBackdrop().classList.contains('is-locked')).toBe(true);
 });
 
-test('a locked guide sets a sibling of its container aside and finishing lifts it', async () => {
+test('a locked guide marks its backdrop as the window lock and finishing lifts it', async () => {
   const rig = mountSettingsView({ sibling: <div className="window-sibling" /> });
   rig.publish(OUTDATED_SESSION);
   await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
-  expect(windowSibling()?.hasAttribute('data-set-aside')).toBe(true);
+  // The lock covers the window without unmounting it, so the window around the guide stays mounted.
+  expect(windowSibling()).not.toBeNull();
+  expect(guideBackdrop().hasAttribute('data-window-lock')).toBe(true);
 
   rig.connect('connected');
   expect(rig.read().view.setupGuideFinishing).toBe(true);
-  expect(windowSibling()?.hasAttribute('data-set-aside')).toBe(false);
+  expect(guideBackdrop().hasAttribute('data-window-lock')).toBe(false);
+});
+
+test('a standalone guide is portalled straight under the body', async () => {
+  await mountOpenGuide();
+
+  expect(guideBackdrop().parentElement).toBe(document.body);
+});
+
+test('a guide opened inside App settings stays in the settings dialog', async () => {
+  const rig = await openSettingsView();
+  openGuide(rig);
+  await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+
+  expect(guideBackdrop().parentElement).not.toBe(document.body);
+});
+
+test('ending the lock keeps the guide element that held the window', async () => {
+  const rig = await lockWindow();
+  const guide = screen.getByRole('dialog');
+
+  rig.connect('connected');
+
+  expect(screen.getByRole('dialog')).toBe(guide);
+});
+
+test('a locked guide cycles the Tab focus inside it in both directions', async () => {
+  await lockWindow();
+  const guide = screen.getByRole('dialog');
+  const stops = focusableElements(guide).length;
+
+  pressTab();
+  const start = document.activeElement;
+  expect(guide.contains(start)).toBe(true);
+
+  // A full walk forwards and a full walk backwards both come back to the stop they started from.
+  for (let press = 1; press < stops; press += 1) {
+    pressTab();
+    expect(guide.contains(document.activeElement)).toBe(true);
+  }
+  pressTab();
+  expect(document.activeElement).toBe(start);
+
+  for (let press = 0; press < stops; press += 1) {
+    pressTab(true);
+    expect(guide.contains(document.activeElement)).toBe(true);
+  }
+  expect(document.activeElement).toBe(start);
+});
+
+test('a locked guide takes the focus back from outside it and an unlocked one leaves it alone', async () => {
+  const rig = await lockWindow();
+
+  const outside = focusOutsideControl();
+  expect(document.activeElement).toBe(screen.getByRole('dialog'));
+
+  rig.connect('connected');
+  outside.focus();
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
+});
+
+test('a guide that unmounts leaves no key or focus listener behind', async () => {
+  await lockWindow();
+  cleanup();
+
+  expect(keydownReachesWindowBubble(document.body, 'a')).toBe(true);
+  const outside = focusOutsideControl();
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
 });
 
 test('a locked guide is described by its update reason and marked as a modal dialog', async () => {

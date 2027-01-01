@@ -17,7 +17,11 @@ import {
 const LOADING_TITLE = 'Loading market data';
 
 /** What the screen says while MetaTrader 5 must be updated before the app can be used. */
-const MT5_UPDATE_COPY: WaitCopy = { title: 'MetaTrader 5 needs an update', hint: 'Install the new files to continue.' };
+const MT5_UPDATE_COPY: WaitCopy = {
+  title: 'MetaTrader 5 needs an update',
+  hint: 'Install the new files to continue.',
+  update: true,
+};
 
 /** The one wait copy: both waits share its title while its hint names the stage the app is in. */
 function useLoadingCopy(): WaitCopy {

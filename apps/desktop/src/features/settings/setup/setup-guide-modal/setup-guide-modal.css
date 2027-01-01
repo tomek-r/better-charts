@@ -18,9 +18,11 @@
 }
 
 /* The locked guide cannot be closed, so its backdrop starts below the titlebar: the window's own buttons and
-   its drag strip stay usable above it. */
+   its drag strip stay usable above it. It stands on its own layer over the screen that says why MetaTrader 5
+   must be updated, which the lock lifts over everything else (see the layer tokens in tokens.css). */
 .setup-guide-backdrop-standalone.is-locked {
   top: var(--tab-bar-height);
+  z-index: var(--layer-locked-guide);
 }
 
 .setup-guide {

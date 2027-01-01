@@ -24,6 +24,12 @@
   padding-right: 0;
 }
 
+/* Only the strip that stands in for the tabs while a locked guide holds the window takes the top layer: the
+   lock lifts it, and the window's own buttons with it, over the guide and the screen under it. */
+.chart-tab-bar.chart-tab-bar-locked {
+  z-index: var(--layer-locked-title-bar);
+}
+
 /* The list takes only the width of its tabs, so the add button stands right after the last one; it still shrinks
    and scrolls sideways when the tabs outgrow the bar, and the scrollbar is not drawn, so the bar keeps its height. */
 .chart-tab-list {

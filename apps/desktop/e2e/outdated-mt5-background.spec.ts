@@ -5,8 +5,10 @@ import {
   OUTDATED_BRIDGE_STATUS,
   OUTDATED_HISTORY_READER_MESSAGE,
   OUTDATED_HISTORY_READER_STATUS,
+  expectCovered,
   expectGuideLocked,
   expectOnlyUpdateScreenBehindGuide,
+  updateScreen,
 } from './helpers/outdatedComponent';
 import { openSymbolSearch } from './helpers/panel';
 import { openLiveTabs, savedBarsLabel, waitForLiveChart } from './helpers/savedBarsPage';
@@ -52,10 +54,62 @@ async function startWithLiveChart(page: Page): Promise<Awaited<ReturnType<typeof
   return errors;
 }
 
-/** Asserts the refusal locked the guide and left nothing of the app but the update screen behind it. */
+/** Asserts the refusal locked the guide and painted the update screen over the rest of the app. */
 async function expectWindowLocked(page: Page, reason: string): Promise<void> {
   await expectGuideLocked(setupGuideDialog(page), reason);
   await expectOnlyUpdateScreenBehindGuide(page);
+}
+
+/** The id and class of the stand-in dialog the page appends after a lock has already started. */
+const STAND_IN_DIALOG_ID = 'stand-in-dialog';
+
+/** The id of the stand-in input the page appends and focuses itself, the way a dialog mounting later does. */
+const STAND_IN_INPUT_ID = 'stand-in-input';
+
+/** How many Tab presses the guide has to keep inside it: more than it has Tab stops, so they wrap. */
+const TAB_PRESSES = 15;
+
+/**
+ * Appends a stand-in dialog to the page body from inside the page, the way a dialog or a toast mounted after the
+ * lock starts does: a panel fixed over the window on the app's highest layer (`.popup-surface`), which the
+ * update screen has to cover.
+ */
+async function appendStandInDialog(page: Page): Promise<void> {
+  await page.evaluate((id) => {
+    const dialog = document.createElement('div');
+    dialog.id = id;
+    dialog.className = `${id} popup-surface`;
+    dialog.style.position = 'fixed';
+    dialog.style.inset = '0';
+    dialog.textContent = 'A dialog that mounted after the lock started';
+    document.body.appendChild(dialog);
+  }, STAND_IN_DIALOG_ID);
+}
+
+/** Takes the stand-in dialog off the page again, so the unlocked window answers the presses that follow. */
+async function removeStandInDialog(page: Page): Promise<void> {
+  await page.evaluate((id) => {
+    document.getElementById(id)?.remove();
+  }, STAND_IN_DIALOG_ID);
+}
+
+/** Appends a stand-in input to the page body and focuses it from inside the page, as a late dialog does. */
+async function appendSelfFocusingInput(page: Page): Promise<Locator> {
+  await page.evaluate((id) => {
+    const input = document.createElement('input');
+    input.id = id;
+    document.body.appendChild(input);
+    input.focus();
+  }, STAND_IN_INPUT_ID);
+  return page.locator(`#${STAND_IN_INPUT_ID}`);
+}
+
+/** Whether the focus stands somewhere inside the guide, whichever of its controls holds it. */
+function focusInsideGuide(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const guide = document.querySelector('.setup-guide');
+    return guide !== null && guide.contains(document.activeElement);
+  });
 }
 
 test('an outdated EA leaves only the update screen over the live chart it locked', async ({ page }) => {
@@ -111,10 +165,46 @@ for (const { name, open, dialog } of DIALOG_CASES) {
 
     await pushBridgeStatus(page, OUTDATED_BRIDGE_STATUS);
     await expectWindowLocked(page, OUTDATED_BRIDGE_MESSAGE);
-    await expect(dialog(page)).toBeHidden();
+    await expectCovered(page, dialog(page));
     expectNoErrors(errors);
   });
 }
+
+test('a dialog mounted on the highest layer during the lock is covered until the lock ends', async ({ page }) => {
+  const errors = await startWithLiveChart(page);
+  await pushBridgeStatus(page, OUTDATED_BRIDGE_STATUS);
+  await expectWindowLocked(page, OUTDATED_BRIDGE_MESSAGE);
+
+  await appendStandInDialog(page);
+  const standIn = page.locator(`#${STAND_IN_DIALOG_ID}`);
+  await expect(standIn).toBeVisible();
+  await expectCovered(page, standIn);
+
+  await pushBridgeStatus(page, { state: 'connected' });
+  await expect(updateScreen(page)).toBeHidden();
+  // Nothing locks the window any more, so the dialog on the highest layer takes the pointer again.
+  await standIn.click();
+  await removeStandInDialog(page);
+  await expect(setupCompleteDialog(page)).toBeVisible();
+  expectNoErrors(errors);
+});
+
+test('a locked guide keeps every Tab stop and every keystroke inside it', async ({ page }) => {
+  const errors = await startWithLiveChart(page);
+  await pushBridgeStatus(page, OUTDATED_BRIDGE_STATUS);
+  await expectWindowLocked(page, OUTDATED_BRIDGE_MESSAGE);
+
+  for (let press = 1; press <= TAB_PRESSES; press += 1) {
+    await page.keyboard.press('Tab');
+    expect(await focusInsideGuide(page), `Tab press ${press} left the guide`).toBe(true);
+  }
+
+  const intruder = await appendSelfFocusingInput(page);
+  expect(await focusInsideGuide(page), 'the guide took the focus back from the input').toBe(true);
+  await page.keyboard.type('typed');
+  await expect(intruder).toHaveValue('');
+  expectNoErrors(errors);
+});
 
 test('Ctrl+K opens no symbol search while the update screen holds the window', async ({ page }) => {
   const errors = await startWithLiveChart(page);
@@ -125,7 +215,7 @@ test('Ctrl+K opens no symbol search while the update screen holds the window', a
   await pushBridgeStatus(page, OUTDATED_BRIDGE_STATUS);
   await expectWindowLocked(page, OUTDATED_BRIDGE_MESSAGE);
   await page.keyboard.press('Control+k');
-  await expect(search).toBeHidden();
+  await expectCovered(page, search);
   expectNoErrors(errors);
 });
 

@@ -1,4 +1,5 @@
-import { useId, type KeyboardEvent } from 'react';
+import { useId, useState, type KeyboardEvent } from 'react';
+import { windowLockHost } from '../dialog/windowLock';
 import { CaretIcon } from '../icons/CaretIcon';
 import { usePopupChoice } from '../popup/usePopupChoice';
 import { SelectList, type SelectOption } from './SelectList';
@@ -21,7 +22,7 @@ interface SelectProps {
   readonly title?: string;
   readonly describedBy?: string;
   readonly className?: string;
-  /** Extra class on the open list, which is portalled to the body and so styled on its own (e.g. its font size). */
+  /** Extra class on the open list, which is portalled out of the page and so styled on its own (e.g. its font size). */
   readonly listClassName?: string;
 }
 
@@ -48,11 +49,25 @@ export function Select({
   const buttonId = id ?? generatedId;
   const listId = `${generatedId}-list`;
   const { open, setOpen, focusRef, close, choose } = usePopupChoice<string>(onChange);
+  // The host is read off the button as the list opens: the lock that holds the button takes the list up with its
+  // own layer, so the list stands above the lock, and a button outside every lock opens it under the body.
+  const [listHost, setListHost] = useState<Element>(() => document.body);
 
+  const showList = () => {
+    setListHost(windowLockHost(focusRef.current));
+    setOpen(true);
+  };
+  const toggleList = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    showList();
+  };
   const openWithArrow = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (OPENING_KEYS.has(event.key)) {
       event.preventDefault();
-      setOpen(true);
+      showList();
     }
   };
 
@@ -71,7 +86,7 @@ export function Select({
         aria-invalid={invalid}
         title={title}
         disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
+        onClick={toggleList}
         onKeyDown={openWithArrow}
       >
         <span className="select-value">{options.find((option) => option.value === value)?.label ?? ''}</span>
@@ -83,6 +98,7 @@ export function Select({
           buttonId={buttonId}
           options={options}
           value={value}
+          host={listHost}
           anchorRef={focusRef}
           onChoose={choose}
           onClose={close}

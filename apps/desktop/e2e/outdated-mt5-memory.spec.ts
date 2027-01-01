@@ -24,9 +24,6 @@ const GUIDE_BACKDROP_SELECTOR = '.setup-guide-backdrop';
 /** The class the guide backdrop wears while its exit animation plays. */
 const FINISHING_BACKDROP_CLASS = /\bis-finishing\b/;
 
-/** The attribute a surface carries while it is kept aside instead of removed. */
-const SET_ASIDE_SELECTOR = '[data-set-aside]';
-
 /** The cycles run before the detached-backdrop count that the later cycles may not pass. */
 const CYCLES_BEFORE_BASELINE = 2;
 
@@ -73,16 +70,14 @@ async function windowListenerCounts(cdp: CDPSession): Promise<Record<string, num
 interface LeakSnapshot {
   readonly listeners: Record<string, number>;
   readonly leakedBackdrops: number;
-  readonly setAside: number;
 }
 
 /** The leaks the page carries now, the detached backdrops measured past their baseline. */
-async function leakSnapshot(cdp: CDPSession, page: Page, detachedBackdropsAtBaseline: number): Promise<LeakSnapshot> {
+async function leakSnapshot(cdp: CDPSession, detachedBackdropsAtBaseline: number): Promise<LeakSnapshot> {
   const detachedBackdrops = await detachedElementCount(cdp, BACKDROP_PROTOTYPE, GUIDE_BACKDROP_SELECTOR);
   return {
     listeners: await windowListenerCounts(cdp),
     leakedBackdrops: Math.max(0, detachedBackdrops - detachedBackdropsAtBaseline),
-    setAside: await page.locator(SET_ASIDE_SELECTOR).count(),
   };
 }
 
@@ -99,8 +94,8 @@ test('locking and unlocking the window for an outdated MT5 component leaks nothi
   await runCycles(page, CYCLES_AFTER_BASELINE);
 
   await expect
-    .poll(() => leakSnapshot(cdp, page, detachedBackdropsAtBaseline), { timeout: POLL_TIMEOUT_MS })
-    .toEqual({ listeners: listenersBefore, leakedBackdrops: 0, setAside: 0 });
+    .poll(() => leakSnapshot(cdp, detachedBackdropsAtBaseline), { timeout: POLL_TIMEOUT_MS })
+    .toEqual({ listeners: listenersBefore, leakedBackdrops: 0 });
 
   expectNoErrors(errors);
 });

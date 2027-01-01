@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useExitAnimation } from '../../../../shared/ui/animation/useExitAnimation';
 import { useBackdropDismiss } from '../../../../shared/ui/dialog/useBackdropDismiss';
+import { cycleFocusInside } from '../../../../shared/ui/dialog/focusCycle';
 import { useDraggablePanel } from '../../../../shared/ui/dialog/useDraggablePanel';
-import { useSetSurroundingsAside } from '../../../../shared/ui/dialog/useSetSurroundingsAside';
 import { LoadingMessage } from '../../../../shared/ui/loading/LoadingMessage';
 import { popupOwnsKeyboard } from '../../../../shared/ui/popup/popupKeyboardOwnership';
 import { useAppSettingsActions, useMt5UpdateReason, useSetupGuideStep } from '../../AppSettingsProvider';
@@ -28,9 +29,6 @@ const PREVIOUS_STEP: Partial<Record<SetupGuideStep, SetupGuideStep>> = {
 
 /** The reason paragraph's id, which the dialog names as its description while the update is required. */
 const UPDATE_REASON_ID = 'setup-guide-update-reason';
-
-/** What the locked guide keeps visible around it: the opaque update screen behind it and the titlebar's strip. */
-const KEPT_VISIBLE_SELECTOR = '.bridge-screen, .chart-tab-bar';
 
 function GuideCloseIcon() {
   return (
@@ -89,9 +87,10 @@ function ConnectStep() {
 }
 
 /**
- * A simple overlay that sits on top of the open settings content, or over the whole window when
- * standalone. It walks three steps — find MT5, install the EA, wait for the connection — and keeps
- * the install state across them, so going back never repeats the discovery.
+ * A simple overlay that sits on top of the open settings content, or over the whole window when standalone —
+ * portalled under the body, so the guide and the lock it carries reach their own layer whatever holds them. It
+ * walks three steps — find MT5, install the EA, wait for the connection — and keeps the install state across
+ * them, so going back never repeats the discovery.
  */
 export function SetupGuideModal({
   onClose,
@@ -150,16 +149,15 @@ export function SetupGuideModal({
     .join(' ');
   // The dismissal Escape runs, under the same guard: an open popup owns the press too.
   const backdropDismiss = useBackdropDismiss(requestClose, popupOwnsKeyboard);
-  // The locked guide hides everything else in the window; the attribute goes on before the guide takes focus.
-  useSetSurroundingsAside(backdrop, locked, KEPT_VISIBLE_SELECTOR);
 
   // Re-runs with `requestClose`, as the combined focus and Escape effect did before it was split.
   useEffect(() => {
     dialog.current?.focus();
   }, [requestClose]);
 
-  // A locked guide swallows every press aimed outside it, as a modal does, so nothing behind it reacts; Escape
-  // is swallowed even unlocked, because it closes the guide only through the same guard as every other press.
+  // A locked guide swallows every press aimed outside it, as a modal does, so nothing behind it reacts, and keeps
+  // every Tab stop inside it, so no control under the lock ever takes the focus. Escape is swallowed even unlocked,
+  // because it closes the guide only through the same guard as every other press.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (popupOwnsKeyboard()) {
@@ -171,14 +169,18 @@ export function SetupGuideModal({
         requestClose();
         return;
       }
-      if (!locked) {
-        return;
-      }
       const dialogElement = dialog.current;
-      if (dialogElement !== null && event.target instanceof Node && dialogElement.contains(event.target)) {
+      if (!locked || dialogElement === null) {
         return;
       }
-      event.stopImmediatePropagation();
+      const insideDialog = event.target instanceof Node && dialogElement.contains(event.target);
+      if (!insideDialog) {
+        event.stopImmediatePropagation();
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        cycleFocusInside(dialogElement, event.shiftKey);
+      }
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
@@ -186,8 +188,36 @@ export function SetupGuideModal({
     };
   }, [locked, requestClose]);
 
-  return (
-    <div ref={backdrop} className={backdropClassName} role="presentation" {...backdropDismiss}>
+  // Focus taken by anything under the lock — a dialog mounting later and focusing itself, or the title bar's own
+  // buttons — comes back to the guide, so the keyboard never reaches a surface the lock covers.
+  useEffect(() => {
+    const dialogElement = dialog.current;
+    const backdropElement = backdrop.current;
+    if (!locked || dialogElement === null || backdropElement === null) {
+      return;
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && backdropElement.contains(event.target)) {
+        return;
+      }
+      dialogElement.focus();
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+    };
+  }, [locked]);
+
+  // While the guide holds the window, the backdrop carries the lock: the lock covers everything else the page
+  // draws, whatever mounts later included, and the dialogs behind the guide yield their keys.
+  const surface = (
+    <div
+      ref={backdrop}
+      className={backdropClassName}
+      role="presentation"
+      data-window-lock={locked ? '' : undefined}
+      {...backdropDismiss}
+    >
       <div
         ref={dialog}
         className="setup-guide"
@@ -230,4 +260,7 @@ export function SetupGuideModal({
       </div>
     </div>
   );
+  // Standalone, the guide stands over the whole window: portalled under the body, no ancestor of the app decides
+  // its layer or its clipping. Inside App settings it stays in the dialog that already holds it.
+  return standalone === true ? createPortal(surface, document.body) : surface;
 }

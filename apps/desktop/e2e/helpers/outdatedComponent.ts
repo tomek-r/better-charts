@@ -1,5 +1,4 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { setupGuideDialog } from './setupGuide';
 
 /** The bridge version refusal, worded as the Rust handshake words it. */
 export const OUTDATED_BRIDGE_MESSAGE =
@@ -27,23 +26,14 @@ export const OUTDATED_HISTORY_READER_STATUS = {
 /** The full-window screen that waits for the update on a device past its setup. */
 export const UPDATE_SCREEN_NAME = 'MetaTrader 5 needs an update';
 
-/** The app chrome the update screen must leave nowhere on screen while it holds the window. */
-const HIDDEN_CHROME_SELECTORS = [
-  'header.topbar',
-  '.tool-rail',
-  'main.dashboard',
-  'main.dashboard canvas',
-  '[role="tab"]',
-];
+/** The app chrome the update screen must cover whole while it holds the window. */
+const CHROME_SELECTORS = ['header.topbar', '.tool-rail', 'main.dashboard', 'main.dashboard canvas', '[role="tab"]'];
 
-/** The guide backdrop, the one layer the update screen may stand behind. */
+/** The guide that locks the window, which the lock paints above the update screen. */
 const GUIDE_BACKDROP_SELECTOR = '.setup-guide-backdrop';
 
-/** The top strip of the window carries the title bar and its window buttons, above the update screen. */
-const TITLE_BAR_BAND_PX = 64;
-
-/** The fractions of the window the update screen is probed at, window edges included. */
-const PROBE_FRACTIONS = [0.02, 0.25, 0.5, 0.75, 0.98];
+/** The strip of the window title bar, the one other surface the lock paints above the update screen. */
+const TITLE_BAR_SELECTOR = '.chart-tab-bar';
 
 /** Sub-pixel rounding leaves a full-window box a hair off the window's own size. */
 const WINDOW_EDGE_TOLERANCE_PX = 1;
@@ -62,17 +52,18 @@ interface Size {
   height: number;
 }
 
-/** A point of the window the update screen is probed at, in pixels. */
+/** A point of the window a hit test is taken at, in pixels. */
 interface ProbePoint {
   x: number;
   y: number;
 }
 
-/** What the in-page probe needs to find anything of the app still answering a hit test. */
-interface ScreenProbe {
+/** What the in-page leak finder needs: the layers the lock leaves above the screen, and the areas to hit besides. */
+interface LeakProbe {
   chromeSelectors: string[];
   guideBackdropSelector: string;
-  points: ProbePoint[];
+  titleBarSelector: string;
+  boxes: Box[];
 }
 
 /** The reason the locked guide gives, at the top of its body. */
@@ -93,8 +84,8 @@ export async function expectGuideLocked(guide: Locator, reason: string): Promise
 }
 
 /**
- * Asserts the update screen fills the window with a solid background, and that nothing of the app
- * but the setup guide locking it stands anywhere on the window.
+ * Asserts the update screen fills the window with a solid background and covers the app under it: nothing but
+ * the update screen, the guide locking it and the title bar strip answers a hit test anywhere on the window.
  */
 export async function expectOnlyUpdateScreenBehindGuide(page: Page): Promise<void> {
   const screen = updateScreen(page);
@@ -102,6 +93,18 @@ export async function expectOnlyUpdateScreenBehindGuide(page: Page): Promise<voi
   await expectCoversWindow(page, screen);
   await expectSolidScreen(screen);
   await expectNothingElseOnScreen(page, screen);
+}
+
+/**
+ * Asserts the update screen paints over `target`, the way it covers a dialog the lock left mounted: no point of
+ * the dialog answers a hit test, and a dialog that already left the page shows nothing either.
+ */
+export async function expectCovered(page: Page, target: Locator): Promise<void> {
+  await expect
+    .poll(() => coveredLeaks(page, target), {
+      message: 'only the update screen, the guide and the title bar strip may stand over the covered dialog',
+    })
+    .toEqual([]);
 }
 
 /** Asserts the update screen spans the whole window, edges included. */
@@ -121,91 +124,106 @@ async function expectSolidScreen(screen: Locator): Promise<void> {
   expect(style.opacity, 'the update screen must be fully opaque').toBe('1');
 }
 
-/** Asserts a hit test anywhere on the window finds only the update screen, its ancestors and the guide. */
+/** Asserts no point of the window shows anything but the surfaces the lock leaves above the update screen. */
 async function expectNothingElseOnScreen(page: Page, screen: Locator): Promise<void> {
   await expect
     .poll(() => screenLeaks(page, screen), {
-      message: 'only the update screen and the guide locking it may stand on screen',
+      message: 'only the update screen, the guide and the title bar strip may stand on screen',
     })
     .toEqual([]);
 }
 
-/** Every trace of the app the probe still finds on screen: visible chrome and strangers under the pointer. */
+/** Every element the hit test finds above the update screen anywhere on the window. */
 async function screenLeaks(page: Page, screen: Locator): Promise<string[]> {
-  const probe: ScreenProbe = {
-    chromeSelectors: HIDDEN_CHROME_SELECTORS,
+  const view = await windowSize(page);
+  const windowBox: Box = { x: 0, y: 0, width: view.width, height: view.height };
+  return screen.evaluate(leaksAboveScreen, leakProbe([windowBox]));
+}
+
+/** Every element the hit test finds above the update screen where the covered dialog stands. */
+async function coveredLeaks(page: Page, target: Locator): Promise<string[]> {
+  if ((await target.count()) === 0) {
+    return [];
+  }
+  const box = await target.first().boundingBox();
+  if (box === null) {
+    return [];
+  }
+  return updateScreen(page).evaluate(leaksAboveScreen, leakProbe([box]));
+}
+
+/** The probe the in-page leak finder runs with: the chrome it must cover, and `boxes` beside the whole window. */
+function leakProbe(boxes: Box[]): LeakProbe {
+  return {
+    chromeSelectors: CHROME_SELECTORS,
     guideBackdropSelector: GUIDE_BACKDROP_SELECTOR,
-    points: await probePoints(page, await guidePanelBox(page)),
+    titleBarSelector: TITLE_BAR_SELECTOR,
+    boxes,
   };
-  return screen.evaluate((screenElement, options) => {
-    const isVisible = (element: Element): boolean => {
-      const box = element.getBoundingClientRect();
-      const style = window.getComputedStyle(element);
-      return box.width > 0 && box.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+}
+
+/**
+ * Runs inside the page: everything painted above `screenElement` at the points of `probe.boxes` and of the
+ * chrome the screen must cover, except the guide and the title bar strip the lock leaves above it. Only what
+ * stands before the update screen in the hit test stack counts, so whatever the screen paints over is covered
+ * whatever it is. Every element is made hit-testable for this one synchronous probe, so an overlay that takes no
+ * pointer events is found too.
+ */
+function leaksAboveScreen(screenElement: HTMLElement, probe: LeakProbe): string[] {
+  const style = document.createElement('style');
+  style.textContent = '* { pointer-events: auto !important; }';
+  document.head.appendChild(style);
+  try {
+    const fractions = [0.02, 0.25, 0.5, 0.75, 0.98];
+    const gridPoints = (box: Box): ProbePoint[] => {
+      const points: ProbePoint[] = [];
+      for (const yFraction of fractions) {
+        for (const xFraction of fractions) {
+          points.push({
+            x: Math.round(box.x + box.width * xFraction),
+            y: Math.round(box.y + box.height * yFraction),
+          });
+        }
+      }
+      return points;
     };
-    const backdrops = Array.from(document.querySelectorAll(options.guideBackdropSelector));
-    const standsWithScreen = (element: Element): boolean =>
-      screenElement.contains(element) ||
-      element.contains(screenElement) ||
-      backdrops.some((backdrop) => backdrop.contains(element) || element.contains(backdrop));
+    const guides = Array.from(document.querySelectorAll(probe.guideBackdropSelector));
+    const titleBars = Array.from(document.querySelectorAll(probe.titleBarSelector));
+    const standsAboveScreen = (element: Element): boolean =>
+      guides.some((guide) => guide.contains(element) || element.contains(guide)) ||
+      titleBars.some((strip) => strip.contains(element) || element.contains(strip));
     const describe = (element: Element): string => {
       const name = element.tagName.toLowerCase();
       const className = element.getAttribute('class');
       return className === null ? name : `${name}.${className}`;
     };
     const leaks = new Set<string>();
-    for (const selector of options.chromeSelectors) {
-      if (Array.from(document.querySelectorAll(selector)).some(isVisible)) {
-        leaks.add(`${selector} still shows on screen`);
-      }
-    }
-    for (const point of options.points) {
+    const hitPoint = (point: ProbePoint): void => {
       const stack = document.elementsFromPoint(point.x, point.y);
-      const stranger = stack.find((element) => !standsWithScreen(element));
-      if (stranger !== undefined) {
-        leaks.add(`${describe(stranger)} still answers a hit test`);
+      const screenAt = stack.findIndex((element) => screenElement.contains(element));
+      const where = `(${point.x}, ${point.y})`;
+      if (screenAt === -1) {
+        leaks.add(`nothing of the update screen answers a hit test at ${where}`);
+        return;
+      }
+      for (const element of stack.slice(0, screenAt)) {
+        if (!standsAboveScreen(element)) {
+          leaks.add(`${describe(element)} is painted above the update screen at ${where}`);
+        }
+      }
+    };
+    const chromeBoxes = probe.chromeSelectors.flatMap((selector) =>
+      Array.from(document.querySelectorAll(selector), (element) => element.getBoundingClientRect()),
+    );
+    for (const box of [...probe.boxes, ...chromeBoxes]) {
+      for (const point of gridPoints(box)) {
+        hitPoint(point);
       }
     }
     return Array.from(leaks);
-  }, probe);
-}
-
-/** The points across the window probed for leaks: below the title bar and off the guide panel. */
-async function probePoints(page: Page, guidePanel: Box | null): Promise<ProbePoint[]> {
-  const view = await windowSize(page);
-  const bodyHeight = view.height - TITLE_BAR_BAND_PX;
-  const points: ProbePoint[] = [];
-  for (const yFraction of PROBE_FRACTIONS) {
-    for (const xFraction of PROBE_FRACTIONS) {
-      const point = {
-        x: Math.round(view.width * xFraction),
-        y: Math.round(TITLE_BAR_BAND_PX + bodyHeight * yFraction),
-      };
-      if (!insideBox(guidePanel, point)) {
-        points.push(point);
-      }
-    }
+  } finally {
+    style.remove();
   }
-  return points;
-}
-
-/** Whether a probe point lands on the guide panel, where the guide may show over the update screen. */
-function insideBox(box: Box | null, point: ProbePoint): boolean {
-  if (box === null) {
-    return false;
-  }
-  const withinX = point.x >= box.x && point.x <= box.x + box.width;
-  const withinY = point.y >= box.y && point.y <= box.y + box.height;
-  return withinX && withinY;
-}
-
-/** The guide panel's box while the guide shows, or null while no guide is on screen. */
-async function guidePanelBox(page: Page): Promise<Box | null> {
-  const guide = setupGuideDialog(page);
-  if (!(await guide.isVisible())) {
-    return null;
-  }
-  return guide.boundingBox();
 }
 
 /** The width and height of the window the page is drawn in, in pixels. */
