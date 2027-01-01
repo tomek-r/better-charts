@@ -4,11 +4,10 @@ import {
   type SettingInputDefinition,
   type SettingValues,
 } from '../../chart/engine/settings/settingInputs';
-import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec, DrawingMenuCommand } from '../chartToolPlugin';
 import { anchorFromPointer, screenPointOf, type GeometricAnchor } from '../geometry/anchorPoint';
-import { fillColorDef, TEXT_FONT_SIZE_OPTIONS, type TextHorizontalAlign } from '../geometry/lineSettingsSchemas';
+import { TEXT_FONT_SIZE_OPTIONS, type TextHorizontalAlign } from '../geometry/lineSettingsSchemas';
 import type { PanePoint } from '../geometry/lineGeometry';
 import type {
   GeometricDrawingContext,
@@ -57,7 +56,7 @@ import {
   type TableCell,
   type TableGrid,
 } from './tableGrid';
-import { TEXT_NOTE_BACKGROUND_STYLE_ID, TEXT_NOTE_BORDER_STYLE_ID } from './textNoteSettings';
+import { RAISED_CARD_STYLES, TEXT_NOTE_BACKGROUND_STYLE_ID } from './textNoteSettings';
 
 /**
  * The Table tool: a grid of text cells whose top left corner is the drawing's one anchor, time and
@@ -86,7 +85,14 @@ const CELL_ORIGIN = { x: 0, y: 0 } as const;
 
 /** The input rows: the shared text colour, size and alignment ids, and the hidden grid. */
 const TABLE_INPUTS: readonly SettingInputDefinition[] = [
-  { kind: 'color', id: TEXT_COLOR_INPUT_ID, title: 'Text Color', defaultValue: palette.text },
+  {
+    kind: 'color',
+    id: TEXT_COLOR_INPUT_ID,
+    title: 'Text Color',
+    get defaultValue() {
+      return palette.text;
+    },
+  },
   settingInput('int', TEXT_FONT_SIZE_INPUT_ID, 'Font Size', TABLE_FONT_SIZE, {
     options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
   }),
@@ -98,12 +104,6 @@ const TABLE_INPUTS: readonly SettingInputDefinition[] = [
     ],
   }),
   settingInput('string', TABLE_GRID_INPUT_ID, 'Grid', storedTableGrid(defaultTableGrid()), { hidden: true }),
-];
-
-/** The Style tab rows of a table: its raised background and strong border, both on. */
-const TABLE_STYLES: readonly SettingStyleDefinition[] = [
-  fillColorDef(TEXT_NOTE_BACKGROUND_STYLE_ID, 'Background', palette.raised, true),
-  fillColorDef(TEXT_NOTE_BORDER_STYLE_ID, 'Border', palette.borderStrong, true),
 ];
 
 /** The rounded frame and the two lines that split it into a 3 by 3 grid. */
@@ -158,7 +158,7 @@ export const tablePlugin = notePluginOf({
     textColorId: TEXT_COLOR_INPUT_ID,
   },
   inputs: TABLE_INPUTS,
-  styles: TABLE_STYLES,
+  styles: RAISED_CARD_STYLES,
   menuCommands: TABLE_MENU_COMMANDS,
   textSettings: tableTextSettings,
   paint: paintTableDrawing,

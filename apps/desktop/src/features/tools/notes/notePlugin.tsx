@@ -3,7 +3,7 @@ import type { SettingInputDefinition, SettingValues } from '../../chart/engine/s
 import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec } from '../chartToolPlugin';
-import { fillColorDef, lineStyleDef, readLineStyle, textLookInputs } from '../geometry/lineSettingsSchemas';
+import { lineStyleDef, readLineStyle, textLookInputs } from '../geometry/lineSettingsSchemas';
 import type { GeometricDrawingContext, GeometricTextBlock } from '../geometry/pointDrawingTool';
 import { LINE_ICON_FRAME, readLineText, TEXT_COLOR_INPUT_ID, TEXT_INPUT_ID } from '../lines/lineSettings';
 import {
@@ -28,7 +28,7 @@ import {
   type TextNoteLayout,
   type TextNoteLook,
 } from './textNoteLayout';
-import { readTextNoteBoxPaint, TEXT_NOTE_BACKGROUND_STYLE_ID, TEXT_NOTE_BORDER_STYLE_ID } from './textNoteSettings';
+import { RAISED_CARD_STYLES, readTextNoteBoxPaint, TEXT_NOTE_BACKGROUND_STYLE_ID } from './textNoteSettings';
 
 /**
  * The Note tool: a point and a label joined by a line, the label standing on the side the line leaves the
@@ -63,18 +63,19 @@ const NOTE_LABEL_FRAME: TextNoteFrame = {
 };
 
 /** The Inputs tab: the text row and the four rows of its look, in the palette's text colour at 14 px. */
-const NOTE_INPUTS: readonly SettingInputDefinition[] = textLookInputs({ color: palette.text });
+const NOTE_INPUTS: readonly SettingInputDefinition[] = textLookInputs();
 
 /** The Style tab rows of a note: its line in the text colour, a raised background and a strong border, all on. */
 const NOTE_STYLES: readonly SettingStyleDefinition[] = [
   lineStyleDef(NOTE_LINE_STYLE_ID, 'Line', {
     visible: true,
-    color: palette.text,
+    get color() {
+      return palette.text;
+    },
     width: NOTE_LINE_WIDTH,
     style: 'solid',
   }),
-  fillColorDef(TEXT_NOTE_BACKGROUND_STYLE_ID, 'Background', palette.raised, true),
-  fillColorDef(TEXT_NOTE_BORDER_STYLE_ID, 'Border', palette.borderStrong, true),
+  ...RAISED_CARD_STYLES,
 ];
 
 /** The dot at the lower left of the Note icon, which the Price note icon shares. */

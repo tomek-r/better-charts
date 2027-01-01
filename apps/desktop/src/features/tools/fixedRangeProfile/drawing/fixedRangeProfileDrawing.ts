@@ -17,7 +17,6 @@ import {
 } from '../fixedRangeProfileRange';
 import { FixedRangeProfileRequester } from '../requests/fixedRangeProfileRequester';
 import {
-  DEFAULT_FIXED_RANGE_PROFILE_SETTINGS,
   readFixedRangeProfileSettings,
   sameProfileRequestParams,
   type FixedRangeProfileSettings,
@@ -124,7 +123,7 @@ export class FixedRangeProfileDrawing implements ChartDrawingShape {
   /** The timeframe of the bars `wasOpenAtLastBarsChange` was judged on. */
   private lastTimeframe: string | undefined;
   /** The resolved settings the collection last gave this drawing; the defaults until it does. */
-  private settings: FixedRangeProfileSettings = DEFAULT_FIXED_RANGE_PROFILE_SETTINGS;
+  private settings: FixedRangeProfileSettings = readFixedRangeProfileSettings(undefined);
   /** Whether the collection shows this drawing; a hidden one asks for nothing, so a settings change waits. */
   private shown = false;
   /** Whether the last paint drew the boundary lines and circles; the e2e suite reads it instead of sampling pixels. */

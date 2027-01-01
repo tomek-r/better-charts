@@ -140,12 +140,6 @@ export function readFixedRangeProfileSettings(stored: unknown): FixedRangeProfil
   };
 }
 
-/** What nothing stored resolves to. */
-export const DEFAULT_FIXED_RANGE_PROFILE_SETTINGS: FixedRangeProfileSettings = readFixedRangeProfileSettings(undefined);
-
-export const DEFAULT_FIXED_RANGE_PROFILE_APPEARANCE: FixedRangeProfileAppearance =
-  DEFAULT_FIXED_RANGE_PROFILE_SETTINGS.appearance;
-
 /** Whether two requests ask the backend for the same histogram. */
 export function sameProfileRequestParams(a: ProfileRequestParams, b: ProfileRequestParams): boolean {
   return samePlainValue(a, b);

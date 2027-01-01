@@ -62,7 +62,13 @@ export const TEXT_NOTE_WRAP_INPUTS: readonly SettingInputDefinition[] = [
 /** The Style tab rows of a text note: a background in the selection blue at 30%, and a muted border, both off. */
 export const TEXT_NOTE_STYLES: readonly SettingStyleDefinition[] = [
   fillColorDef(TEXT_NOTE_BACKGROUND_STYLE_ID, 'Background', BACKGROUND_COLOR, false),
-  fillColorDef(TEXT_NOTE_BORDER_STYLE_ID, 'Border', palette.muted, false),
+  fillColorDef(TEXT_NOTE_BORDER_STYLE_ID, 'Border', () => palette.muted, false),
+];
+
+/** The rows of a note drawn as a card: raised background and strong border in the active theme's colours, both on. */
+export const RAISED_CARD_STYLES: readonly SettingStyleDefinition[] = [
+  fillColorDef(TEXT_NOTE_BACKGROUND_STYLE_ID, 'Background', () => palette.raised, true),
+  fillColorDef(TEXT_NOTE_BORDER_STYLE_ID, 'Border', () => palette.borderStrong, true),
 ];
 
 /**
