@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { capturePointerDrag } from '../../shared/ui/pointerDrag/capturePointerDrag';
 import { useSideDrawerActions, type SideDrawerId } from './SideDrawerProvider';
-import { SIDE_DRAWERS } from './sideDrawerCatalog';
+import { currentCompanionDock } from './companionDock';
+import { SIDE_DRAWERS, type SideDrawerPlace } from './sideDrawerCatalog';
 import {
   closesSideDrawer,
   clampSideDrawerWidth,
@@ -42,15 +43,33 @@ export interface SideDrawerResizeHandlers {
   readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 }
 
-/** ArrowLeft widens, ArrowRight narrows (the drawer hangs off the right edge); any other key steps nothing. */
-function keyboardStep(key: string): number | null {
+/**
+ * The sign a rightwards move multiplies by to widen `place`'s panel: a companion docked chartLeft is
+ * gripped on its right edge and widens rightwards, every other panel is gripped on its left edge and
+ * widens leftwards.
+ */
+function widenSign(place: SideDrawerPlace): 1 | -1 {
+  return place === 'companion' && currentCompanionDock() === 'chartLeft' ? 1 : -1;
+}
+
+/** The direction an arrow key asks for: -1 leftwards, 1 rightwards, null for any other key. */
+function arrowDirection(key: string): 1 | -1 | null {
   if (key === 'ArrowLeft') {
-    return SIDE_DRAWER_KEYBOARD_STEP_PX;
+    return -1;
   }
   if (key === 'ArrowRight') {
-    return -SIDE_DRAWER_KEYBOARD_STEP_PX;
+    return 1;
   }
   return null;
+}
+
+/** The width change an arrow key asks for: a step along the edge `place`'s grip stands on, or none. */
+function keyboardStep(key: string, place: SideDrawerPlace): number | null {
+  const direction = arrowDirection(key);
+  if (direction === null) {
+    return null;
+  }
+  return direction * widenSign(place) * SIDE_DRAWER_KEYBOARD_STEP_PX;
 }
 
 /**
@@ -98,8 +117,8 @@ export function useSideDrawerResize(drawer: SideDrawerId): SideDrawerResizeHandl
       if (current === null) {
         return;
       }
-      // The drawer is anchored on the right, so a pointer moving left widens it.
-      const draggedWidth = current.startWidth + current.startX - event.clientX;
+      // A grip on the panel's left edge widens it leftwards, one on its right edge rightwards.
+      const draggedWidth = current.startWidth + widenSign(place) * (event.clientX - current.startX);
       current.draggedWidth = draggedWidth;
       setPreferredSideDrawerWidth(place, clampSideDrawerWidth(draggedWidth, space));
     },
@@ -126,7 +145,7 @@ export function useSideDrawerResize(drawer: SideDrawerId): SideDrawerResizeHandl
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const step = keyboardStep(event.key);
+    const step = keyboardStep(event.key, place);
     if (step === null) {
       return;
     }

@@ -7,6 +7,7 @@ import {
   TOOLBAR_ACCOUNT_KEY,
   TOOLBAR_SYMBOL,
 } from './helpers/drawingToolbarPage';
+import { showObjectTreeDrawer } from './helpers/indicatorObjectTree';
 import { openChart } from './helpers/openChart';
 import { savedProfile } from './helpers/savedProfile';
 import { chartScopeKey, gotoWithStub, stubChartSettingOverrides } from './helpers/tauriStub';
@@ -98,9 +99,9 @@ function settingsDialog(page: Page): Locator {
   return page.getByRole('dialog', { name: `${PROFILE_ROW_NAME} settings` });
 }
 
-/** Opens the drawer from the right-edge strip, which mounts the panel. */
+/** Opens the drawer from the right-edge strip, which mounts the panel, unless a reload restored it open. */
 async function openObjectTree(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Object tree', exact: true }).click();
+  await showObjectTreeDrawer(page);
   await expect(page.getByRole('heading', { name: 'Object tree' })).toBeVisible();
 }
 

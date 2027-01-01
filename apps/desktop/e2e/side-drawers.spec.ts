@@ -335,7 +335,8 @@ test('the chosen drawer width survives a reload', async ({ page }) => {
   expect(await readStoredJson(page, sideDrawerWidthKey('trade'))).toBe(WIDENED_WIDTH_PX);
 
   await page.reload();
-  const reopenedDrawer = await openTradePanel(page);
+  const reopenedDrawer = page.locator(TRADE_PANEL_DRAWER);
+  await expect(reopenedDrawer).toBeVisible();
   await expect.poll(() => widthOf(reopenedDrawer)).toBe(WIDENED_WIDTH_PX);
 });
 
@@ -404,7 +405,8 @@ test('both places keep their own width across a reload', async ({ page }) => {
 
   await page.reload();
 
-  const reopenedTrade = await openTradePanel(page);
+  const reopenedTrade = page.locator(TRADE_PANEL_DRAWER);
+  await expect(reopenedTrade).toBeVisible();
   await expect.poll(() => widthOf(reopenedTrade)).toBe(WIDENED_TRADE_WIDTH_PX);
   await stripButton(page, TRADE_PANEL_LABEL).click();
   await expect(reopenedTrade).toBeHidden();

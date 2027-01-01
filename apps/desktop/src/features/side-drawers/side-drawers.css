@@ -9,12 +9,20 @@
   --side-drawer-width-companion: 340px;
   /* The open drawer stands this far off the strip, like the 8px it keeps below the topbar. */
   --side-drawer-gap: 8px;
-  /* The trade panel and the one gap it stands off by: the same 8px keeps it from the strip,
-     from the companion beside it and from the chart, so both numbers travel together. */
+  /* A panel and the one gap it stands off by: the same 8px keeps it from the strip, from the
+     panel beside it and from the chart, so both numbers travel together. */
   --side-drawer-trade-span: calc(var(--side-drawer-width) + var(--side-drawer-gap));
-  /* The companion place's right edge: off the strip, or one panel further left while the
-     trade panel stands open beside it (the dashboard rule below). */
-  --side-drawer-companion-right: calc(var(--side-drawer-strip-width) + var(--side-drawer-gap));
+  --side-drawer-companion-span: calc(var(--side-drawer-width-companion) + var(--side-drawer-gap));
+  /* The strip and the gap off it: where a panel stands while it docks at the strip. */
+  --side-drawer-strip-span: calc(var(--side-drawer-strip-width) + var(--side-drawer-gap));
+  /* Each place's right edge: at the strip, until the dock rules below stand the other place's
+     panel beside it, the companion left of the trade panel or the trade panel left of a
+     companion docked tradeRight. */
+  --side-drawer-trade-right: var(--side-drawer-strip-span);
+  --side-drawer-companion-right: var(--side-drawer-strip-span);
+  /* Where a companion docked chartLeft stands: the dashboard's own left edge, the 52px tool rail
+     and the 8px gap beside it. */
+  --side-drawer-chart-left: 60px;
 }
 
 /* Right-edge icon strip, mirroring the left tool rail. */
@@ -50,7 +58,7 @@
 
 /* Drawer chrome: fixed below the 68px topbar. Closed, it is translated off-screen AND
    visibility-hidden (delayed until the slide finishes) so it cannot catch pointer
-   events, focus, or Playwright hits. Each place takes its right edge and its width below. */
+   events, focus, or Playwright hits. Each place takes its edges and its width below. */
 .side-drawer {
   position: fixed;
   /* 32px tab bar + 68px topbar + 8px: the drawer top edge sits on the chart card's top
@@ -85,9 +93,10 @@
 }
 
 /* The trade place keeps the strip's gap; the companion place stands where the dashboard puts
-   it, which is the strip's gap until the trade panel stands open beside it. */
+   it, which is the strip's gap until the trade panel stands open beside it or the dock moves it
+   to the chart's left edge. */
 .side-drawer[data-place='trade'] {
-  right: calc(var(--side-drawer-strip-width) + var(--side-drawer-gap));
+  right: var(--side-drawer-trade-right);
   width: var(--side-drawer-width);
 }
 
@@ -96,15 +105,124 @@
   width: var(--side-drawer-width-companion);
 }
 
+/* The companion drawer's title bar: its heading and the button that opens the position menu. It
+   sticks to the top of the scrolling drawer, so rows pass under it unseen. */
+.companion-title-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  background: var(--color-overlay);
+  cursor: grab;
+  font-size: 14px;
+  touch-action: none;
+}
+
+.companion-title-bar.dragging {
+  cursor: grabbing;
+}
+
+.companion-title-bar-label {
+  flex: 1 1 auto;
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.companion-title-bar-move {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  line-height: 1;
+}
+
+.companion-title-bar-move-icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* The line a drag shows where the companion will dock: 2px in the accent, from the drawer's top
+   down to the bottom of the window. */
+.companion-drop-line {
+  position: fixed;
+  top: calc(76px + var(--tab-bar-height));
+  bottom: 0;
+  width: 2px;
+  z-index: 30;
+  background: var(--color-accent);
+  pointer-events: none;
+}
+
+.companion-position-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+  padding: 6px;
+}
+
+.companion-position-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.companion-position-row[aria-checked='true'] {
+  color: var(--color-accent);
+}
+
+.companion-position-check {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+/* Docked left of the chart, the companion stands at the dashboard's left edge and slides in from
+   off-screen left, so it never shows on its way in or out. */
+.side-drawer[data-place='companion'][data-dock='chartLeft'] {
+  left: var(--side-drawer-chart-left);
+  right: auto;
+  transform: translateX(calc(-100% - var(--side-drawer-chart-left)));
+}
+
+.side-drawer[data-place='companion'][data-dock='chartLeft'].open {
+  transform: translateX(0);
+}
+
 /* Both panels open from 901px up: the companion stands left of the trade panel, over the chart
    while the window is narrower than 1216px and beside it from 1216px up (see app-workspace.css
    and TWO_PANEL_BREAKPOINT_PX in sideDrawerWidth.ts). At 900px and under both stand at the
    strip, the companion on top. */
 @media (min-width: 901px) {
   .dashboard:has(.side-drawer[data-place='trade'].open) {
-    --side-drawer-companion-right: calc(
-      var(--side-drawer-strip-width) + var(--side-drawer-gap) + var(--side-drawer-trade-span)
-    );
+    --side-drawer-companion-right: calc(var(--side-drawer-strip-span) + var(--side-drawer-trade-span));
+  }
+}
+
+/* From 1216px up a companion docked tradeRight keeps the strip, so the trade panel and its handle
+   take the place left of it. Under that width it stands where a tradeLeft companion stands, so
+   the trade panel keeps the strip's gap. */
+@media (min-width: 1216px) {
+  .dashboard:has(.side-drawer[data-place='trade'].open):has(
+      .side-drawer[data-place='companion'][data-dock='tradeRight'].open
+    ) {
+    --side-drawer-companion-right: var(--side-drawer-strip-span);
+  }
+
+  .dashboard:has(.side-drawer[data-place='companion'][data-dock='tradeRight'].open) {
+    --side-drawer-trade-right: calc(var(--side-drawer-strip-span) + var(--side-drawer-companion-span));
   }
 }
 
@@ -118,9 +236,9 @@
   }
 }
 
-/* Resize handle: the free 8px gap between the chart card (or the companion) and an open
-   drawer. Each place anchors it at its own panel's left edge, so widening a panel moves its
-   handle left. */
+/* Resize handle: the free 8px gap between the chart card (or the companion) and an open drawer.
+   Each place anchors it at the edge its panel is resized from, so widening a panel moves its
+   handle away from that edge. */
 .side-drawer-resize-handle {
   position: fixed;
   /* 32px tab bar + 68px topbar + 8px: same top line as the drawer it resizes. */
@@ -133,11 +251,17 @@
 }
 
 .side-drawer-resize-handle[data-place='trade'] {
-  right: calc(var(--side-drawer-strip-width) + var(--side-drawer-gap) + var(--side-drawer-width));
+  right: calc(var(--side-drawer-trade-right) + var(--side-drawer-width));
 }
 
 .side-drawer-resize-handle[data-place='companion'] {
   right: calc(var(--side-drawer-companion-right) + var(--side-drawer-width-companion));
+}
+
+/* Docked left of the chart, the companion is resized from its right edge. */
+.side-drawer-resize-handle[data-place='companion'][data-dock='chartLeft'] {
+  left: calc(var(--side-drawer-chart-left) + var(--side-drawer-width-companion));
+  right: auto;
 }
 
 /* A 2px line centred in the gap stays invisible until the handle is hovered, focused
@@ -188,13 +312,15 @@ html.side-drawer-resizing .dashboard {
 
   /* Each handle follows the capped width of its own panel. */
   .side-drawer-resize-handle[data-place='trade'] {
-    right: calc(var(--side-drawer-strip-width) + var(--side-drawer-gap) + min(var(--side-drawer-width), 88vw));
+    right: calc(var(--side-drawer-trade-right) + min(var(--side-drawer-width), 88vw));
   }
 
   .side-drawer-resize-handle[data-place='companion'] {
-    right: calc(
-      var(--side-drawer-strip-width) + var(--side-drawer-gap) + min(var(--side-drawer-width-companion), 88vw)
-    );
+    right: calc(var(--side-drawer-companion-right) + min(var(--side-drawer-width-companion), 88vw));
+  }
+
+  .side-drawer-resize-handle[data-place='companion'][data-dock='chartLeft'] {
+    left: calc(var(--side-drawer-chart-left) + min(var(--side-drawer-width-companion), 88vw));
   }
 }
 

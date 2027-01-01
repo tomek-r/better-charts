@@ -85,9 +85,10 @@ afterEach(() => {
     document.documentElement.style.removeProperty(variable);
   }
   for (const place of PLACES) {
-    localStorage.removeItem(sideDrawerWidthKey(place));
     setPreferredSideDrawerWidth(place, SIDE_DRAWER_DEFAULT_WIDTH_PX);
   }
+  // Open drawers and stored widths are both kept in localStorage, so one test leaves none behind.
+  localStorage.clear();
   setWindowWidth(1024);
 });
 

@@ -9,11 +9,12 @@
   font-size: 14px;
 }
 
-/* The drawer itself scrolls; the header holds still at its top, so the list button and the add button stay in
-   reach however long the list grows. It wears the drawer's own surface so rows pass under it unseen. */
+/* The drawer itself scrolls; the header holds still below the 32px companion title bar, so the list button and
+   the add button stay in reach however long the list grows. It wears the drawer's own surface so rows pass under
+   it unseen. */
 .watchlist-header {
   position: sticky;
-  top: 0;
+  top: 32px;
   z-index: 1;
   display: flex;
   align-items: center;

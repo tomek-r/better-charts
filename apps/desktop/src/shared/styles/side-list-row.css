@@ -18,9 +18,7 @@
 }
 
 .object-tree-row-name:focus-visible,
-.watchlist-row-symbol:focus-visible,
-.object-tree-row-action:focus-visible,
-.watchlist-row-remove:focus-visible {
+.watchlist-row-symbol:focus-visible {
   outline: none;
   border-color: var(--color-accent);
 }
@@ -31,11 +29,4 @@
 .watchlist-row:hover .watchlist-row-remove,
 .watchlist-row:focus-within .watchlist-row-remove {
   opacity: 1;
-}
-
-.object-tree-row-action:hover,
-.watchlist-row-remove:hover {
-  border-color: var(--color-border);
-  color: var(--color-text-secondary);
-  background: var(--color-raised);
 }

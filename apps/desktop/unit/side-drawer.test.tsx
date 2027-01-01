@@ -9,12 +9,22 @@ import {
   useSideDrawerOpen,
   type SideDrawerId,
 } from '../src/features/side-drawers/SideDrawerProvider';
+import { DEFAULT_COMPANION_DOCK, setCompanionDock } from '../src/features/side-drawers/companionDock';
 import { SIDE_DRAWERS } from '../src/features/side-drawers/sideDrawerCatalog';
+import { SIDE_DRAWER_DEFAULT_WIDTH_PX } from '../src/features/side-drawers/sideDrawerWidth';
+import { setPreferredSideDrawerWidth } from '../src/features/side-drawers/sideDrawerWidthStore';
 import { MessageBoundary } from './helpers/messageBoundary';
+
+/** The key the provider keeps the open drawers under. */
+const STORED_OPEN_DRAWERS_KEY = 'better-charts.side-drawer-open.v1';
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  setPreferredSideDrawerWidth('trade', SIDE_DRAWER_DEFAULT_WIDTH_PX);
+  setPreferredSideDrawerWidth('companion', SIDE_DRAWER_DEFAULT_WIDTH_PX);
+  setCompanionDock(DEFAULT_COMPANION_DOCK);
+  localStorage.clear();
 });
 
 // SideDrawer.tsx
@@ -40,6 +50,48 @@ function renderDrawerEdge(drawer: SideDrawerId = 'tradePanel'): void {
       <DrawerEdge drawer={drawer} />
     </SideDrawerProvider>,
   );
+}
+
+/** Opens `drawer` and hands back its grip, ready to be resized. */
+function openGrip(drawer: SideDrawerId = 'objectTree'): HTMLElement {
+  renderDrawerEdge(drawer);
+  fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+  return screen.getByRole('separator');
+}
+
+/** The width the open grip reports to assistive technology. */
+function gripWidth(): string | null {
+  return screen.getByRole('separator').getAttribute('aria-valuenow');
+}
+
+/** A pointer event carrying `clientX` and the primary button, the two things a resize drag reads. */
+function pointerEvent(type: string, clientX: number): MouseEvent {
+  return new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+}
+
+/**
+ * The pointer capture jsdom ships throws for a pointer that is not active, so a drag stubs it out and
+ * hands back the call that puts the real one back.
+ */
+function stubPointerCapture(): () => void {
+  const realSet = Element.prototype.setPointerCapture;
+  const realRelease = Element.prototype.releasePointerCapture;
+  Element.prototype.setPointerCapture = () => undefined;
+  Element.prototype.releasePointerCapture = () => undefined;
+  return () => {
+    Element.prototype.setPointerCapture = realSet;
+    Element.prototype.releasePointerCapture = realRelease;
+  };
+}
+
+/** Presses `grip` at `from` and drags the pointer to `to`, the way a resize drag does. */
+function dragGrip(grip: HTMLElement, from: number, to: number): void {
+  const restorePointerCapture = stubPointerCapture();
+  fireEvent(grip, pointerEvent('pointerdown', from));
+  // The grip carries the move and the release up through the document, wherever the drag listens.
+  fireEvent(grip, pointerEvent('pointermove', to));
+  fireEvent(grip, pointerEvent('pointerup', to));
+  restorePointerCapture();
 }
 
 test('a closed side drawer keeps its base class, its children and shows no edge grip', () => {
@@ -71,6 +123,57 @@ test('an open object tree names its own grip for the object tree', () => {
   expect(grip.getAttribute('aria-label')).toBe('Resize object tree');
   expect(grip.getAttribute('aria-valuemin')).toBe('340');
   expect(grip.getAttribute('aria-valuenow')).toBe('340');
+});
+
+test('the companion panel and its grip carry the dock the companion stands at', () => {
+  setCompanionDock('chartLeft');
+
+  const grip = openGrip();
+
+  expect(screen.getByRole('complementary').getAttribute('data-dock')).toBe('chartLeft');
+  expect(grip.getAttribute('data-dock')).toBe('chartLeft');
+});
+
+test('the trade place carries no dock on its panel or its grip', () => {
+  const grip = openGrip('tradePanel');
+
+  expect(screen.getByRole('complementary').getAttribute('data-dock')).toBeNull();
+  expect(grip.getAttribute('data-dock')).toBeNull();
+});
+
+test('docked chartLeft the companion widens as its grip is dragged right', () => {
+  setCompanionDock('chartLeft');
+
+  dragGrip(openGrip(), 500, 540);
+
+  expect(gripWidth()).toBe('380');
+});
+
+test('docked tradeLeft the companion widens as its grip is dragged left', () => {
+  dragGrip(openGrip(), 500, 460);
+
+  expect(gripWidth()).toBe('380');
+});
+
+test('docked chartLeft ArrowRight widens the companion and ArrowLeft narrows it back', () => {
+  setCompanionDock('chartLeft');
+  const grip = openGrip();
+
+  fireEvent.keyDown(grip, { key: 'ArrowRight' });
+  expect(gripWidth()).toBe('350');
+
+  fireEvent.keyDown(grip, { key: 'ArrowLeft' });
+  expect(gripWidth()).toBe('340');
+});
+
+test('docked tradeLeft ArrowLeft widens the companion and ArrowRight narrows it back', () => {
+  const grip = openGrip();
+
+  fireEvent.keyDown(grip, { key: 'ArrowLeft' });
+  expect(gripWidth()).toBe('350');
+
+  fireEvent.keyDown(grip, { key: 'ArrowRight' });
+  expect(gripWidth()).toBe('340');
 });
 
 // sideDrawerCatalog.ts
@@ -179,6 +282,37 @@ const DRAWER_SCENARIOS: readonly {
 for (const scenario of DRAWER_SCENARIOS) {
   test(scenario.name, () => {
     expect(drawersAfter(scenario.steps)).toStrictEqual(scenario.open);
+  });
+}
+
+test('the drawers a session left open are restored after a remount', () => {
+  const first = renderHook(useDrawerState, { wrapper: SideDrawerProvider });
+  act(() => first.result.current.toggleDrawer('tradePanel'));
+  act(() => first.result.current.toggleDrawer('objectTree'));
+  first.unmount();
+
+  const second = renderHook(useDrawerState, { wrapper: SideDrawerProvider });
+
+  expect(second.result.current.open).toStrictEqual({ tradePanel: true, objectTree: true });
+});
+
+/** Something a stored drawer list might hold that opens no drawer. */
+const UNREADABLE_STORED_DRAWERS: readonly { readonly name: string; readonly stored: string }[] = [
+  { name: 'stored text that is no drawer list', stored: '{"trade":"tradePanel"' },
+  {
+    name: 'a drawer stored in the other place',
+    stored: JSON.stringify({ trade: 'watchlist', companion: 'tradePanel' }),
+  },
+  { name: 'a drawer id that is no drawer', stored: JSON.stringify({ trade: 'chart', companion: 7 }) },
+];
+
+for (const stored of UNREADABLE_STORED_DRAWERS) {
+  test(`${stored.name} opens nothing`, () => {
+    localStorage.setItem(STORED_OPEN_DRAWERS_KEY, stored.stored);
+
+    const { result } = renderHook(useDrawerState, { wrapper: SideDrawerProvider });
+
+    expect(result.current.open).toStrictEqual({ tradePanel: false, objectTree: false });
   });
 }
 

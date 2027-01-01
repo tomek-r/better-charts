@@ -86,12 +86,29 @@ export async function expectNoSelectedIndicator(page: Page): Promise<void> {
   await expect(indicatorRows(page)).not.toHaveAttribute('data-selected', 'true');
 }
 
+/** The strip button that toggles the object tree drawer. */
+function objectTreeStripButton(page: Page): Locator {
+  return page.getByRole('button', { name: 'Object tree', exact: true });
+}
+
+/**
+ * Shows the object tree drawer. The app restores the drawer open after a reload, and the strip button
+ * toggles it, so only an unpressed button opens the drawer.
+ */
+export async function showObjectTreeDrawer(page: Page): Promise<void> {
+  const stripButton = objectTreeStripButton(page);
+  await expect(stripButton).toBeVisible();
+  if ((await stripButton.getAttribute('aria-pressed')) === 'false') {
+    await stripButton.click();
+  }
+}
+
 /**
  * Opens the object tree drawer, whose indicator rows these cases read, and waits for it to stop sliding so a
  * row measured or pressed here is at the place it keeps.
  */
 export async function openObjectTree(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Object tree', exact: true }).click();
+  await showObjectTreeDrawer(page);
   const drawer = page.locator(OBJECT_TREE_DRAWER_SELECTOR);
   await expect(drawer.getByRole('heading', { name: 'Object tree' })).toBeVisible();
   await expect(drawer).toHaveCSS('transform', SETTLED_DRAWER_TRANSFORM);

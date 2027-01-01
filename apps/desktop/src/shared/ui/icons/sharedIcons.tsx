@@ -25,6 +25,19 @@ export function CheckIcon({ className }: { className: string }) {
   return <OutlineIcon className={className}>{CHECK_GLYPH}</OutlineIcon>;
 }
 
+const MORE_GLYPH: ReactNode = (
+  <>
+    <circle cx="6" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="18" cy="12" r="1.2" fill="currentColor" stroke="none" />
+  </>
+);
+
+/** Three dots in a row: the menu of the commands left over, and the companion's position menu. */
+export function MoreIcon({ className }: { className: string }) {
+  return <OutlineIcon className={className}>{MORE_GLYPH}</OutlineIcon>;
+}
+
 const UNDO_GLYPH: ReactNode = (
   <>
     <path d="M9 14 4 9l5-5" />

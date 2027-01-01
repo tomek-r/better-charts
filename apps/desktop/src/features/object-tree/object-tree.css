@@ -1,12 +1,4 @@
-/* Object tree drawer: the heading and the list of the chart's drawings, topmost first. */
-
-.object-tree-title {
-  margin: 0;
-  padding: 8px 8px 12px;
-  color: var(--color-text-secondary);
-  font-size: 13px;
-  font-weight: 600;
-}
+/* Object tree drawer: the list of the chart's drawings, topmost first. */
 
 .object-tree-list {
   margin: 0;

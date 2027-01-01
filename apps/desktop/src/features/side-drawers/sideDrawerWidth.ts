@@ -57,7 +57,8 @@ const LAYOUT_SPACE_BESIDE_TWO_DRAWERS_PX = LAYOUT_SPACE_BESIDE_DRAWER_PX + DRAWE
  * chart's minimum. Under it the companion overlays the chart instead: side-drawers.css holds the
  * same breakpoint in its `@media (max-width: 1215px)` rule.
  */
-const TWO_PANEL_BREAKPOINT_PX = LAYOUT_SPACE_BESIDE_TWO_DRAWERS_PX + 2 * SIDE_DRAWER_MIN_WIDTH_PX + CHART_MIN_WIDTH_PX;
+export const TWO_PANEL_BREAKPOINT_PX =
+  LAYOUT_SPACE_BESIDE_TWO_DRAWERS_PX + 2 * SIDE_DRAWER_MIN_WIDTH_PX + CHART_MIN_WIDTH_PX;
 
 /**
  * Window width at and under which the open drawer overlays the chart instead of shrinking it:

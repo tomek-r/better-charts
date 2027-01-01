@@ -199,7 +199,7 @@ function ObjectTreeOwnPaneIndicators() {
 }
 
 /**
- * The object tree drawer's body: the heading, then the panes of the chart as groups of rows, each group under the one
+ * The object tree drawer's body: the panes of the chart as groups of rows, each group under the one
  * above it with a divider between. The price pane holds every row of the chart in one list, topmost first — the
  * drawings, the price-pane indicators and the price bars among them — ordered by the height each of them paints at, so
  * an indicator row dragged over the bars row paints over the candles and one dragged under it paints under them, and a
@@ -215,7 +215,6 @@ export function ObjectTreePanel() {
   const rows = pricePaneRows(layers, settings.indicators);
   return (
     <>
-      <h2 className="object-tree-title">Object tree</h2>
       <ObjectTreePaneGroup label={PRICE_PANE_GROUP_LABEL}>
         <ObjectTreePaneList rows={rows} label={DRAWINGS_AND_INDICATORS_LABEL} moveRow={moveRow} />
       </ObjectTreePaneGroup>

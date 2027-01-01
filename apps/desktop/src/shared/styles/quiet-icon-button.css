@@ -1,12 +1,13 @@
 /* A quiet icon button: no padding, a transparent border that only paints on hover or focus, the app's radius, a
    muted glyph and a pointer. The rail's own buttons, the floating toolbar's, a tree row's, a watchlist row's
-   remove button, the watchlist header's add button and a pane's close button all wear it; each sizes itself
-   and keeps the fill its own surface asks for. */
+   remove button, the watchlist header's add button, the companion title bar's move button and a pane's close
+   button all wear it; each sizes itself and keeps the fill its own surface asks for. */
 .tool-rail-btn,
 .drawing-toolbar-button,
 .object-tree-row-action,
 .watchlist-add-button,
 .watchlist-row-remove,
+.companion-title-bar-move,
 .chart-pane-close {
   padding: 0;
   border: 1px solid transparent;
@@ -21,7 +22,10 @@
  */
 .tool-rail-btn:hover,
 .drawing-toolbar-button:hover:where(:not([aria-pressed='true'])),
-.watchlist-add-button:hover:where(:not(:disabled)) {
+.object-tree-row-action:hover,
+.watchlist-add-button:hover:where(:not(:disabled)),
+.watchlist-row-remove:hover,
+.companion-title-bar-move:hover {
   border-color: var(--color-border);
   color: var(--color-text-secondary);
   background: var(--color-raised);
@@ -29,7 +33,10 @@
 
 .tool-rail-btn:focus-visible,
 .drawing-toolbar-button:focus-visible,
-.watchlist-add-button:focus-visible {
+.object-tree-row-action:focus-visible,
+.watchlist-add-button:focus-visible,
+.watchlist-row-remove:focus-visible,
+.companion-title-bar-move:focus-visible {
   outline: none;
   border-color: var(--color-accent);
 }

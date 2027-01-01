@@ -755,18 +755,24 @@ account changes while the search is open, the pick is not added and a notice say
 on the active chart, whose symbol is highlighted, and the row's × or Delete or Backspace removes it. Without a
 connection Add symbol is disabled and a row opens nothing.
 
+The watchlist and the object tree share one place, so opening one closes the other; the trade panel has its own. The
+shared panel stands left of the chart, left of the trade panel (the default) or right of it. Dragging its title bar
+moves it, a line shows where it will land, and Escape cancels the drag. The title bar's menu offers the same three
+positions. Position, width and the open panels are kept on this device and survive a restart. In a window under
+1216 px the shared panel lies over the chart while the trade panel is open.
+
 Not there yet (steps in `docs/specs/watchlists.md`):
 
 - Rows show no price, change or market state: the EA sends prices only for symbols with an open chart.
 - The menu names the account by login and server. The EA does not send the account's name.
-- The panel cannot be moved to the left side, and rows cannot be reordered, sorted or grouped in sections.
+- Rows cannot be reordered, sorted or grouped in sections.
 
 ## Chart settings
 
 Every chart has a chart id and belongs to a chart group, which is one tab (see
 [Chart layouts and tabs](#chart-layouts-and-tabs)). The charts live in `better-charts.sqlite3`
-and return on every launch. The same file holds the watchlists of each
-account (schema 10), which no screen shows yet. A chart uses a template; today there is one, Default, whose
+and return on every launch. The same file holds the [watchlists](#watchlists) of each
+account (schema 10). A chart uses a template; today there is one, Default, whose
 values are the built-in ones (today's candle colours, the exchange time zone).
 
 What a chart shows is the template, then the chart's own overrides for the account and

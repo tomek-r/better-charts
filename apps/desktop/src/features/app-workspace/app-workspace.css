@@ -1,57 +1,59 @@
 /* Trading workspace: the dashboard column hosting the chart and the drawers. */
 .dashboard {
-  /* Width the chart column clears on the right for the open drawers: nothing while the
-     drawers overlay the chart, and each rule below adds what it reserves. */
-  --side-drawer-reserved: 0px;
+  /* Room the open drawers take from the chart column: the trade place on the right, the companion
+     on the side it docks on. Each piece has a variable of its own, so a rule that moves or hides
+     one panel leaves the other's room as it is. Nothing is reserved while the drawers overlay the
+     chart. */
+  --side-drawer-reserved-trade: 0px;
+  --side-drawer-reserved-companion: 0px;
+  --side-drawer-reserved-left: 0px;
+  --side-drawer-reserved: calc(var(--side-drawer-reserved-trade) + var(--side-drawer-reserved-companion));
   width: 100%;
   margin: 0;
-  /* Left: 52px clears the fixed tool rail; right: 52px clears the side-drawer strip plus
-     whatever the open drawers reserve. Both sides then keep the same 8px gap to the chart card. */
-  padding: 8px calc(8px + var(--side-drawer-strip-width) + var(--side-drawer-reserved)) 0 60px;
+  /* Left: the tool rail and its 8px gap, plus whatever a companion docked chartLeft reserves;
+     right: 52px clears the side-drawer strip plus whatever the open drawers reserve. Both sides
+     then keep the same 8px gap to the chart card. */
+  padding: 8px calc(8px + var(--side-drawer-strip-width) + var(--side-drawer-reserved)) 0
+    calc(var(--side-drawer-chart-left) + var(--side-drawer-reserved-left));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   /* One row the height of the window below the top bar; the chart card fills it. */
   grid-template-rows: minmax(0, 1fr);
   gap: 20px;
   flex: 1;
-  transition: padding-right 0.2s ease;
+  transition:
+    padding-right 0.2s ease,
+    padding-left 0.2s ease;
 }
 
-/* An open drawer shrinks the chart column by its own width and its 8px gap to the strip; the
-   chart host's ResizeObserver then calls instance.resize() for the new width. The drawer carries
-   the state its own styles already need, so opening it cannot re-render the app tree. */
-.dashboard:has(.side-drawer[data-place='trade'].open) {
-  --side-drawer-reserved: var(--side-drawer-trade-span);
-}
+/* An open drawer shrinks the chart column by its own width and its 8px gap to the side it docks
+   on; the chart host's ResizeObserver then calls instance.resize() for the new width. The drawer
+   carries the state its own styles already need, so opening it cannot re-render the app tree.
+   Under 901px the chart is too narrow to shrink, so every panel overlays it and reserves no room. */
+@media (min-width: 901px) {
+  /* The trade panel reserves its room on the right. */
+  .dashboard:has(.side-drawer[data-place='trade'].open) {
+    --side-drawer-reserved-trade: var(--side-drawer-trade-span);
+  }
 
-.dashboard:has(.side-drawer[data-place='companion'].open) {
-  --side-drawer-reserved: calc(var(--side-drawer-width-companion) + var(--side-drawer-gap));
-}
+  /* A companion docked right of the trade panel reserves its own room beside the trade panel's. */
+  .dashboard:has(.side-drawer[data-place='companion'].open:not([data-dock='chartLeft'])) {
+    --side-drawer-reserved-companion: var(--side-drawer-companion-span);
+  }
 
-/* Both panels stand beside the chart from 1216px up, the companion left of the trade panel, so
-   the chart clears the companion's width, its gap and the trade panel's. side-drawers.css and
-   TWO_PANEL_BREAKPOINT_PX in sideDrawerWidth.ts hold the same threshold. */
-@media (min-width: 1216px) {
-  .dashboard:has(.side-drawer[data-place='trade'].open):has(.side-drawer[data-place='companion'].open) {
-    --side-drawer-reserved: calc(
-      var(--side-drawer-width-companion) + var(--side-drawer-gap) + var(--side-drawer-trade-span)
-    );
+  /* Docked left of the chart, the companion clears its width and its 8px gap on that side instead. */
+  .dashboard:has(.side-drawer[data-place='companion'][data-dock='chartLeft'].open) {
+    --side-drawer-reserved-left: var(--side-drawer-companion-span);
   }
 }
 
-/* Under 1216px the companion overlays the chart instead, so only the trade panel reserves its
-   width and the chart keeps the same room it would have alone. */
+/* Under 1216px the companion overlays the chart while the trade panel stands open beside it,
+   whichever side it docks on, so it reserves no room there and the chart keeps the room the trade
+   panel leaves it. sideDrawerWidth.ts holds the same threshold in TWO_PANEL_BREAKPOINT_PX. */
 @media (min-width: 901px) and (max-width: 1215px) {
   .dashboard:has(.side-drawer[data-place='trade'].open):has(.side-drawer[data-place='companion'].open) {
-    --side-drawer-reserved: var(--side-drawer-trade-span);
-  }
-}
-
-@media (max-width: 900px) {
-  /* Too narrow to shrink the chart: the open drawers overlay it instead, so it reserves nothing. */
-  .dashboard:has(.side-drawer[data-place='trade'].open),
-  .dashboard:has(.side-drawer[data-place='companion'].open) {
-    --side-drawer-reserved: 0px;
+    --side-drawer-reserved-companion: 0px;
+    --side-drawer-reserved-left: 0px;
   }
 }
 

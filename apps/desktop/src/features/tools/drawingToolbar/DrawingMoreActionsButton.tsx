@@ -1,3 +1,4 @@
+import { MoreIcon } from '../../../shared/ui/icons/sharedIcons';
 import type { ChartDrawingRecord } from '../../chart/engine/drawings/drawingRecord';
 import type { SettingValues } from '../../chart/engine/settings/settingInputs';
 import type { DrawingMenuCommand, DrawingRecordAction } from '../chartToolPlugin';
@@ -12,7 +13,7 @@ import {
 } from './drawingCommandLabels';
 import { DrawingToolbarPopupButton, DrawingToolbarPopupRow } from './DrawingToolbarPopup';
 import type { ToolbarTabStop } from './drawingToolbarButtons';
-import { MoreIcon } from './drawingToolbarIcons';
+import { TOOLBAR_ICON_CLASS } from './drawingToolbarIcons';
 
 /** One paint-order command, with the direction it moves the drawing in. */
 interface VisualOrderCommand {
@@ -73,7 +74,7 @@ export function DrawingMoreActionsButton({
   return (
     <DrawingToolbarPopupButton
       label={MORE_ACTIONS_LABEL}
-      face={<MoreIcon />}
+      face={<MoreIcon className={TOOLBAR_ICON_CLASS} />}
       renderMenu={(close) => (
         <>
           {actions.map((action) => (
