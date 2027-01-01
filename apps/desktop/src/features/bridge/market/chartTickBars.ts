@@ -323,6 +323,11 @@ export class ChartTickBars {
     return this.openingPending || isReadOf(this.drawnRead, symbol, interval);
   }
 
+  /** Whether the opening read of `symbol` is on its way, so its quotes belong to the bars about to be drawn. */
+  isOpening(symbol: string): boolean {
+    return this.openingPending && this.drawing?.symbol === symbol;
+  }
+
   /** Tells the host an opening read settled, once: what waits for that read stops waiting however it ended. */
   private settleOpening(): void {
     if (!this.openingPending) {
