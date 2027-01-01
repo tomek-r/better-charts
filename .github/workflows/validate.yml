@@ -55,8 +55,13 @@ jobs:
       - run: python scripts/test_release_licences.py
       - run: cargo test --workspace --locked --offline
       - run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
-      - run: pnpm check
-      - run: pnpm test:unit
+      # These checks read the same sources on every system and take minutes on the slow macOS and Windows
+      # machines, so a pull request runs them on Linux only. Runs on main and for a release still cover every
+      # system.
+      - if: runner.os == 'Linux' || github.event_name != 'pull_request'
+        run: pnpm check
+      - if: runner.os == 'Linux' || github.event_name != 'pull_request'
+        run: pnpm test:unit
       - run: pnpm tauri build --no-bundle
       - name: Verify Windows release has no console subsystem
         if: runner.os == 'Windows'
