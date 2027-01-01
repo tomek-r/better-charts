@@ -174,7 +174,8 @@ test('unmounting removes every Escape and outside-pointer listener the button ad
   fireEvent.click(trigger());
 
   const dismissals = added.mock.calls.filter(([type]) => type === 'keydown' || type === 'pointerdown');
-  expect(dismissals).toHaveLength(4);
+  // A closed menu adds one inert pointer handler; opening swaps it for a pointer press and an Escape pair.
+  expect(dismissals).toHaveLength(3);
   rig.unmount();
   for (const [type, listener] of dismissals) {
     expect(removed.mock.calls).toContainEqual([type, listener]);

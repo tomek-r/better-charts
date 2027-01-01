@@ -25,17 +25,18 @@ function dismissalRegistrations(types: readonly string[]): number {
   return types.filter((type) => type === 'keydown' || type === 'pointerdown').length;
 }
 
-/** One state the menu is in when its host re-renders, with the listeners that state already holds. */
+/** One state the menu is in when its host re-renders, with the listeners that state adds and drops. */
 interface HostRerenderCase {
   readonly name: string;
   readonly opened: boolean;
   readonly registered: number;
+  readonly unregistered: number;
 }
 
 /** The menu states a host re-render can land on. */
 const HOST_RERENDER_CASES: readonly HostRerenderCase[] = [
-  { name: 'a closed menu', opened: false, registered: 2 },
-  { name: 'an open menu', opened: true, registered: 4 },
+  { name: 'a closed menu', opened: false, registered: 1, unregistered: 0 },
+  { name: 'an open menu', opened: true, registered: 3, unregistered: 1 },
 ];
 
 /** The two ways the anchor dismisses an open menu without the user choosing an item. */
@@ -61,10 +62,18 @@ for (const hostCase of HOST_RERENDER_CASES) {
     rig.rerenderHost('row-button');
 
     expect(dismissalRegistrations(added.mock.calls.map(([type]) => type))).toBe(hostCase.registered);
-    // Opening swaps the inert handler for the close callback, so only that switch unsubscribes anything.
-    expect(dismissalRegistrations(removed.mock.calls.map(([type]) => type))).toBe(hostCase.registered - 2);
+    // Opening swaps the inert pointer handler for the close callback, the one switch that unsubscribes.
+    expect(dismissalRegistrations(removed.mock.calls.map(([type]) => type))).toBe(hostCase.unregistered);
   });
 }
+
+test('a closed menu registers no Escape listener on document', () => {
+  const added = vi.spyOn(document, 'addEventListener');
+  renderButton();
+
+  const keydownRegistrations = added.mock.calls.filter(([type]) => type === 'keydown');
+  expect(keydownRegistrations).toHaveLength(0);
+});
 
 for (const dismissal of DISMISSALS) {
   test(`${dismissal.name} closes the open menu through the button's own close callback`, () => {

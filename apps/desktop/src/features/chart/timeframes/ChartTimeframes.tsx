@@ -40,16 +40,14 @@ function wireBefore(entries: readonly { wire: string }[], index: number): string
 /** Closes on Escape (returning focus to the trigger) and on a pointer press outside `anchor`. */
 function useDismiss(open: boolean, anchor: React.RefObject<HTMLElement | null>, close: (refocus: boolean) => void) {
   const dismissOnEscape = useCallback(() => {
-    if (open) {
-      close(true);
-    }
-  }, [open, close]);
+    close(true);
+  }, [close]);
   const dismissOnOutside = useCallback(() => {
     if (open) {
       close(false);
     }
   }, [open, close]);
-  useEscapeDismissal(dismissOnEscape);
+  useEscapeDismissal(open ? dismissOnEscape : null);
   useOutsidePointerDismissal(anchor, dismissOnOutside);
 }
 

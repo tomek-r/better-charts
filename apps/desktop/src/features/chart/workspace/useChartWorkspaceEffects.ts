@@ -15,7 +15,6 @@ import {
 import { positiveTickSize, quoteDigits } from '../../../shared/format';
 import { parsePositiveNumber } from '../../../shared/finiteNumber';
 import { useNotifyError } from '../../../shared/ui/notification/ErrorNotifications';
-import { popupOwnsKeyboard, toolFlyoutOpen } from '../../../shared/ui/popup/popupKeyboardOwnership';
 import { createMt5HistoryTransport } from '../../bridge/market/mt5HistoryTransport';
 import { createIndicatorSeriesSource } from '../../bridge/market/indicatorSeriesTransport';
 import { createIndicatorTickSource } from '../../bridge/market/indicatorTicksTransport';
@@ -44,6 +43,17 @@ import {
   type ChartBuild,
   type ChartBuildTarget,
 } from './chartTeardown';
+
+/**
+ * Whether an open menu or popup answered an Escape press: it marks the press with preventDefault, so the
+ * chart-level Escape shortcuts leave it alone. The chart host marks the Escape it handles itself for its
+ * own reasons, and that press must still drop the staged order draft.
+ */
+function menuAnswered(event: KeyboardEvent): boolean {
+  const target = event.target;
+  const chartHost = target instanceof Element && target.classList.contains('chart-host');
+  return event.defaultPrevented && !chartHost;
+}
 
 /**
  * The engine's chart-type port, answered by the backend: the candles the chart holds go to
@@ -248,7 +258,7 @@ export function useChartWorkspaceInitEffects(
     const cancelTool = (event: KeyboardEvent) => {
       if (
         event.key !== 'Escape' ||
-        popupOwnsKeyboard() ||
+        menuAnswered(event) ||
         event.target instanceof HTMLInputElement ||
         event.target instanceof HTMLTextAreaElement
       ) {
@@ -572,25 +582,17 @@ export function useChartWorkspaceHotkeyEffect(
 ): void {
   const { stagedActiveRef } = workspace;
   const { unstageOrderDraft } = ticket;
-  // Escape also reaches the chart's document handler to cancel drawing tools.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (document.querySelector('[data-modal-dialog]')) {
+      if (event.key !== 'Escape' || menuAnswered(event)) {
         return;
       }
-      // The rail's tool flyout and an open popup (drop-down list, colour picker) own
-      // Escape while open (each closes itself and restores focus); the chart-level
-      // Escape shortcuts defer to them.
-      if (event.key === 'Escape' && (toolFlyoutOpen() || popupOwnsKeyboard())) {
-        return;
-      }
-      if (event.key === 'Escape') {
-        if (stagedActiveRef.current) {
-          unstageOrderDraft();
-        }
+      if (stagedActiveRef.current) {
+        unstageOrderDraft();
       }
     };
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
+    // Bubble phase, so a menu, popup or modal that answers Escape has already marked or stopped the press.
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
   }, [stagedActiveRef, unstageOrderDraft]);
 }

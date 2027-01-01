@@ -40,6 +40,7 @@ function useEscapeToHide(shown: boolean, hide: () => void): void {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
         hide();
       }
     };
