@@ -51,17 +51,17 @@ test('a token mismatch leaves the guide silent and offers Install again in the b
   await expectGuideOnStep(reopenedGuide, 'Find MetaTrader 5', { marksIndicator: true });
 });
 
-test('an outdated component keeps its Update in MT5 notice and leaves the guide silent', async ({ page }) => {
+test('an outdated component locks the open guide with its reason and leaves the guide silent', async ({ page }) => {
   await gotoWithStub(page, { responses: CONNECTING_BRIDGE });
   const guide = await openConnectStep(page);
   const message = 'App requires MT5 bridge version 1.012, but installed bridge version is 1.006.';
 
   await pushBridgeStatus(page, { state: 'protocol_error', message, componentOutdated: true });
 
-  await expectConnectStepSilent(guide);
-  const notice = bridgeNotice(page, message);
-  await expect(notice).toBeVisible();
-  await expect(notice.getByRole('button', { name: 'Update in MT5' })).toBeVisible();
+  await expect(guide.locator('.setup-guide-update-reason')).toHaveText(message);
+  await expect(guide.getByRole('button', { name: 'Close setup guide' })).toHaveCount(0);
+  // The guide reports the refusal as the update it needs, never as the connection step's own failure.
+  await expect(guide.getByRole('button', { name: 'Install again' })).toHaveCount(0);
 });
 
 test('the connect step keeps reporting only its wait after 20 s without an EA', async ({ page }) => {

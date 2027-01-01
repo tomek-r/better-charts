@@ -16,6 +16,11 @@ const AWAITING_DATA_LIMIT_MS = 15_000;
 export interface WaitCopy {
   title: string;
   hint: string;
+  /**
+   * Set on the copy that only an update of MetaTrader 5 ends: its screen stands above the workspace the lock
+   * covers, on the update layer of tokens.css.
+   */
+  update?: boolean;
 }
 
 /** The wait of a completed setup, as both of its surfaces need it: the screen, and its notice. */
@@ -54,7 +59,7 @@ interface ExitPresence {
 
 /** Whether two copies say the same thing, so a copy rebuilt on every render reads as no change at all. */
 function sameCopy(copy: WaitCopy, other: WaitCopy | undefined): boolean {
-  return copy.title === other?.title && copy.hint === other?.hint;
+  return copy.title === other?.title && copy.hint === other?.hint && copy.update === other?.update;
 }
 
 /**
@@ -112,6 +117,9 @@ export function BridgeAwaitingScreen({ copy, children }: { copy: WaitCopy | unde
   const classes = ['bridge-screen', 'bridge-awaiting-screen'];
   if (leaving) {
     classes.push('is-leaving');
+  }
+  if (shownCopy.update === true) {
+    classes.push('bridge-update-screen');
   }
   return (
     <div className={classes.join(' ')} ref={screenRef} role="region" aria-label={shownCopy.title}>

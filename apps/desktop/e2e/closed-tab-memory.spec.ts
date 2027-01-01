@@ -1,6 +1,7 @@
-import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { closeTabDialog, pickInSearch, tabList } from './helpers/chartTabsPage';
 import { layoutMenu, openLayoutMenu } from './helpers/chartLayoutMenuPage';
+import { detachedElementCount, openDomProbe } from './helpers/detachedElements';
 import { openRangeChart, RANGE_LABEL, REBUILT_FEED } from './helpers/rangeChart';
 import { chooseTypedInterval } from './helpers/tickChartPage';
 import { listenerCount } from './helpers/tauriStub';
@@ -18,50 +19,7 @@ const FOUR_CHART_PANES = 4;
 
 /** The canvases the page no longer shows, which only a chart nobody released still holds. */
 const CANVAS_PROTOTYPE = 'HTMLCanvasElement.prototype';
-const CANVAS_OBJECT_GROUP = 'closed-tab-canvases';
-const DETACHED_CANVAS_COUNT = 'function () { return this.filter((canvas) => !canvas.isConnected).length; }';
-
-/** A CDP session that can see the browser's own canvases, attached to the page's DOM or not. */
-async function openCanvasProbe(page: Page): Promise<CDPSession> {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('HeapProfiler.enable');
-  return cdp;
-}
-
-/** The count a CDP call answered by value, whose protocol type carries that value opaquely. */
-function numberOf(remote: { readonly value?: unknown }): number {
-  if (typeof remote.value !== 'number') {
-    throw new Error(`CDP answered the canvas count with ${JSON.stringify(remote.value)}`);
-  }
-  return remote.value;
-}
-
-/** How many canvases the page still holds without showing them, collected garbage included. */
-async function detachedCanvasCount(cdp: CDPSession): Promise<number> {
-  await cdp.send('HeapProfiler.collectGarbage');
-  const prototype = await cdp.send('Runtime.evaluate', {
-    expression: CANVAS_PROTOTYPE,
-    objectGroup: CANVAS_OBJECT_GROUP,
-  });
-  const { objectId } = prototype.result;
-  if (objectId === undefined) {
-    throw new Error('The page has no HTMLCanvasElement prototype to count canvases on');
-  }
-  const { objects } = await cdp.send('Runtime.queryObjects', {
-    prototypeObjectId: objectId,
-    objectGroup: CANVAS_OBJECT_GROUP,
-  });
-  try {
-    const counted = await cdp.send('Runtime.callFunctionOn', {
-      objectId: objects.objectId,
-      functionDeclaration: DETACHED_CANVAS_COUNT,
-      returnByValue: true,
-    });
-    return numberOf(counted.result);
-  } finally {
-    await cdp.send('Runtime.releaseObjectGroup', { objectGroup: CANVAS_OBJECT_GROUP });
-  }
-}
+const CANVAS_SELECTOR = 'canvas';
 
 /** The live listener count of every host event a chart subscribes to. */
 async function hostListenerCounts(page: Page): Promise<Record<string, number>> {
@@ -107,13 +65,13 @@ async function closeLastTab(page: Page): Promise<void> {
 test('a closed four-chart tab releases its canvases and its host listeners', async ({ page }) => {
   await openRangeChart(page, REBUILT_FEED);
   const listenersBefore = await hostListenerCounts(page);
-  const cdp = await openCanvasProbe(page);
+  const cdp = await openDomProbe(page);
   await openSecondTab(page);
   await chooseTypedInterval(page, RANGE_LABEL);
   await chooseFourColumnLayout(page);
   await expect.poll(() => fourPanesDrawn(page)).toBe(true);
   await closeLastTab(page);
   // Every try collects the garbage that releasing the closed tab's charts leaves behind.
-  await expect.poll(() => detachedCanvasCount(cdp), { timeout: 20_000 }).toBe(0);
+  await expect.poll(() => detachedElementCount(cdp, CANVAS_PROTOTYPE, CANVAS_SELECTOR), { timeout: 20_000 }).toBe(0);
   await expect.poll(() => hostListenerCounts(page)).toEqual(listenersBefore);
 });

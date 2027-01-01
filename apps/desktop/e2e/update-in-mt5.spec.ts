@@ -1,42 +1,40 @@
 import { expect, test } from '@playwright/test';
-import { expectGuideOnStep, LAZY_GUIDE_REVEAL_MS, revealLazyGuide, setupGuideDialog } from './helpers/setupGuide';
+import {
+  OUTDATED_BRIDGE_MESSAGE,
+  OUTDATED_BRIDGE_STATUS,
+  OUTDATED_HISTORY_READER_MESSAGE,
+  OUTDATED_HISTORY_READER_STATUS,
+  expectGuideLocked,
+  updateScreen,
+} from './helpers/outdatedComponent';
+import {
+  expectGuideOnStep,
+  markSetupCompleted,
+  revealLazyGuide,
+  setupCompleteDialog,
+  setupGuideDialog,
+} from './helpers/setupGuide';
 import { expectNoErrors, gotoWithStub, pausePageClockAhead, pushBridgeStatus } from './helpers/tauriStub';
-
-/** The bridge version refusal, worded as the Rust handshake words it. */
-const OUTDATED_BRIDGE_MESSAGE =
-  'App requires MT5 bridge version 1.012, but installed bridge version is 1.006. Update and reattach BetterChartsBridge in MT5.';
-
-/** The history reader version refusal, worded as the Rust handshake words it. */
-const OUTDATED_HISTORY_READER_MESSAGE =
-  'App requires MT5 history reader version 1.008, but installed history reader version is 1.007. Update and reattach the history reader in MT5.';
 
 /** A history request never answered, so the adapter hits its 12 s timeout under the paused clock. */
 const NEVER_ANSWERED_HISTORY_MS = 600_000;
 
-test('a version refusal opens the setup guide at its first step', async ({ page }) => {
+test('an outdated EA locks the window with the guide and no way to dismiss it', async ({ page }) => {
+  await markSetupCompleted(page);
   const errors = await gotoWithStub(page);
-  await pushBridgeStatus(page, { state: 'protocol_error', message: OUTDATED_BRIDGE_MESSAGE, componentOutdated: true });
+  await pushBridgeStatus(page, OUTDATED_BRIDGE_STATUS);
 
   const guide = setupGuideDialog(page);
-  await expect(guide).toBeVisible();
-  // The guide stands on its own window: no App settings dialog opens beneath it.
+  await expectGuideLocked(guide, OUTDATED_BRIDGE_MESSAGE);
+  await expectGuideOnStep(guide, 'Find MetaTrader 5', { marksIndicator: true });
   await expect(page.getByRole('dialog', { name: 'App settings' })).toBeHidden();
-  await expectGuideOnStep(guide, 'Find MetaTrader 5', { marksIndicator: true });
+  // The whole window waits behind the guide, so no chart or header shows through it.
+  await expect(updateScreen(page)).toBeVisible();
 
-  await guide.getByRole('button', { name: 'Close setup guide' }).click();
-  await expect(guide).toBeHidden();
-
-  // The same refusal message never opens the guide again; the notice stays to reopen it.
-  await pushBridgeStatus(page, { state: 'protocol_error', message: OUTDATED_BRIDGE_MESSAGE, componentOutdated: true });
-  await expect(guide).toBeHidden();
-
-  // The actionable notice carries the same text as the plain error toast and replaces it.
-  const notice = page.locator('.notification-region [role=alert]');
-  await expect(notice).toHaveCount(1);
-  await expect(notice).toContainText(OUTDATED_BRIDGE_MESSAGE);
-  await notice.getByRole('button', { name: 'Update in MT5' }).click();
-  await expect(guide).toBeVisible();
-  await expectGuideOnStep(guide, 'Find MetaTrader 5', { marksIndicator: true });
+  await page.keyboard.press('Escape');
+  await page.locator('.setup-guide-backdrop').click({ position: { x: 4, y: 4 } });
+  await expectGuideLocked(guide, OUTDATED_BRIDGE_MESSAGE);
+  await expect(page.locator('.notification-region [role=alert]')).toHaveCount(0);
 
   expectNoErrors(errors);
 });
@@ -55,35 +53,44 @@ test('another refusal keeps the plain error notice without the install action', 
   expectNoErrors(errors);
 });
 
-test('an outdated history reader stays the one notice through its history timeout', async ({ page }) => {
+test('an outdated history reader locks the window and a bound reader finishes the setup', async ({ page }) => {
   await pausePageClockAhead(page);
   const errors = await gotoWithStub(page, { historyDelayMs: NEVER_ANSWERED_HISTORY_MS });
   await page.clock.runFor(100);
-  await pushBridgeStatus(page, {
-    state: 'connected',
-    componentOutdated: true,
-    historyReaderConnected: false,
-    message: OUTDATED_HISTORY_READER_MESSAGE,
-  });
+  await pushBridgeStatus(page, OUTDATED_HISTORY_READER_STATUS);
 
   const guide = setupGuideDialog(page);
   await revealLazyGuide(page);
-  await expect(guide).toBeVisible();
-  await guide.getByRole('button', { name: 'Close setup guide' }).click();
-  await page.clock.runFor(LAZY_GUIDE_REVEAL_MS);
-  await expect(guide).toBeHidden();
+  await expectGuideLocked(guide, OUTDATED_HISTORY_READER_MESSAGE);
 
-  const alert = page.locator('.notification-region [role=alert]');
-  await expect(alert).toHaveCount(1);
-  await expect(alert).toContainText(OUTDATED_HISTORY_READER_MESSAGE);
-  await expect(alert.getByRole('button', { name: 'Update in MT5' })).toBeVisible();
-
+  await page.keyboard.press('Escape');
+  await page.locator('.setup-guide-backdrop').click({ position: { x: 4, y: 4 } });
   await page.clock.runFor(12_500);
-  await expect(alert).toHaveCount(1);
   await expect(page.getByText('History request timed out.')).toHaveCount(0);
-  await expect(page.locator('.chart-wait-notice')).toHaveText('');
+  await expectGuideLocked(guide, OUTDATED_HISTORY_READER_MESSAGE);
 
-  await pushBridgeStatus(page, { state: 'connected', historyReaderConnected: false });
-  await expect(alert).toHaveCount(0);
+  await pushBridgeStatus(page, { state: 'connected', historyReaderConnected: true });
+  await expect(guide).toBeHidden();
+  await expect(setupCompleteDialog(page)).toBeVisible();
+  expectNoErrors(errors);
+});
+
+test('the lock survives a restart of MetaTrader 5 and returns with the same refusal', async ({ page }) => {
+  const errors = await gotoWithStub(page);
+  await pushBridgeStatus(page, OUTDATED_BRIDGE_STATUS);
+
+  const guide = setupGuideDialog(page);
+  await expectGuideLocked(guide, OUTDATED_BRIDGE_MESSAGE);
+
+  await pushBridgeStatus(page, { state: 'disconnected' });
+  await expectGuideLocked(guide, OUTDATED_BRIDGE_MESSAGE);
+
+  await pushBridgeStatus(page, { state: 'connected' });
+  await expect(guide).toBeHidden();
+  await expect(setupCompleteDialog(page)).toBeVisible();
+
+  await pushBridgeStatus(page, OUTDATED_BRIDGE_STATUS);
+  await expectGuideLocked(guide, OUTDATED_BRIDGE_MESSAGE);
+  await expect(setupCompleteDialog(page)).toBeHidden();
   expectNoErrors(errors);
 });

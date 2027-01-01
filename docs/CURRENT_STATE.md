@@ -386,22 +386,30 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   the guide's install hands it over. The bridge, the environment exported at
   startup and the EA preset then share a token nobody had to invent.
 - An outdated EA or history reader sets `componentOutdated` on the bridge status
-  (a live session stays `connected`); the setup guide opens by itself once per
-  refusal message, at its first step "Find MetaTrader 5", unless the setup flow is
-  already on screen, and the error notice stays, offering "Update in MT5", to
-  reopen it. While an outdated history reader's refusal is reported, the chart
-  shows no "History request timed out." toast and no missing-reader notice; a
-  history reader binding clears the refusal. The 12 s deadline behind that toast runs only
-  while a history reader is connected, counted from the moment it connects, because the
-  host holds the request until then. A saved chart that passes the deadline is asked for
-  again, so the chart's wait notice names its symbol instead of a toast.
-  A token
-  mismatch sets `tokenMismatch` instead: the setup screen says the token differs
-  and points at the guide's install, and no error notice is shown for it. Detected
-  installation paths fill the App settings fields the user left unset (terminal
-  path, Wine prefix, and the Wine binary while it is still `wine`); user values and
-  `MT5_*` overrides are never replaced, and auto-start stays off unless the user
-  enables it.
+  (a live session stays `connected`): MetaTrader 5 has to be updated before the app
+  can be used, so the setup guide locks the window. It stands over the full-window
+  screen that says "MetaTrader 5 needs an update" and "Install the new files to
+  continue.", which waits for the update ahead of every other wait and covers the
+  whole window — chart, header, order entry and position controls alike. While the
+  lock holds, everything else in the window is hidden, so nothing of the workspace
+  shows or answers behind the guide: App settings closes at once, and the titlebar
+  keeps only its drag strip and the window buttons. The guide names the bridge's own
+  refusal at the top of its body, has no close button, and nothing dismisses it:
+  Escape is swallowed and a backdrop press does nothing. Every time the bridge
+  reports that refusal the guide comes back whole, also after an MT5 restart that
+  dropped it, and only a connected session that carries no refusal clears the reason
+  and finishes the setup. While an outdated history reader's refusal is reported,
+  the chart shows no "History request timed out." toast and no missing-reader notice;
+  a history reader binding clears the refusal. The 12 s deadline behind that toast
+  runs only while a history reader is connected, counted from the moment it
+  connects, because the host holds the request until then. A saved chart that passes
+  the deadline is asked for again, so the chart's wait notice names its symbol
+  instead of a toast. A token mismatch sets `tokenMismatch` instead: the setup
+  screen says the token differs and points at the guide's install, and no error
+  notice is shown for it. Detected installation paths fill the App settings fields
+  the user left unset (terminal path, Wine prefix, and the Wine binary while it is
+  still `wine`); user values and `MT5_*` overrides are never
+  replaced, and auto-start stays off unless the user enables it.
 - Money amounts use the MT5 account currency and precision, formatted as
   `100.00 USD`, `100.00 EUR` or `100.00 PLN`. Chart estimates use broker tick
   values converted to account currency; unavailable or mismatched values are omitted.

@@ -14,11 +14,13 @@ interface SelectListProps {
   readonly buttonId: string;
   readonly options: readonly SelectOption[];
   readonly value: string;
+  /** The element the list is portalled into: the window lock holding its button, or the page body by default. */
+  readonly host?: Element;
   readonly anchorRef: RefObject<HTMLElement | null>;
   readonly onChoose: (value: string) => void;
   /** Closes the list; `returnFocus` is false when the user pressed elsewhere and focus should stay there. */
   readonly onClose: (returnFocus: boolean) => void;
-  /** Extra class on the list, which is portalled to the body and so styled on its own (e.g. its font size). */
+  /** Extra class on the list, which is portalled out of the page and so styled on its own (e.g. its font size). */
   readonly listClassName?: string;
 }
 
@@ -27,15 +29,16 @@ function optionId(listId: string, index: number): string {
 }
 
 /**
- * The open list of a `Select`. It is portalled to the page body and fixed to the window, so no ancestor's
- * overflow clips it. Focus stays on the list itself and the highlight follows `aria-activedescendant`.
- * A disabled choice is listed, with its tooltip, and no key, hover or click can pick it.
+ * The open list of a `Select`. It is portalled into `host` and fixed to the window, so no ancestor's overflow
+ * clips it. Focus stays on the list itself and the highlight follows `aria-activedescendant`. A disabled choice
+ * is listed, with its tooltip, and no key, hover or click can pick it.
  */
 export function SelectList({
   id,
   buttonId,
   options,
   value,
+  host = document.body,
   anchorRef,
   onChoose,
   onClose,
@@ -137,6 +140,6 @@ export function SelectList({
         </li>
       ))}
     </ul>,
-    document.body,
+    host,
   );
 }

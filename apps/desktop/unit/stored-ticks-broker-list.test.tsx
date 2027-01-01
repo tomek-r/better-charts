@@ -10,9 +10,8 @@ import {
   saveAppSettings,
   type TickStoreBroker,
 } from '../src/features/settings/appSettingsCommands';
-import type { AppSettingsData } from '../src/features/settings/appSettingsData';
 import type { ClearingTarget } from '../src/features/settings/useStoredTicks';
-import type { MT5BridgeSettings } from '../src/shared/bridge/types';
+import { BRIDGE_SETTINGS, createAppSettingsData } from './helpers/appSettingsData';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
 
 /** The two brokers the list shows: Broker-Demo holds 1.5 MB of ticks, Broker-Live holds none. */
@@ -109,30 +108,8 @@ test('focusing each Clear button reports the broker of its own row', () => {
 
 // appSettingsCommands
 
-/** The bridge settings the settings commands carry to and from the host. */
-const BRIDGE_SETTINGS: MT5BridgeSettings = {
-  token: 'secret-token',
-  address: 'ws://127.0.0.1:8765',
-  maxFrameBytes: 1_048_576,
-  tradingEnabled: true,
-  autoStartMt5: false,
-  terminalPath: '/home/trader/mt5/terminal64.exe',
-  winePrefix: '/home/trader/.wine',
-  wineBinary: '/usr/bin/wine',
-  configPath: '/home/trader/.config/mt5-bridge.toml',
-};
-
-const LOADED_SETTINGS: AppSettingsData = {
-  mt5BridgeSettings: BRIDGE_SETTINGS,
-  configured: true,
-  firstLaunch: false,
-  platform: 'linux',
-  overriddenKeys: ['address'],
-  detectedFields: ['terminalPath'],
-  configurationError: null,
-};
-
-const SAVED_SETTINGS: AppSettingsData = { ...LOADED_SETTINGS, overriddenKeys: ['address', 'token'] };
+const LOADED_SETTINGS = createAppSettingsData();
+const SAVED_SETTINGS = createAppSettingsData({ overriddenKeys: ['address', 'token'] });
 
 /** The answer a command name that is no settings or tick store command earns. */
 const UNKNOWN_COMMAND_REPLY = { unexpected: true };

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useExitAnimation } from '../../../../shared/ui/animation/useExitAnimation';
 import { useBackdropDismiss } from '../../../../shared/ui/dialog/useBackdropDismiss';
+import { cycleFocusInside } from '../../../../shared/ui/dialog/focusCycle';
 import { useDraggablePanel } from '../../../../shared/ui/dialog/useDraggablePanel';
 import { LoadingMessage } from '../../../../shared/ui/loading/LoadingMessage';
 import { popupOwnsKeyboard } from '../../../../shared/ui/popup/popupKeyboardOwnership';
-import { useAppSettingsActions, useSetupGuideStep } from '../../AppSettingsProvider';
+import { useAppSettingsActions, useMt5UpdateReason, useSetupGuideStep } from '../../AppSettingsProvider';
 import { SetupGuideStep } from '../../useAppSettings';
 import { useInstallToMt5 } from './installation/useInstallToMt5';
 import { FindMt5Step } from './steps/FindMt5Step';
@@ -24,6 +26,9 @@ const PREVIOUS_STEP: Partial<Record<SetupGuideStep, SetupGuideStep>> = {
   [SetupGuideStep.Install]: SetupGuideStep.Find,
   [SetupGuideStep.Connect]: SetupGuideStep.Install,
 };
+
+/** The reason paragraph's id, which the dialog names as its description while the update is required. */
+const UPDATE_REASON_ID = 'setup-guide-update-reason';
 
 function GuideCloseIcon() {
   return (
@@ -62,8 +67,8 @@ const CONNECT_CHECKLIST = [
 /**
  * Step 3: waits for the EA, naming what has to be true in MetaTrader 5 for it to
  * answer. The bridge's own connection finishes the setup while this step is open; a
- * refusal the bridge reports is the bottom-right notices' job, so nothing here repeats
- * or outlives what they say.
+ * refusal the bridge reports is the bottom-right notices' and the guide's update
+ * reason's job, so nothing here repeats or outlives what they say.
  */
 function ConnectStep() {
   return (
@@ -82,9 +87,10 @@ function ConnectStep() {
 }
 
 /**
- * A simple overlay that sits on top of the open settings content, or over the whole window when
- * standalone. It walks three steps — find MT5, install the EA, wait for the connection — and keeps
- * the install state across them, so going back never repeats the discovery.
+ * A simple overlay that sits on top of the open settings content, or over the whole window when standalone —
+ * portalled under the body, so the guide and the lock it carries reach their own layer whatever holds them. It
+ * walks three steps — find MT5, install the EA, wait for the connection — and keeps the install state across
+ * them, so going back never repeats the discovery.
  */
 export function SetupGuideModal({
   onClose,
@@ -105,7 +111,10 @@ export function SetupGuideModal({
   const { panelStyle, onHandlePointerDown } = useDraggablePanel(dialog);
   const { exiting: closing, startExit } = useExitAnimation(backdrop);
   const setupGuideStep = useSetupGuideStep();
+  const updateReason = useMt5UpdateReason();
   const { showSetupGuideStep } = useAppSettingsActions();
+  // MetaTrader 5 has to be updated first: the guide says why and no press or key dismisses it.
+  const locked = updateReason !== undefined;
   const previousStep = PREVIOUS_STEP[setupGuideStep];
   const goBack = useCallback(() => {
     if (previousStep !== undefined) {
@@ -115,7 +124,13 @@ export function SetupGuideModal({
   const showInstallStep = useCallback(() => showSetupGuideStep(SetupGuideStep.Install), [showSetupGuideStep]);
   const finishInstall = useCallback(() => showSetupGuideStep(SetupGuideStep.Connect), [showSetupGuideStep]);
   const install = useInstallToMt5(finishInstall);
-  const requestClose = useCallback(() => startExit(onClose), [onClose, startExit]);
+  // The one way out, so a locked guide ignores the close button, Escape and a backdrop press alike.
+  const requestClose = useCallback(() => {
+    if (locked) {
+      return;
+    }
+    startExit(onClose);
+  }, [locked, onClose, startExit]);
   // A completed setup takes the same exit route as a manual close, only slower and without asking
   // the store for it: the store unmounts the guide once this fade's `animationend` arrives.
   useEffect(() => {
@@ -123,9 +138,15 @@ export function SetupGuideModal({
       startExit(onFinished);
     }
   }, [finishing, onFinished, startExit]);
-  const backdropClassName = `setup-guide-backdrop${standalone ? ' setup-guide-backdrop-standalone' : ''}${
-    closing ? ' is-closing' : ''
-  }${finishing ? ' is-finishing' : ''}`;
+  const backdropClassName = [
+    'setup-guide-backdrop',
+    standalone ? 'setup-guide-backdrop-standalone' : '',
+    locked ? 'is-locked' : '',
+    closing ? 'is-closing' : '',
+    finishing ? 'is-finishing' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   // The dismissal Escape runs, under the same guard: an open popup owns the press too.
   const backdropDismiss = useBackdropDismiss(requestClose, popupOwnsKeyboard);
 
@@ -134,22 +155,69 @@ export function SetupGuideModal({
     dialog.current?.focus();
   }, [requestClose]);
 
+  // A locked guide swallows every press aimed outside it, as a modal does, so nothing behind it reacts, and keeps
+  // every Tab stop inside it, so no control under the lock ever takes the focus. Escape is swallowed even unlocked,
+  // because it closes the guide only through the same guard as every other press.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !popupOwnsKeyboard()) {
+      if (popupOwnsKeyboard()) {
+        return;
+      }
+      if (event.key === 'Escape') {
         event.preventDefault();
         event.stopImmediatePropagation();
         requestClose();
+        return;
+      }
+      const dialogElement = dialog.current;
+      if (!locked || dialogElement === null) {
+        return;
+      }
+      const insideDialog = event.target instanceof Node && dialogElement.contains(event.target);
+      if (!insideDialog) {
+        event.stopImmediatePropagation();
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        cycleFocusInside(dialogElement, event.shiftKey);
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('keydown', onKey, true);
     };
-  }, [requestClose]);
+  }, [locked, requestClose]);
 
-  return (
-    <div ref={backdrop} className={backdropClassName} role="presentation" {...backdropDismiss}>
+  // Focus taken by anything under the lock — a dialog mounting later and focusing itself, or the title bar's own
+  // buttons — comes back to the guide, so the keyboard never reaches a surface the lock covers.
+  useEffect(() => {
+    const dialogElement = dialog.current;
+    const backdropElement = backdrop.current;
+    if (!locked || dialogElement === null || backdropElement === null) {
+      return;
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && backdropElement.contains(event.target)) {
+        return;
+      }
+      dialogElement.focus();
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+    };
+  }, [locked]);
+
+  // While the guide holds the window, the backdrop carries the lock: the lock covers everything else the page
+  // draws, whatever mounts later included, and the dialogs behind the guide yield their keys.
+  const surface = (
+    <div
+      ref={backdrop}
+      className={backdropClassName}
+      role="presentation"
+      data-window-lock={locked ? '' : undefined}
+      {...backdropDismiss}
+    >
       <div
         ref={dialog}
         className="setup-guide"
@@ -157,17 +225,26 @@ export function SetupGuideModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="setup-guide-title"
+        aria-describedby={locked ? UPDATE_REASON_ID : undefined}
+        data-modal-dialog={locked ? '' : undefined}
         data-setup-guide
         tabIndex={-1}
       >
         <div className="setup-guide-header" onPointerDown={onHandlePointerDown}>
           <h2 id="setup-guide-title">Set up the MT5 bridge</h2>
-          <button type="button" className="setup-guide-close" onClick={requestClose} aria-label="Close setup guide">
-            <GuideCloseIcon />
-          </button>
+          {!locked && (
+            <button type="button" className="setup-guide-close" onClick={requestClose} aria-label="Close setup guide">
+              <GuideCloseIcon />
+            </button>
+          )}
         </div>
 
         <div className="setup-guide-body">
+          {updateReason !== undefined && (
+            <p id={UPDATE_REASON_ID} className="setup-guide-update-reason">
+              {updateReason}
+            </p>
+          )}
           <div className="setup-guide-progress-row">
             <StepIndicator current={setupGuideStep} />
             {previousStep !== undefined && (
@@ -183,4 +260,7 @@ export function SetupGuideModal({
       </div>
     </div>
   );
+  // Standalone, the guide stands over the whole window: portalled under the body, no ancestor of the app decides
+  // its layer or its clipping. Inside App settings it stays in the dialog that already holds it.
+  return standalone === true ? createPortal(surface, document.body) : surface;
 }

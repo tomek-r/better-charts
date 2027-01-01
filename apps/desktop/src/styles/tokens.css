@@ -12,6 +12,16 @@
 }
 
 :root {
+  /* ── Window lock layers ──────────────────────────────────────────────── */
+  /* The three surfaces an update MetaTrader 5 needs paints over the workspace, bottom to top: the screen that
+     says why, the guide that locks the window, and the strip of the title bar that keeps the window's own
+     buttons. Every one of them stands above the popups, so a list the locked guide opens never falls under it. */
+  --layer-update-screen: 140;
+  --layer-locked-guide: 150;
+  --layer-locked-title-bar: 160;
+}
+
+:root {
   /* Bundled with the app, so that text looks the same on systems without Inter. */
   font-family:
     'Inter Variable',

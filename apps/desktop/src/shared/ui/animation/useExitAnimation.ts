@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { afterExitAnimation } from './afterExitAnimation';
 
@@ -13,11 +13,22 @@ export interface ExitAnimation {
 /**
  * The exit every animated surface plays before it goes: the `animationend` of `elementRef` runs
  * `onExited`, and a guard in a ref keeps a held key or a double click from starting that exit twice.
- * Under reduced motion the callback runs straight away (see `afterExitAnimation`).
+ * Unmounting cancels the listener and clears that guard, so a surface that unmounts mid-exit holds
+ * nothing and a remount starts its exit afresh. Under reduced motion the callback runs straight
+ * away (see `afterExitAnimation`).
  */
 export function useExitAnimation(elementRef: RefObject<HTMLElement | null>): ExitAnimation {
   const [exiting, setExiting] = useState(false);
   const exitStarted = useRef(false);
+  const cancelExit = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      cancelExit.current?.();
+      cancelExit.current = null;
+      exitStarted.current = false;
+    },
+    [],
+  );
   const startExit = useCallback(
     (onExited: () => void) => {
       if (exitStarted.current) {
@@ -25,7 +36,7 @@ export function useExitAnimation(elementRef: RefObject<HTMLElement | null>): Exi
       }
       exitStarted.current = true;
       setExiting(true);
-      afterExitAnimation(elementRef.current, onExited);
+      cancelExit.current = afterExitAnimation(elementRef.current, onExited);
     },
     [elementRef],
   );

@@ -107,6 +107,16 @@ export function useSetupGuideOpen(): boolean {
   return useSettingsSelector('useSetupGuideOpen', (state) => state.setupGuideOpen);
 }
 
+/** Why MetaTrader 5 must be updated before the app can be used; `undefined` once the update is done. */
+export function useMt5UpdateReason(): string | undefined {
+  return useSettingsSelector('useMt5UpdateReason', (state) => state.mt5UpdateReason);
+}
+
+/** Changes whenever the guide must come back whole, so a guide already fading out is remounted. */
+export function useSetupGuideRevision(): number {
+  return useSettingsSelector('useSetupGuideRevision', (state) => state.setupGuideRevision);
+}
+
 /** Whether the finished screen stands over the chart. */
 export function useSetupCompleteShown(): boolean {
   return useSettingsSelector('useSetupCompleteShown', (state) => state.setupCompleteShown);
@@ -163,10 +173,7 @@ export function useBlurHeldWhileGuideFinishes(): boolean {
   );
 }
 
-/**
- * Whether the setup guide, its exit or its finished screen holds the window, so the notices that
- * send the user back to the guide stay away while it is up.
- */
+/** Whether the setup guide, its exit or its finished screen holds the window. */
 export function useSetupFlowOnScreen(): boolean {
   return useSettingsSelector(
     'useSetupFlowOnScreen',

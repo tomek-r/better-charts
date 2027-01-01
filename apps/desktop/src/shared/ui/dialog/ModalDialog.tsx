@@ -9,12 +9,10 @@ import {
   type SubmitEvent,
 } from 'react';
 import { useEventCallback } from '../../identity/useEventCallback';
+import { cycleFocusInside, focusableElements } from './focusCycle';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { useDraggablePanel } from './useDraggablePanel';
-
-// `:not(:disabled)` (not `[disabled]`) so controls inside a disabled fieldset are skipped too.
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+import { panelIsBehindWindowLock } from './windowLock';
 
 const OWNS_KEYBOARD_SELECTOR = '[role="dialog"], [aria-haspopup][aria-expanded="true"]';
 
@@ -23,10 +21,6 @@ const OWNS_KEYBOARD_SELECTOR = '[role="dialog"], [aria-haspopup][aria-expanded="
  * for a tall multi-section dialog.
  */
 export type ModalDialogSize = 'compact' | 'medium' | 'wide';
-
-function focusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-}
 
 /**
  * Whether something over the panel owns the keyboard: a dialog nested in it (e.g. a guide opened from the
@@ -135,7 +129,7 @@ export function ModalDialog({
     const panelElement = panel.current;
     (initialFocusRef?.current ?? (panelElement ? focusableElements(panelElement)[0] : null) ?? panelElement)?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (panelOwnsKeyboard(panelElement)) {
+      if (panelIsBehindWindowLock(panelElement) || panelOwnsKeyboard(panelElement)) {
         return;
       }
       const isModalKey = event.key === 'Escape' || event.key === 'Tab';
@@ -153,15 +147,7 @@ export function ModalDialog({
         return;
       }
       event.preventDefault();
-      const focusable = focusableElements(panelElement);
-      if (focusable.length === 0) {
-        panelElement.focus();
-        return;
-      }
-      const index = focusable.indexOf(document.activeElement as HTMLElement);
-      const step = event.shiftKey ? -1 : 1;
-      const fallback = event.shiftKey ? focusable.length - 1 : 0;
-      focusable[index === -1 ? fallback : (index + step + focusable.length) % focusable.length]?.focus();
+      cycleFocusInside(panelElement, event.shiftKey);
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
