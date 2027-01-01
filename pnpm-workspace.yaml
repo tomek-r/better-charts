@@ -2,11 +2,12 @@ packages:
   - "apps/*"
 
 # Keep macOS and Linux native binaries side by side: node_modules is shared
-# between the macOS host and the Linux sandbox.
+# between the macOS host and the Linux sandbox. Both systems are named, so an
+# install on either one keeps the other's binaries.
 supportedArchitectures:
-  os: [current, darwin]
+  os: [current, darwin, linux]
   cpu: [current, arm64]
-  libc: [current]
+  libc: [current, glibc]
 
 overrides:
   "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1"
