@@ -6,11 +6,10 @@ import {
   type SettingInputDefinition,
   type SettingValues,
 } from '../../chart/engine/settings/settingInputs';
-import type { SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
 import type { ChartDrawingPaintTarget } from '../../chart/engine/tools/toolContract';
 import type { ChartToolIconSpec } from '../chartToolPlugin';
 import { fractionalSlotOf, type GeometricAnchor } from '../geometry/anchorPoint';
-import { fillColorDef, textLookInputs } from '../geometry/lineSettingsSchemas';
+import { textLookInputs } from '../geometry/lineSettingsSchemas';
 import type { PanePoint } from '../geometry/lineGeometry';
 import {
   anchorDragHandle,
@@ -38,7 +37,7 @@ import {
   type TextBlockLayout,
 } from './textBlock';
 import { paintNoteText, readTextNoteLook, type TextNoteLayout, type TextNoteLook } from './textNoteLayout';
-import { readTextNoteBoxPaint, TEXT_NOTE_BACKGROUND_STYLE_ID, TEXT_NOTE_BORDER_STYLE_ID } from './textNoteSettings';
+import { RAISED_CARD_STYLES, readTextNoteBoxPaint, TEXT_NOTE_BACKGROUND_STYLE_ID } from './textNoteSettings';
 
 /**
  * The Signpost tool: a label on a pole that stands on a bar. Its one anchor holds the time it stands at and
@@ -102,18 +101,12 @@ const EDITOR_ORIGIN_AT_BOTTOM = { x: 0.5, y: 1 } as const;
  * the position row the height comes from.
  */
 const SIGNPOST_INPUTS: readonly SettingInputDefinition[] = [
-  ...textLookInputs({ color: palette.text, fontSize: SIGNPOST_FONT_SIZE }),
+  ...textLookInputs({ fontSize: SIGNPOST_FONT_SIZE }),
   settingInput('int', POSITION_INPUT_ID, 'Position (%)', DEFAULT_POSITION, {
     minValue: -SIGNPOST_POSITION_LIMIT,
     maxValue: SIGNPOST_POSITION_LIMIT,
     step: 1,
   }),
-];
-
-/** The Style tab rows of a signpost: a raised background and a strong border, both on. */
-const SIGNPOST_STYLES: readonly SettingStyleDefinition[] = [
-  fillColorDef(TEXT_NOTE_BACKGROUND_STYLE_ID, 'Background', palette.raised, true),
-  fillColorDef(TEXT_NOTE_BORDER_STYLE_ID, 'Border', palette.borderStrong, true),
 ];
 
 /** The icon: a sign board across the frame on a pole that reaches its foot. */
@@ -134,7 +127,7 @@ export const signpostPlugin = notePluginOf({
     textInputId: TEXT_INPUT_ID,
   },
   inputs: SIGNPOST_INPUTS,
-  styles: SIGNPOST_STYLES,
+  styles: RAISED_CARD_STYLES,
   paint: paintSignpost,
   hitTest: hitSignpost,
   textBlockOf: signpostBlockOf,
