@@ -391,8 +391,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   screen that says "MetaTrader 5 needs an update" and "Install the new files to
   continue.", which waits for the update ahead of every other wait and covers the
   whole window — chart, header, order entry and position controls alike. While the
-  lock holds, everything else in the window is hidden, so nothing of the workspace
-  shows or answers behind the guide: App settings closes at once, and the titlebar
+  lock holds, the workspace stands behind the guide only as a blurred backdrop and
+  nothing of it answers: App settings closes at once, and the titlebar
   keeps only its drag strip and the window buttons. The guide names the bridge's own
   refusal at the top of its body, has no close button, and nothing dismisses it:
   Escape is swallowed and a backdrop press does nothing. Every time the bridge

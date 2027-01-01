@@ -106,7 +106,7 @@ function FirstRunBridge() {
 /**
  * A completed setup's two surfaces: the blurred screen, saying whichever wait holds the window, and the notices
  * that outlive it. They share one measurement of the bridge's wait, so its 15 s limit is never timed twice. An
- * update MetaTrader 5 needs takes its opaque update screen here too, also for a device that has not finished its
+ * update MetaTrader 5 needs takes its blurred update screen here too, also for a device that has not finished its
  * setup: BridgeScreen hands it to this surface.
  */
 function CompletedSetupBridge() {
@@ -138,7 +138,7 @@ function CompletedSetupBridge() {
  * screen until that setup is completed here, and from then on only ever waits — for MetaTrader 5 to send its data,
  * or for a chart to load its own, which covers the window at either stage. Either way the same notices stand at the
  * bottom right, because a refusal is as real before the setup is finished as after it. An update MetaTrader 5 needs
- * decides the surface here, whatever setup the device finished: its opaque update screen says why ahead of every
+ * decides the surface here, whatever setup the device finished: its blurred update screen says why ahead of every
  * wait, so a device that has not finished its setup shows it too.
  */
 export function BridgeScreen() {
