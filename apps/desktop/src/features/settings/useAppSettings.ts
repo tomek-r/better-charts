@@ -80,6 +80,10 @@ export interface AppSettingsState {
   setupGuideOpen: boolean;
   /** The step of the guide on screen; the other steps keep their own state while it is elsewhere. */
   setupGuideStep: SetupGuideStep;
+  /** Why MetaTrader 5 must be updated before the app can be used; latched until the update is finished. */
+  mt5UpdateReason: string | undefined;
+  /** Raised whenever the update guide must come back whole, so a guide already fading out is remounted. */
+  setupGuideRevision: number;
   /**
    * The guide's install: the chosen folder, the run in flight, the last report and the last
    * error, so they outlive the guide.
@@ -107,6 +111,8 @@ export const initialAppSettingsState: AppSettingsState = {
   closing: false,
   setupGuideOpen: false,
   setupGuideStep: SetupGuideStep.Find,
+  mt5UpdateReason: undefined,
+  setupGuideRevision: 0,
   mt5Install: emptyMt5InstallState,
   setupGuideFinishing: false,
   setupCompleteShown: false,
@@ -161,7 +167,7 @@ export function useAppSettings(store: AppSettingsStore, tauriAvailable: boolean)
       return;
     }
     loadSettings('Could not load app settings. Reopen settings to try again.', (next) => {
-      if (next.configurationError) {
+      if (next.configurationError && store.getState().mt5UpdateReason === undefined) {
         store.setField('isOpen', true);
       }
     });
@@ -170,14 +176,24 @@ export function useAppSettings(store: AppSettingsStore, tauriAvailable: boolean)
     };
   }, [loadSettings, store, tauriAvailable]);
 
+  // The guide stays on the window while MetaTrader 5 has to be updated first, whatever asks it to close.
+  const closeSetupGuide = useCallback(() => {
+    if (store.getState().mt5UpdateReason === undefined) {
+      store.setField('setupGuideOpen', false);
+    }
+  }, [store]);
   const openSettings = useCallback(() => {
+    // The lock owns the window: the guide stands alone and no settings dialog opens over it.
+    if (store.getState().mt5UpdateReason !== undefined) {
+      return;
+    }
     store.setField('closing', false);
-    store.setField('setupGuideOpen', false);
+    closeSetupGuide();
     store.setField('dismissedConfigurationError', undefined);
     store.setField('loadError', undefined);
     loadSettings('Could not load app settings. Close and reopen settings to try again.');
     store.setField('isOpen', true);
-  }, [loadSettings, store]);
+  }, [closeSetupGuide, loadSettings, store]);
   // The guide stands on its own window, so any surface can open it without App settings
   // beneath it (e.g. a connection error offering to reinstall the bundled MT5 files);
   // App settings renders it nested when that dialog is already open.
@@ -196,7 +212,6 @@ export function useAppSettings(store: AppSettingsStore, tauriAvailable: boolean)
     store.setField('setupGuideOpen', true);
   }, [store]);
   const showSetupGuideStep = useCallback((step: SetupGuideStep) => store.setField('setupGuideStep', step), [store]);
-  const closeSetupGuide = useCallback(() => store.setField('setupGuideOpen', false), [store]);
   // The dialog keeps its focus trap mounted while the exit animation plays and
   // calls `exited` when it ends (AppSettingsDialog), which finishes the close.
   const close = useCallback(() => {
@@ -207,8 +222,8 @@ export function useAppSettings(store: AppSettingsStore, tauriAvailable: boolean)
   const exited = useCallback(() => {
     store.setField('isOpen', false);
     store.setField('closing', false);
-    store.setField('setupGuideOpen', false);
-  }, [store]);
+    closeSetupGuide();
+  }, [closeSetupGuide, store]);
   const showSetupComplete = useCallback(() => store.setField('setupCompleteShown', true), [store]);
   // "Happy trading" is the one place the setup counts as done: this device remembers it,
   // so the setup screen and the guide stay away from then on, connected or not.
@@ -240,6 +255,28 @@ export function useAppSettings(store: AppSettingsStore, tauriAvailable: boolean)
     }
     finishSetupGuide();
   }, [finishSetupGuide, store]);
+  // An outdated MT5 component locks the window: the guide comes back whole, with its reason, and stays
+  // until the update is finished, so an exit in flight, a finished screen and App settings all make way for it.
+  const requireMt5Update = useCallback(
+    (reason: string) => {
+      store.setField('mt5UpdateReason', reason);
+      store.setField('isOpen', false);
+      store.setField('closing', false);
+      store.setField('setupGuideFinishing', false);
+      store.setField('setupCompleteShown', false);
+      store.setField('setupGuideRevision', (revision) => revision + 1);
+      openSetupGuide();
+    },
+    [openSetupGuide, store],
+  );
+  // The bridge answers without the refusal, so the update is done and the setup finishes as it always does.
+  const finishMt5Update = useCallback(() => {
+    if (store.getState().mt5UpdateReason === undefined) {
+      return;
+    }
+    store.setField('mt5UpdateReason', undefined);
+    completeSetup();
+  }, [completeSetup, store]);
   const dismissConfigurationNotice = useCallback(
     () => store.setField('dismissedConfigurationError', store.getState().settings?.configurationError ?? undefined),
     [store],
@@ -268,6 +305,8 @@ export function useAppSettings(store: AppSettingsStore, tauriAvailable: boolean)
       dismissSetupComplete,
       completeSetup,
       finishSetupGuide,
+      requireMt5Update,
+      finishMt5Update,
     }),
     [
       openSettings,
@@ -281,6 +320,8 @@ export function useAppSettings(store: AppSettingsStore, tauriAvailable: boolean)
       dismissSetupComplete,
       completeSetup,
       finishSetupGuide,
+      requireMt5Update,
+      finishMt5Update,
     ],
   );
 }

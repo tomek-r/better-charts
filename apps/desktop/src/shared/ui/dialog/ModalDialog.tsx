@@ -11,6 +11,7 @@ import {
 import { useEventCallback } from '../../identity/useEventCallback';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { useDraggablePanel } from './useDraggablePanel';
+import { SET_ASIDE_ATTRIBUTE } from './useSetSurroundingsAside';
 
 // `:not(:disabled)` (not `[disabled]`) so controls inside a disabled fieldset are skipped too.
 const FOCUSABLE_SELECTOR =
@@ -35,6 +36,11 @@ function focusableElements(container: HTMLElement): HTMLElement[] {
  */
 function panelOwnsKeyboard(panelElement: HTMLElement | null): boolean {
   return panelElement !== null && panelElement.querySelector(OWNS_KEYBOARD_SELECTOR) !== null;
+}
+
+/** Whether another surface holding the window set this panel aside, so the dialog is hidden and takes no key. */
+function panelWasSetAside(panelElement: HTMLElement | null): boolean {
+  return panelElement !== null && panelElement.closest(`[${SET_ASIDE_ATTRIBUTE}]`) !== null;
 }
 
 /** Footer action styled for a modal; `primary` is the filled accent button, `secondary` the outlined one. */
@@ -135,7 +141,7 @@ export function ModalDialog({
     const panelElement = panel.current;
     (initialFocusRef?.current ?? (panelElement ? focusableElements(panelElement)[0] : null) ?? panelElement)?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (panelOwnsKeyboard(panelElement)) {
+      if (panelWasSetAside(panelElement) || panelOwnsKeyboard(panelElement)) {
         return;
       }
       const isModalKey = event.key === 'Escape' || event.key === 'Tab';

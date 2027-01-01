@@ -20,11 +20,7 @@ const RESTART_DELAY_MS = 1000;
 async function crashWindow(page: Page, options?: TauriStubOptions): Promise<void> {
   await gotoWithStub(page, options);
 
-  await pushEvent(page, 'bridge-status', {
-    state: 'protocol_error',
-    componentOutdated: true,
-    message: NUMERIC_MESSAGE,
-  });
+  await pushEvent(page, 'bridge-status', { state: 'protocol_error', message: NUMERIC_MESSAGE });
 
   await expect(page.getByRole('alert')).toContainText('Better Charts has stopped');
 }

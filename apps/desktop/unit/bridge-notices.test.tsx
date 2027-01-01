@@ -16,8 +16,8 @@ import type { AppSettingsHandlers } from '../src/features/settings/useAppSetting
 import type { BridgeStatus } from '../src/shared/bridge/types';
 import { ErrorNotifications, ErrorNotificationsProvider } from '../src/shared/ui/notification/ErrorNotifications';
 import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
+import { LATEST_CANDLE } from './helpers/latestCandle';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
-import { candleOf } from './helpers/tradingData';
 
 vi.mock('../src/features/settings/setup/setup-guide-modal/LazySetupGuideModal', () => ({
   preloadSetupGuide: vi.fn(),
@@ -35,17 +35,6 @@ const TOKEN_HINT =
   'MetaTrader 5 uses a different bridge token. Open the setup guide and choose Install and restart MT5.';
 const CLOSED_GUIDE = 'guide closed';
 const OPEN_GUIDE = 'guide open';
-
-const CANDLE = candleOf({
-  timeMs: 1,
-  open: '1.0',
-  high: '1.0',
-  low: '1.0',
-  close: '1.0',
-  tickVolume: 1,
-  spread: 0,
-  realVolume: 0,
-});
 
 const PENDING_ANSWER = new Promise<never>(() => undefined);
 
@@ -228,7 +217,7 @@ for (const disconnectedCase of DISCONNECTED_CASES) {
     host = createTauriHost({ get_mt5_backend_status: () => disconnectedCase.answer });
     renderInApp(<BridgeNotices waitingTooLong={false} />, {
       configure: (session) => {
-        session.stores.market.setField('latestCandle', CANDLE);
+        session.stores.market.setField('latestCandle', LATEST_CANDLE);
       },
     });
 

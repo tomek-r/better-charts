@@ -13,9 +13,11 @@ import {
 import { AppSettingsView } from '../src/features/settings/AppSettingsView';
 import { OneClickTradingSection } from '../src/features/settings/OneClickTradingSection';
 import { SettingsCheckboxField, SettingsTextField } from '../src/features/settings/SettingsTextField';
-import type { AppSettingsHandlers } from '../src/features/settings/useAppSettings';
-import type { BridgeState } from '../src/shared/bridge/types';
+import type { AppSettingsData } from '../src/features/settings/appSettingsData';
+import { SetupGuideStep } from '../src/features/settings/useAppSettings';
+import type { BridgeState, BridgeStatus } from '../src/shared/bridge/types';
 import { ErrorNotificationsProvider } from '../src/shared/ui/notification/ErrorNotifications';
+import { createAppSettingsData } from './helpers/appSettingsData';
 import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
 import { createTauriHost, type TauriHost } from './helpers/tauriHost';
 
@@ -36,10 +38,21 @@ afterEach(() => {
   host.restore();
 });
 
+/** Swaps in a backend whose app settings load answers `answer`. */
+function answerSettingsWith(answer: AppSettingsData): void {
+  host.restore();
+  host = createTauriHost({
+    get_app_settings: () => Promise.resolve(answer),
+    list_mt5_installations: () => [],
+  });
+}
+
+type SettingsActions = ReturnType<typeof useAppSettingsActions>;
+
 /** What the settings store holds, as the last committed render read it. */
 interface SettingsSnapshot {
   readonly view: AppSettingsViewState;
-  readonly actions: AppSettingsHandlers;
+  readonly actions: SettingsActions;
 }
 
 /** Where a case's probe snapshot lands, so the case reads the store without a provider of its own. */
@@ -85,19 +98,19 @@ function createSession(): BridgeSession {
 }
 
 /** The providers App settings runs in: error notices, one chart's bridge session and the settings store. */
-function settingsTree(session: BridgeSession, children: ReactNode): ReactNode {
+function settingsTree(session: BridgeSession, children: ReactNode, tauriAvailable = false): ReactNode {
   return (
     <ErrorNotificationsProvider>
       <BridgeSessionScope session={session}>
-        <AppSettingsProvider tauriAvailable={false}>{children}</AppSettingsProvider>
+        <AppSettingsProvider tauriAvailable={tauriAvailable}>{children}</AppSettingsProvider>
       </BridgeSessionScope>
     </ErrorNotificationsProvider>
   );
 }
 
-/** Publishes one bridge connection state, the way the bridge's heartbeat does. */
-function publishConnection(session: BridgeSession, state: BridgeState): void {
-  act(() => session.stores.connection.setters.setStatus({ state }));
+/** Publishes one bridge status, the way the bridge's heartbeat does. */
+function publishConnection(session: BridgeSession, status: BridgeStatus): void {
+  act(() => session.stores.connection.setters.setStatus(status));
 }
 
 interface SettingsRig {
@@ -105,25 +118,42 @@ interface SettingsRig {
   read(): SettingsSnapshot;
   /** Publishes a bridge connection state, the way the bridge's heartbeat does. */
   connect(state: BridgeState): void;
+  /** Publishes a whole status, e.g. one that carries a refusal. */
+  publish(status: BridgeStatus): void;
+}
+
+/** The store and the bridge the way a mount hands them to a case. */
+function settingsRig(session: BridgeSession, slot: SnapshotSlot): SettingsRig {
+  return {
+    read: () => readSnapshot(slot),
+    connect: (state) => publishConnection(session, { state }),
+    publish: (status) => publishConnection(session, status),
+  };
+}
+
+interface SettingsViewOptions {
+  /** Whether App settings talks to the backend, so a settings load can land. */
+  readonly tauriAvailable?: boolean;
+  /** A sibling of the settings view, e.g. the rest of the window the guide sets aside. */
+  readonly sibling?: ReactNode;
 }
 
 /** Mounts the settings view over a bridge connection of its own. */
-function mountSettingsView(): SettingsRig {
+function mountSettingsView(options: SettingsViewOptions = {}): SettingsRig {
   const session = createSession();
   const { slot, capture } = createSnapshotSlot();
   render(
     settingsTree(
       session,
       <>
+        {options.sibling}
         <AppSettingsView />
         <SettingsProbe onSnapshot={capture} />
       </>,
+      options.tauriAvailable ?? false,
     ),
   );
-  return {
-    read: () => readSnapshot(slot),
-    connect: (state) => publishConnection(session, state),
-  };
+  return settingsRig(session, slot);
 }
 
 interface StrictSettingsRig extends SettingsRig {
@@ -148,8 +178,7 @@ function mountStrictSettingsView(): StrictSettingsRig {
   );
   const { rerender } = render(tree(false));
   return {
-    read: () => readSnapshot(slot),
-    connect: (state) => publishConnection(session, state),
+    ...settingsRig(session, slot),
     showView: () => rerender(tree(true)),
   };
 }
@@ -189,6 +218,22 @@ function openGuide(rig: SettingsRig): void {
   });
 }
 
+/** Asks the store to close the guide while the update lock holds and checks it stayed open. */
+function expectLockedGuideStaysOpen(rig: SettingsRig): void {
+  act(() => {
+    rig.read().actions.closeSetupGuide();
+  });
+  expect(rig.read().view.setupGuideOpen).toBe(true);
+}
+
+/** Mounts the view, opens the guide and waits for its lazy chunk to show. */
+async function mountOpenGuide(options: SettingsViewOptions = {}): Promise<SettingsRig> {
+  const rig = mountSettingsView(options);
+  openGuide(rig);
+  await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+  return rig;
+}
+
 /** Mounts the view and opens the guide while the bridge is still connecting, the state it waits through. */
 function openGuideWhileConnecting(): SettingsRig {
   const rig = mountSettingsView();
@@ -201,6 +246,45 @@ function openGuideWhileConnecting(): SettingsRig {
 function expectGuideNotFinishing(rig: SettingsRig): void {
   expect(rig.read().view.setupGuideFinishing).toBe(false);
   expect(rig.read().view.setupCompleteShown).toBe(false);
+}
+
+/** The guide's backdrop, which carries the dismissal a press on it runs. */
+function guideBackdrop(): HTMLElement {
+  const backdrop = document.querySelector<HTMLElement>('.setup-guide-backdrop');
+  if (backdrop === null) {
+    throw new Error('The guide stands on no backdrop.');
+  }
+  return backdrop;
+}
+
+/** Ends the guide's exit at once, as the animation end of its backdrop does in the window. */
+function finishGuideExit(): void {
+  fireEvent.animationEnd(guideBackdrop());
+}
+
+/** The sibling of the settings view a case places for the guide to set aside. */
+function windowSibling(): Element | null {
+  return document.querySelector('.window-sibling');
+}
+
+/** The step the guide's indicator marks as current. */
+function currentGuideStep(): string | null {
+  return document.querySelector('[aria-current="step"]')?.textContent ?? null;
+}
+
+/** Whether a keydown on `target` reaches a bubble listener the test adds on the window. */
+function keydownReachesWindowBubble(target: Element, key: string): boolean {
+  let reached = false;
+  const listener = (): void => {
+    reached = true;
+  };
+  window.addEventListener('keydown', listener);
+  try {
+    fireEvent.keyDown(target, { key });
+  } finally {
+    window.removeEventListener('keydown', listener);
+  }
+  return reached;
 }
 
 // ---- AppSettingsView.tsx ----
@@ -288,6 +372,235 @@ test('a guide that first renders on an already connected bridge never starts the
   rig.showView();
 
   expectGuideNotFinishing(rig);
+});
+
+/** The refusal the bridge reports while an MT5 component is older than this app requires. */
+const OUTDATED_COMPONENT_MESSAGE = 'App requires MT5 bridge version 1.012, but installed bridge version is 1.006.';
+const OUTDATED_COMPONENT_DEFAULT_MESSAGE = 'MetaTrader 5 runs an outdated Better Charts component.';
+const SETTINGS_CONFIGURATION_ERROR = 'The settings file is invalid.';
+
+/** A live session that still reports the outdated component: no answer the setup may finish on. */
+const OUTDATED_SESSION: BridgeStatus = {
+  state: 'connected',
+  componentOutdated: true,
+  message: OUTDATED_COMPONENT_MESSAGE,
+};
+
+/** The reason the locked guide gives, which only a required update shows. */
+function updateReasonShown(): boolean {
+  return screen.queryByText(OUTDATED_COMPONENT_MESSAGE) !== null;
+}
+
+/** Mounts the view and locks it with the outdated component, returning the rig once the guide is up. */
+async function mountLockedGuide(): Promise<SettingsRig> {
+  const rig = mountSettingsView();
+  rig.publish(OUTDATED_SESSION);
+  await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+  return rig;
+}
+
+test('an outdated MT5 component opens the guide with its reason and no close button', async () => {
+  const rig = await mountLockedGuide();
+
+  expect(updateReasonShown()).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Close setup guide' })).toBeNull();
+  expect(rig.read().view.setupGuideOpen).toBe(true);
+});
+
+test('a locked guide ignores Escape and the store closing it', async () => {
+  const rig = await mountLockedGuide();
+
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(rig.read().view.setupGuideOpen).toBe(true);
+
+  expectLockedGuideStaysOpen(rig);
+  expect(screen.queryByRole('heading', { name: 'Set up the MT5 bridge' })).not.toBeNull();
+});
+
+test('an outdated MT5 component closes an open App settings dialog at once', async () => {
+  const rig = await openSettingsView();
+  expect(screen.queryByRole('heading', { name: 'App settings' })).not.toBeNull();
+
+  rig.publish(OUTDATED_SESSION);
+  await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+
+  expect(screen.queryByRole('heading', { name: 'App settings' })).toBeNull();
+  expect(rig.read().view.isOpen).toBe(false);
+  expect(rig.read().view.closing).toBe(false);
+  expect(rig.read().view.setupGuideOpen).toBe(true);
+});
+
+test('openSettings does nothing while the outdated MT5 lock holds the window', async () => {
+  const rig = await mountLockedGuide();
+
+  await act(async () => {
+    rig.read().actions.openSettings();
+  });
+
+  expect(rig.read().view.isOpen).toBe(false);
+  expect(screen.queryByRole('heading', { name: 'App settings' })).toBeNull();
+  expect(updateReasonShown()).toBe(true);
+});
+
+test('a connected session without the refusal clears the reason and finishes the setup', async () => {
+  const rig = await mountLockedGuide();
+
+  rig.connect('connected');
+
+  expect(rig.read().view.setupGuideFinishing).toBe(true);
+  expect(updateReasonShown()).toBe(false);
+});
+
+test('a connected session that still carries the refusal finishes nothing', () => {
+  const rig = openGuideWhileConnecting();
+
+  rig.publish(OUTDATED_SESSION);
+
+  expectGuideNotFinishing(rig);
+  expect(rig.read().view.setupGuideOpen).toBe(true);
+});
+
+test('the same refusal locks the guide again once the update had settled', async () => {
+  const rig = await mountLockedGuide();
+  rig.connect('connected');
+  expect(rig.read().view.setupGuideFinishing).toBe(true);
+
+  rig.publish(OUTDATED_SESSION);
+
+  expect(rig.read().view.setupGuideFinishing).toBe(false);
+  expect(rig.read().view.setupCompleteShown).toBe(false);
+  expect(updateReasonShown()).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Close setup guide' })).toBeNull();
+});
+
+test('a guide with no reason still closes by its button, Escape and a backdrop press', async () => {
+  const rig = mountSettingsView();
+  openGuide(rig);
+  await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Close setup guide' }));
+  finishGuideExit();
+  expect(rig.read().view.setupGuideOpen).toBe(false);
+
+  openGuide(rig);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  finishGuideExit();
+  expect(rig.read().view.setupGuideOpen).toBe(false);
+
+  openGuide(rig);
+  const backdrop = guideBackdrop();
+  fireEvent.pointerDown(backdrop);
+  fireEvent.click(backdrop);
+  finishGuideExit();
+  expect(rig.read().view.setupGuideOpen).toBe(false);
+});
+
+test('a locked guide stops keydowns outside it while an unlocked one lets them bubble', async () => {
+  const rig = await mountOpenGuide();
+  expect(keydownReachesWindowBubble(document.body, 'a')).toBe(true);
+
+  rig.publish(OUTDATED_SESSION);
+  await screen.findByText(OUTDATED_COMPONENT_MESSAGE);
+  expect(keydownReachesWindowBubble(document.body, 'a')).toBe(false);
+  expect(keydownReachesWindowBubble(screen.getByRole('dialog'), 'a')).toBe(true);
+});
+
+test('the guide backdrop is locked only while the update lock holds the window', async () => {
+  const rig = await mountOpenGuide();
+  expect(guideBackdrop().classList.contains('setup-guide-backdrop-standalone')).toBe(true);
+  expect(guideBackdrop().classList.contains('is-locked')).toBe(false);
+
+  rig.publish(OUTDATED_SESSION);
+  await screen.findByText(OUTDATED_COMPONENT_MESSAGE);
+  expect(guideBackdrop().classList.contains('setup-guide-backdrop')).toBe(true);
+  expect(guideBackdrop().classList.contains('setup-guide-backdrop-standalone')).toBe(true);
+  expect(guideBackdrop().classList.contains('is-locked')).toBe(true);
+});
+
+test('a locked guide sets a sibling of its container aside and finishing lifts it', async () => {
+  const rig = mountSettingsView({ sibling: <div className="window-sibling" /> });
+  rig.publish(OUTDATED_SESSION);
+  await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+  expect(windowSibling()?.hasAttribute('data-set-aside')).toBe(true);
+
+  rig.connect('connected');
+  expect(rig.read().view.setupGuideFinishing).toBe(true);
+  expect(windowSibling()?.hasAttribute('data-set-aside')).toBe(false);
+});
+
+test('a locked guide is described by its update reason and marked as a modal dialog', async () => {
+  await mountLockedGuide();
+  const dialog = screen.getByRole('dialog');
+  const describedBy = dialog.getAttribute('aria-describedby');
+  if (describedBy === null) {
+    throw new Error('The locked guide names no description.');
+  }
+  expect(document.getElementById(describedBy)?.textContent).toBe(OUTDATED_COMPONENT_MESSAGE);
+  expect(dialog.hasAttribute('data-modal-dialog')).toBe(true);
+});
+
+test('an unlocked guide has no update description and is not a modal dialog', async () => {
+  await mountOpenGuide();
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.getAttribute('aria-describedby')).toBeNull();
+  expect(dialog.hasAttribute('data-modal-dialog')).toBe(false);
+});
+
+test('a guide locked again after the update finished starts at its first step', async () => {
+  const rig = await mountLockedGuide();
+  act(() => {
+    rig.read().actions.showSetupGuideStep(SetupGuideStep.Connect);
+  });
+  expect(currentGuideStep()).toBe('Connect');
+
+  expectLockedGuideStaysOpen(rig);
+
+  act(() => {
+    rig.read().actions.finishMt5Update();
+  });
+  rig.connect('connected');
+  if (rig.read().view.setupGuideOpen) {
+    if (rig.read().view.setupGuideFinishing) {
+      finishGuideExit();
+    } else {
+      act(() => {
+        rig.read().actions.closeSetupGuide();
+      });
+    }
+  }
+  expect(rig.read().view.setupGuideOpen).toBe(false);
+
+  rig.publish(OUTDATED_SESSION);
+  await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+  expect(currentGuideStep()).toBe('Find MetaTrader 5');
+});
+
+test('a bridge refusal without a message names the outdated Better Charts component', async () => {
+  const rig = mountSettingsView();
+  rig.publish({ state: 'connected', componentOutdated: true });
+  await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+
+  expect(screen.getByText(OUTDATED_COMPONENT_DEFAULT_MESSAGE)).not.toBeNull();
+});
+
+test('a settings configuration error opens App settings', async () => {
+  answerSettingsWith(createAppSettingsData({ configurationError: SETTINGS_CONFIGURATION_ERROR }));
+  mountSettingsView({ tauriAvailable: true });
+
+  expect(await screen.findByRole('heading', { name: 'App settings' })).not.toBeNull();
+});
+
+test('a settings configuration error does not open App settings while locked', async () => {
+  answerSettingsWith(createAppSettingsData({ configurationError: SETTINGS_CONFIGURATION_ERROR }));
+  const rig = mountSettingsView({ tauriAvailable: true });
+  rig.publish(OUTDATED_SESSION);
+  await screen.findByRole('heading', { name: 'Set up the MT5 bridge' });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  expect(screen.queryByRole('heading', { name: 'App settings' })).toBeNull();
+  expect(rig.read().view.isOpen).toBe(false);
 });
 
 // ---- OneClickTradingSection.tsx ----

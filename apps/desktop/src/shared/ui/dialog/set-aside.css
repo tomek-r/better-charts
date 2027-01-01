@@ -1,0 +1,8 @@
+/* The set-aside must reach every descendant: some of them set their own `visibility: visible`, which would
+   show through a hidden parent. The attribute selector is repeated three times so this rule outranks the
+   class rules that set `visibility: visible`. Visibility is used instead of `display: none` so the boxes
+   keep their layout size and the charts never resize while the surface holding the window stands. */
+[data-set-aside][data-set-aside][data-set-aside],
+[data-set-aside][data-set-aside][data-set-aside] * {
+  visibility: hidden;
+}
