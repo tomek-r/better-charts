@@ -113,6 +113,13 @@ synchronize code, tests, and documentation in the same task.
    change, and name it in the final report. A code comment or TODO alone is
    not a record, and a passing coverage check does not prove that every
    statement of a section is implemented.
+8. Do not overengineer. Before writing a fix, find the smallest change that
+   removes the cause, and make that one. Use what the platform, React or this
+   repository already offers before adding a hook, registry, store or other new
+   concept. A cleanup noticed on the way is a separate proposal, never part of
+   the fix. When a fix needs a new concept or spreads to many files, stop and
+   show the owner the smaller alternative first. Small means less machinery,
+   not less behaviour: rule 7 still holds.
 
 Do not add dependencies without a need. If a dependency is necessary, update
 the correct manifest and lockfile (`pnpm-lock.yaml` or `Cargo.lock`). Do not

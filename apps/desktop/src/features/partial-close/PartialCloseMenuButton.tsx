@@ -28,7 +28,7 @@ export function PartialCloseMenuButton({
   // One close callback for the component's lifetime: `setOpen` never changes, and the dismissal hooks keep
   // their document listeners while it stays the same object.
   const [close] = useState<() => void>(() => () => setOpen(false));
-  useEscapeDismissal(open ? close : noop);
+  useEscapeDismissal(open && !disabled ? close : null);
   useOutsidePointerDismissal(anchorRef, open ? close : noop);
 
   return (

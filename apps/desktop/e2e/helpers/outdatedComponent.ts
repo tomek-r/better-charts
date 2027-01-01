@@ -35,6 +35,9 @@ const GUIDE_BACKDROP_SELECTOR = '.setup-guide-backdrop';
 /** The strip of the window title bar, the one other surface the lock paints above the update screen. */
 const TITLE_BAR_SELECTOR = '.chart-tab-bar';
 
+/** The blur the update screen puts on the app under it, the one the first-run setup screen paints. */
+const UPDATE_SCREEN_BLUR_FILTER = 'blur(8px)';
+
 /** Sub-pixel rounding leaves a full-window box a hair off the window's own size. */
 const WINDOW_EDGE_TOLERANCE_PX = 1;
 
@@ -84,14 +87,14 @@ export async function expectGuideLocked(guide: Locator, reason: string): Promise
 }
 
 /**
- * Asserts the update screen fills the window with a solid background and covers the app under it: nothing but
- * the update screen, the guide locking it and the title bar strip answers a hit test anywhere on the window.
+ * Asserts the update screen fills the window, blurred over the app it covers: nothing but the update screen, the
+ * guide locking it and the title bar strip answers a hit test anywhere on the window.
  */
 export async function expectOnlyUpdateScreenBehindGuide(page: Page): Promise<void> {
   const screen = updateScreen(page);
   await expect(screen).toBeVisible();
   await expectCoversWindow(page, screen);
-  await expectSolidScreen(screen);
+  await expectBlurredScreen(screen);
   await expectNothingElseOnScreen(page, screen);
 }
 
@@ -114,14 +117,21 @@ async function expectCoversWindow(page: Page, screen: Locator): Promise<void> {
   expect(spansWindow(box, view), 'the update screen fills the whole window').toBe(true);
 }
 
-/** Asserts the update screen paints over the whole window: an opaque background at full opacity. */
-async function expectSolidScreen(screen: Locator): Promise<void> {
+/** Asserts the update screen blurs the app under it: the overlay's blur, a translucent background at full opacity. */
+async function expectBlurredScreen(screen: Locator): Promise<void> {
   const style = await screen.evaluate((element) => {
     const computed = window.getComputedStyle(element);
-    return { background: computed.backgroundColor, opacity: computed.opacity };
+    return {
+      background: computed.backgroundColor,
+      backdropFilter: computed.getPropertyValue('backdrop-filter'),
+      opacity: computed.opacity,
+    };
   });
-  expect(isOpaqueColor(style.background), `background ${style.background} must be opaque`).toBe(true);
-  expect(style.opacity, 'the update screen must be fully opaque').toBe('1');
+  expect(style.backdropFilter, `backdrop-filter ${style.backdropFilter} must blur the app under the screen`).toBe(
+    UPDATE_SCREEN_BLUR_FILTER,
+  );
+  expect(isTranslucentColor(style.background), `background ${style.background} must be translucent`).toBe(true);
+  expect(style.opacity, 'the update screen must be at full opacity').toBe('1');
 }
 
 /** Asserts no point of the window shows anything but the surfaces the lock leaves above the update screen. */
@@ -244,12 +254,31 @@ function spansWindow(box: Box | null, size: Size): boolean {
   );
 }
 
-/** Whether a computed CSS colour has no transparency, whatever syntax the browser resolved it to. */
-function isOpaqueColor(color: string): boolean {
+/**
+ * Whether a computed CSS colour lets the app show through: an alpha above zero and under one, whatever syntax the
+ * browser resolved it to.
+ */
+function isTranslucentColor(color: string): boolean {
+  const alpha = colorAlpha(color);
+  if (alpha === undefined) {
+    return false;
+  }
+  return alpha > 0 && alpha < 1;
+}
+
+/**
+ * The alpha a computed CSS colour carries, or `undefined` when it carries none: `rgb()` and `rgba()` put it after
+ * the three channels, while `color(srgb r g b / a)` names the colour space ahead of them.
+ */
+function colorAlpha(color: string): number | undefined {
   const components = color
     .replace(/^[a-z-]+\(/, '')
     .replace(/\)$/, '')
     .split(/[\s,/]+/)
     .filter(Boolean);
-  return components.length < 4 || Number(components[3]) === 1;
+  const alphaIndex = color.startsWith('color(') ? 4 : 3;
+  if (components.length <= alphaIndex) {
+    return undefined;
+  }
+  return Number(components[alphaIndex]);
 }

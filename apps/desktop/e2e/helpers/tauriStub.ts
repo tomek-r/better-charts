@@ -1,4 +1,8 @@
 import { expect, type Page } from '@playwright/test';
+import {
+  REQUIRED_MT5_VERSIONS,
+  VERIFIED_MT5_VERSIONS_KEY,
+} from '../../src/features/settings/setup/verifiedMt5Versions';
 import type {
   AccountSnapshot,
   BridgeStatus,
@@ -9,6 +13,7 @@ import type {
   CommandUpdate,
   IndicatorTick,
 } from '../../src/shared/bridge/types';
+import { seedStoredValue } from './pageStorage';
 import { STUB_NOW } from './stubClock';
 
 /**
@@ -187,6 +192,12 @@ export interface TauriStubOptions {
    * `chart-footprint-forming`.
    */
   chartFootprintFormingEvent?: ChartFootprintFormingEvent;
+  /**
+   * Leaves the MT5 file versions unverified, as a device whose last bridge check has not passed: its launch
+   * then waits for the bridge's answer behind the loading screen. Unset, the device is seeded with the
+   * versions this app requires, the way a device that passed that check carries them.
+   */
+  mt5VersionsUnverified?: boolean;
 }
 
 /** The symbol and timeframe one chart shows one account, as `load_chart_groups` carries it. */
@@ -433,6 +444,11 @@ export async function installTauriStub(
   page: Pick<Page, 'addInitScript'>,
   options: TauriStubOptions = {},
 ): Promise<void> {
+  // A normal test device has passed the bridge's version check, so its chart is uncovered at once; only a
+  // device whose check has not passed yet starts without the versions this app requires.
+  if (options.mt5VersionsUnverified !== true) {
+    await seedStoredValue(page, VERIFIED_MT5_VERSIONS_KEY, JSON.stringify(REQUIRED_MT5_VERSIONS));
+  }
   const stubArgument = {
     opts: options,
     now: STUB_NOW,

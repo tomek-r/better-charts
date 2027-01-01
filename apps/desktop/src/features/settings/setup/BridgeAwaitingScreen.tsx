@@ -5,9 +5,7 @@ import { useReportBlurredScreen } from '../AppSettingsProvider';
 import { useDelayedReveal } from '../../../shared/ui/animation/useDelayedReveal';
 import { afterExitAnimation } from '../../../shared/ui/animation/afterExitAnimation';
 import { LoadingMessage } from '../../../shared/ui/loading/LoadingMessage';
-
-/** How long the bridge's own wait keeps the window before the notices beside it take the problem over. */
-const AWAITING_DATA_LIMIT_MS = 15_000;
+import { AWAITING_DATA_LIMIT_MS } from './useMt5VersionCheckPending';
 
 /**
  * What the screen says: the name it is labelled with — the title of its message too — and the hint under it.

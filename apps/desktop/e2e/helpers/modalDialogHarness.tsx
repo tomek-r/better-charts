@@ -35,7 +35,7 @@ function mountOpenerWithModal(modal: HarnessModal): void {
     const [searchOpen, setSearchOpen] = useState(false);
     const closeSearch = useCallback(() => setSearchOpen(false), []);
     const openSearch = useCallback(() => setSearchOpen(true), []);
-    useSymbolSearchHotkeys(closeSearch, openSearch);
+    useSymbolSearchHotkeys(searchOpen, closeSearch, openSearch);
     return createElement(
       Fragment,
       null,

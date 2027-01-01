@@ -26,8 +26,8 @@ export function SymbolSearchView() {
     setSearchClosing(false);
   }, [closeSearch]);
   // Fade the panel out like the settings modal, then unmount: the dialog reports the end of its
-  // backdrop animation, so the CSS alone decides how long the fade lasts. Escape reaches this even
-  // with the dialog unmounted, so a closed search has nothing to fade.
+  // backdrop animation, so the CSS alone decides how long the fade lasts. Escape reaches this only
+  // while the search is open, so a closed search has nothing to fade.
   const requestClose = useCallback(() => {
     if (!searchOpen || searchClosing) {
       return;
@@ -89,7 +89,7 @@ export function SymbolSearchView() {
     }
   }, [connected, setSearchLoading]);
 
-  useSymbolSearchHotkeys(requestClose, openSearch);
+  useSymbolSearchHotkeys(searchOpen, requestClose, openSearch);
 
   const chooseConnectedSymbol = async (picked: BrokerSymbol) => {
     if (!connected) {

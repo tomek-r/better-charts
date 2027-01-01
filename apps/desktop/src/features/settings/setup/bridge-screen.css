@@ -1,7 +1,9 @@
 /* Full-window blurred screen: the workspace below stays visible but blurred while a first setup waits for the
    bridge; a finished setup's wait and a chart's own wait cover it opaquely instead, so nothing behind them shows
-   through. Above the workspace, below the notifications, the symbol search and the dialogs — except the screen
-   that says MetaTrader 5 needs an update, which the lock lifts over everything it covers (see the layer tokens in
+   through. The screen that says MetaTrader 5 needs an update is the exception, because it shows under the guide
+   that locks the window: it keeps this screen's translucent overlay and blur, so the app stays visible under the
+   lock as it does during a first setup. Above the workspace, below the notifications, the symbol search and the
+   dialogs — except that update screen, which the lock lifts over everything it covers (see the layer tokens in
    tokens.css). The finished screen's rules live here too, because it stands on this same backdrop. */
 
 .bridge-screen {
@@ -34,9 +36,11 @@
 
 /* While MetaTrader 5 needs an update, the screen says why under the guide that locks the window, over every
    surface the lock covers: only that copy's screen takes the update layer, and every other wait keeps the
-   layer above the workspace it stands on. */
+   layer above the workspace it stands on. It goes back to the overlay the first setup screen paints, so the app
+   stays visible but blurred behind the locked guide instead of hidden under a solid fill. */
 .bridge-screen.bridge-awaiting-screen.bridge-update-screen {
   z-index: var(--layer-update-screen);
+  background: var(--color-overlay);
 }
 
 /* The wait screen's hint stays on one line, so it lifts the loading message's width cap and never wraps. */

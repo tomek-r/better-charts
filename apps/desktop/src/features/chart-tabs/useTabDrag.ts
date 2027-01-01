@@ -56,6 +56,7 @@ export function useTabDrag(
       /** Escape puts the tab back where it was, and the release that follows shows no tab. */
       const putBackOnEscape = (key: KeyboardEvent): void => {
         if (key.key === 'Escape') {
+          key.preventDefault();
           draggedClick.current = true;
           endDrag();
         }
@@ -80,8 +81,9 @@ export function useTabDrag(
         onCancel: endDrag,
       });
       capture.current = pointerDrag;
-      // The press's own signal, so the key listener leaves as soon as the press ends.
-      window.addEventListener('keydown', putBackOnEscape, { signal: pointerDrag.signal });
+      // The press's own signal, so the key listener leaves as soon as the press ends; capture marks the
+      // Escape press before the chart-level Escape shortcuts run.
+      window.addEventListener('keydown', putBackOnEscape, { capture: true, signal: pointerDrag.signal });
     },
     [readGeometry, dropTabAt],
   );

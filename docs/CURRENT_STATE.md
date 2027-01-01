@@ -385,14 +385,21 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   bridge token and saves it, so an EA already attached in MT5 cannot know it until
   the guide's install hands it over. The bridge, the environment exported at
   startup and the EA preset then share a token nobody had to invent.
+- The app remembers the EA and history reader versions the bridge last accepted. While
+  they are not the versions this app requires — after an app update that ships new MT5
+  files, or once the bridge has reported an outdated one — a launch keeps the loading
+  screen over the saved chart until the bridge answers, so the chart never shows for a
+  moment before the locked guide. The wait ends after 15 s without an answer and does
+  not return in that session; a device whose versions were accepted shows its saved
+  chart at once.
 - An outdated EA or history reader sets `componentOutdated` on the bridge status
   (a live session stays `connected`): MetaTrader 5 has to be updated before the app
   can be used, so the setup guide locks the window. It stands over the full-window
   screen that says "MetaTrader 5 needs an update" and "Install the new files to
   continue.", which waits for the update ahead of every other wait and covers the
   whole window — chart, header, order entry and position controls alike. While the
-  lock holds, everything else in the window is hidden, so nothing of the workspace
-  shows or answers behind the guide: App settings closes at once, and the titlebar
+  lock holds, the workspace stands behind the guide only as a blurred backdrop and
+  nothing of it answers: App settings closes at once, and the titlebar
   keeps only its drag strip and the window buttons. The guide names the bridge's own
   refusal at the top of its body, has no close button, and nothing dismisses it:
   Escape is swallowed and a backdrop press does nothing. Every time the bridge

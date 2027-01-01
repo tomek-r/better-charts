@@ -81,7 +81,7 @@
 /* Why MetaTrader 5 has to be updated first: the guide says it above its steps and nothing dismisses it. */
 .setup-guide-update-reason {
   margin: 0 0 14px;
-  color: var(--color-warn-text);
+  color: var(--color-text-bright);
   font-size: 12px;
   line-height: 1.55;
   overflow-wrap: anywhere;

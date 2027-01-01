@@ -403,6 +403,18 @@ for (const keyCase of KEY_CASES) {
   });
 }
 
+test('Escape on the open menu is marked as handled', () => {
+  const rig = mountRow({ modes: MODE_OPTIONS });
+  rig.press('label');
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+
+  act(() => {
+    document.dispatchEvent(escape);
+  });
+
+  expect(escape.defaultPrevented).toBe(true);
+});
+
 interface RemovalCase {
   readonly name: string;
   /** How the case ends the effect run that installed the listeners. */

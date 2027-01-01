@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react';
 import { BridgeAwaitingScreen, useAwaitingBridgeData } from './BridgeAwaitingScreen';
 import type { WaitCopy } from './BridgeAwaitingScreen';
 import { BridgeNotices } from './BridgeNotices';
+import { useMt5VersionCheckPending } from './useMt5VersionCheckPending';
 import { useChartCannotBeDrawn, useEveryChartLoadingMarketData } from '../../bridge/useChartCannotBeDrawn';
 import { useLoadingStageText } from '../../bridge/useLoadingStage';
 import { HistoryWaitNotice } from '../../chart/historyWait/HistoryWaitNotice';
@@ -60,13 +61,14 @@ function LazyBridgeSetupScreen() {
  * the setup left it uncovered — on a device past its setup, and on one that never finished. It says that wait
  * alone: the first-run screen says why nothing can be drawn, and this says the charts are loading once something
  * can be. It carries the notice that reports the load running slow, which the blur would hide where the panes draw
- * it.
+ * it. Until the bridge accepts this device's MT5 files, it also says the launch's version-check wait, so a chart
+ * the launch cannot trust yet stays covered.
  */
-function ChartLoadingScreen() {
+function ChartLoadingScreen({ versionCheckPending }: { versionCheckPending: boolean }) {
   const loadingMarketData = useEveryChartLoadingMarketData();
   const copy = useLoadingCopy();
   return (
-    <BridgeAwaitingScreen copy={loadingMarketData ? copy : undefined}>
+    <BridgeAwaitingScreen copy={loadingMarketData || versionCheckPending ? copy : undefined}>
       {loadingMarketData && <HistoryWaitNotice />}
     </BridgeAwaitingScreen>
   );
@@ -84,9 +86,10 @@ function FirstRunSetupScreen() {
  * covers the long wait itself, so the notices never time it; a refusal or a lost bridge is theirs, exactly as on a
  * device past its setup. Its own primitive subscriptions keep it out of every heartbeat and candle tick, and the
  * setup screen's chunk loads only while the screen shows, never over a chart. An update MetaTrader 5 needs is not
- * one of its waits: BridgeScreen hands the window to the update screen for it.
+ * one of its waits: BridgeScreen hands the window to the update screen for it. The chart's own loading screen also
+ * says the launch's wait for the bridge's MT5 version check, so a chart the launch cannot trust yet stays covered.
  */
-function FirstRunBridge() {
+function FirstRunBridge({ versionCheckPending }: { versionCheckPending: boolean }) {
   const noChartToDraw = useChartCannotBeDrawn();
   // The guide stands on its own exactly when no App settings dialog sits beneath it: the screen
   // then holds on a moment longer, so the blur never lifts before the finished screen takes over.
@@ -98,7 +101,7 @@ function FirstRunBridge() {
       <BridgeNotices waitingTooLong={false} />
       {/* One screen at a time: the setup screen first, then — whatever stage this device's setup reached — the
           window waits out the chart it cannot say anything about. */}
-      {setupScreenShown ? <FirstRunSetupScreen /> : <ChartLoadingScreen />}
+      {setupScreenShown ? <FirstRunSetupScreen /> : <ChartLoadingScreen versionCheckPending={versionCheckPending} />}
     </>
   );
 }
@@ -106,10 +109,11 @@ function FirstRunBridge() {
 /**
  * A completed setup's two surfaces: the blurred screen, saying whichever wait holds the window, and the notices
  * that outlive it. They share one measurement of the bridge's wait, so its 15 s limit is never timed twice. An
- * update MetaTrader 5 needs takes its opaque update screen here too, also for a device that has not finished its
- * setup: BridgeScreen hands it to this surface.
+ * update MetaTrader 5 needs takes its blurred update screen here too, also for a device that has not finished its
+ * setup: BridgeScreen hands it to this surface. It says the launch's wait for the bridge's MT5 version check too,
+ * which keeps a chart the launch cannot trust yet covered.
  */
-function CompletedSetupBridge() {
+function CompletedSetupBridge({ versionCheckPending }: { versionCheckPending: boolean }) {
   const { screenShown, waitingTooLong } = useAwaitingBridgeData();
   const blurHeldWhileGuideFinishes = useBlurHeldWhileGuideFinishes();
   const loadingMarketData = useEveryChartLoadingMarketData();
@@ -118,13 +122,14 @@ function CompletedSetupBridge() {
   // The bridge's wait comes first, and its limit is the only one that retires the screen early: a slow chart load
   // is the history-wait notice's to report, over the screen, so the loading copy holds it as long as the load lasts.
   const awaitingBridge = screenShown || blurHeldWhileGuideFinishes;
-  // One copy for both waits: its title stays put and its hint names the stage the app is in, so the screen keeps
+  // One copy for every wait: its title stays put and its hint names the stage the app is in, so the screen keeps
   // its words while the stage does not change. Once the bridge's wait no longer holds it, the chart's own wait
-  // is what keeps it up. An update MetaTrader 5 needs is said ahead of both, and holds the screen whatever the
-  // bridge's limit says.
-  const copy = waitingCopy(updateRequired, awaitingBridge || loadingMarketData, loadingCopy);
-  // The screen says the chart's own wait once the bridge's wait no longer holds it, so it carries the notice then.
-  const chartWaitOnScreen = !updateRequired && !awaitingBridge && copy !== undefined;
+  // or the launch's version check is what keeps it up. An update MetaTrader 5 needs is said ahead of them all,
+  // and holds the screen whatever the bridge's limit says.
+  const copy = waitingCopy(updateRequired, awaitingBridge || versionCheckPending || loadingMarketData, loadingCopy);
+  // The screen says the chart's own wait once the bridge's wait no longer holds it, so it carries the notice then
+  // and only then: the version check's wait is not the chart's to report.
+  const chartWaitOnScreen = !updateRequired && !awaitingBridge && !versionCheckPending && copy !== undefined;
   return (
     <>
       <BridgeNotices waitingTooLong={waitingTooLong} />
@@ -138,14 +143,16 @@ function CompletedSetupBridge() {
  * screen until that setup is completed here, and from then on only ever waits — for MetaTrader 5 to send its data,
  * or for a chart to load its own, which covers the window at either stage. Either way the same notices stand at the
  * bottom right, because a refusal is as real before the setup is finished as after it. An update MetaTrader 5 needs
- * decides the surface here, whatever setup the device finished: its opaque update screen says why ahead of every
- * wait, so a device that has not finished its setup shows it too.
+ * decides the surface here, whatever setup the device finished: its blurred update screen says why ahead of every
+ * wait, so a device that has not finished its setup shows it too. Until the bridge accepts this device's MT5 files,
+ * the wait for that answer is measured here once and handed to both surfaces.
  */
 export function BridgeScreen() {
   const setupCompleted = useSetupCompleted();
   const updateRequired = useMt5UpdateReason() !== undefined;
+  const versionCheckPending = useMt5VersionCheckPending();
   if (!setupCompleted && !updateRequired) {
-    return <FirstRunBridge />;
+    return <FirstRunBridge versionCheckPending={versionCheckPending} />;
   }
-  return <CompletedSetupBridge />;
+  return <CompletedSetupBridge versionCheckPending={versionCheckPending} />;
 }

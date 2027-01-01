@@ -4,10 +4,13 @@ import { useRef, type RefObject } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { useEscapeDismissal, useOutsidePointerDismissal } from '../src/shared/ui/popup/useDismissal';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 /** A page with one pressable button, so each key a case sends bubbles up to the Escape hook's listener. */
-function EscapePage({ dismiss }: { dismiss: () => void }) {
+function EscapePage({ dismiss }: { dismiss: (() => void) | null }) {
   useEscapeDismissal(dismiss);
   return <button type="button">page</button>;
 }
@@ -111,6 +114,32 @@ for (const keyCase of KEY_CASES) {
     expect(onDismiss).toHaveBeenCalledTimes(keyCase.dismisses ? 1 : 0);
   });
 }
+
+test('Escape marks the press as handled', () => {
+  render(<EscapePage dismiss={vi.fn<() => void>()} />);
+  const press = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+
+  document.body.dispatchEvent(press);
+
+  expect(press.defaultPrevented).toBe(true);
+});
+
+test('another key leaves the press unhandled', () => {
+  render(<EscapePage dismiss={vi.fn<() => void>()} />);
+  const press = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+
+  document.body.dispatchEvent(press);
+
+  expect(press.defaultPrevented).toBe(false);
+});
+
+test('a null dismissal adds no keydown listener to the document', () => {
+  const addListener = vi.spyOn(document, 'addEventListener');
+
+  render(<EscapePage dismiss={null} />);
+
+  expect(addListener.mock.calls.some(([type]) => type === 'keydown')).toBe(false);
+});
 
 for (const pressCase of PRESS_CASES) {
   test(pressCase.name, () => {

@@ -38,6 +38,7 @@ export function useSizingModeMenu() {
     };
     const onKeyDownOutside = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
         close();
       }
     };

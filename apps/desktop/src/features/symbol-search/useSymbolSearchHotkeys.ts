@@ -3,10 +3,11 @@ import { toolFlyoutOpen } from '../../shared/ui/popup/popupKeyboardOwnership';
 import type { SymbolSearchTarget } from './SymbolSearchProvider';
 
 /**
- * Ctrl or Cmd+K opens the search over the chart the window shows and Escape closes it, unless a modal
- * dialog or the tool flyout has the keyboard.
+ * Ctrl or Cmd+K opens the search over the chart the window shows and Escape closes it while it is open,
+ * unless a modal dialog or the tool flyout has the keyboard.
  */
 export function useSymbolSearchHotkeys(
+  searchOpen: boolean,
   requestClose: () => void,
   openSearch: (target: SymbolSearchTarget) => void,
 ): void {
@@ -23,11 +24,12 @@ export function useSymbolSearchHotkeys(
         event.stopPropagation();
         openSearch('activeChart');
       }
-      if (event.key === 'Escape') {
+      if (searchOpen && event.key === 'Escape') {
+        event.preventDefault();
         requestClose();
       }
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, [requestClose, openSearch]);
+  }, [requestClose, openSearch, searchOpen]);
 }
