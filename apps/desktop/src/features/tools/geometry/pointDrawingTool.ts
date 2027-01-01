@@ -456,8 +456,6 @@ export class PointDrawingTool implements ChartTool {
   private hoveredDrawingId: string | null = null;
   /** The part of the selected drawing the pointer rests on, which its next paint highlights. */
   private hoveredPart: HoveredPart | null = null;
-  /** The settings a half-placed preview paints with: the tool's own defaults. */
-  private readonly defaultSettings: SettingValues;
   /**
    * The handle or grip a press at (x, y) grabs on one drawing while it offers its handles, which the drawing's
    * `contains` shares with an editing press.
@@ -479,7 +477,6 @@ export class PointDrawingTool implements ChartTool {
     private readonly host: ChartToolHost,
     private readonly spec: GeometricToolSpec,
   ) {
-    this.defaultSettings = resolveSettingValues(spec.rules, undefined);
     this.drawings = new ChartDrawingCollection<PointDrawing>(
       spec.rules,
       drawingFactory(spec, host, this.drawingGrabAt),
@@ -835,11 +832,13 @@ export class PointDrawingTool implements ChartTool {
   /**
    * The settings a drawing with these anchors starts with: the rules' defaults, and what the spec works
    * out from the anchors. The preview and the commit both read them, so a drawing finished from a preview
-   * paints exactly what the preview showed.
+   * paints exactly what the preview showed. The rules' defaults are resolved on each call, so a drawing
+   * placed after a theme switch starts in the colours of the theme active then.
    */
   private placedSettingsFor(anchors: readonly GeometricAnchor[]): SettingValues {
+    const defaults = resolveSettingValues(this.spec.rules, undefined);
     const placed = this.spec.placedSettings?.(this.host, anchors);
-    return placed === undefined ? this.defaultSettings : { ...this.defaultSettings, ...placed };
+    return placed === undefined ? defaults : { ...defaults, ...placed };
   }
 
   /** Forgets the half-placed gesture: the anchors placed, the press in hand and the stroke being drawn. */

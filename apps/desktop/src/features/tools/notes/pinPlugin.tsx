@@ -24,7 +24,7 @@ import {
   type TextNoteCorner,
   type TextNoteLayout,
 } from './textNoteLayout';
-import { readTextNoteBoxPaint, TEXT_NOTE_BACKGROUND_STYLE_ID, TEXT_NOTE_BORDER_STYLE_ID } from './textNoteSettings';
+import { RAISED_CARD_STYLES, readTextNoteBoxPaint } from './textNoteSettings';
 
 /**
  * The Pin tool: a map pin whose tip is its one anchor, and a card that shows its text only while the pointer
@@ -76,16 +76,12 @@ const PIN_HEAD_RADIUS = PIN_MARKER_WIDTH / 2;
 const PIN_HOLE_RADIUS = 3;
 
 /** The Inputs tab: the text row and the four rows of its look, in palette text at 14 px. */
-const PIN_INPUTS: readonly SettingInputDefinition[] = textLookInputs({
-  color: palette.text,
-  fontSize: PIN_FONT_SIZE,
-});
+const PIN_INPUTS: readonly SettingInputDefinition[] = textLookInputs({ fontSize: PIN_FONT_SIZE });
 
 /** The Style tab rows of a pin: its marker's colour, and a raised card background over a strong border, both on. */
 const PIN_STYLES: readonly SettingStyleDefinition[] = [
   fillColorDef(PIN_COLOR_STYLE_ID, 'Marker', palette.selection),
-  fillColorDef(TEXT_NOTE_BACKGROUND_STYLE_ID, 'Background', palette.raised, true),
-  fillColorDef(TEXT_NOTE_BORDER_STYLE_ID, 'Border', palette.borderStrong, true),
+  ...RAISED_CARD_STYLES,
 ];
 
 /** The icon: a map pin whose round head carries a hole and whose tip reaches the foot of the frame. */

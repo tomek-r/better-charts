@@ -11,7 +11,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   Appearance, persisted in `localStorage` under `better-charts.theme`: applies
   live across CSS palette tokens, chart defaults, and canvas overlays while
   preserving explicit chart-specific colour overrides (`System` tracks
-  `prefers-color-scheme`).
+  `prefers-color-scheme`). New drawings start in the active theme's colours, and
+  a drawing already placed keeps the colours it was placed with.
 - Chart market-status dot holiday guard (display only): when a symbol's weekly
   `SymbolInfoSessionTrade` schedule reports `isOpen: true` and the broker leaves
   `SYMBOL_TRADE_MODE` enabled, the dot shows closed (`Market closed (no recent

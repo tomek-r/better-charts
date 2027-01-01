@@ -68,9 +68,27 @@ export function lineStyleDef(id: string, title: string, defaults: LineDrawStyle)
   return { kind: 'line', id, title, defaults };
 }
 
+/** A default colour: fixed, or read from the active theme each time the default is asked for. */
+export type DefaultColor = string | (() => string);
+
+/** The colour a default asks for now: the fixed string, or what the theme-reading function answers. */
+function defaultColorNow(defaultColor: DefaultColor): string {
+  return typeof defaultColor === 'function' ? defaultColor() : defaultColor;
+}
+
 /** A fill row: a colour, shown with a checkbox of its own unless the fill is always painted. */
-export function fillColorDef(id: string, title: string, defaultColor: string, visible = true): SettingStyleColor {
-  return { kind: 'color', id, title, defaults: { visible, color: defaultColor } };
+export function fillColorDef(id: string, title: string, defaultColor: DefaultColor, visible = true): SettingStyleColor {
+  return {
+    kind: 'color',
+    id,
+    title,
+    defaults: {
+      visible,
+      get color() {
+        return defaultColorNow(defaultColor);
+      },
+    },
+  };
 }
 
 /** The bounds and the step a `level` row offers; each is optional, so a row may sit at any number. */
@@ -134,7 +152,14 @@ interface TextAlignDefaults {
 export function textLookInputs(options?: TextLookDefaults): SettingInputDefinition[] {
   return [
     { kind: 'textArea', id: 'text', title: 'Text', defaultValue: '' },
-    { kind: 'color', id: 'textColor', title: 'Text Color', defaultValue: options?.color ?? palette.text },
+    {
+      kind: 'color',
+      id: 'textColor',
+      title: 'Text Color',
+      get defaultValue() {
+        return options?.color ?? palette.text;
+      },
+    },
     settingInput('int', 'fontSize', 'Font Size', options?.fontSize ?? DEFAULT_TEXT_FONT_SIZE, {
       options: TEXT_FONT_SIZE_OPTIONS.map((size) => ({ value: size, title: `${size}px` })),
     }),

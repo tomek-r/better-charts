@@ -9,7 +9,7 @@ import { fillOpaqueRect, type PixelRect } from './pixelRect';
 import { drawProfileBars, layoutProfileBars, type ProfileBarsLayout } from './profileBars';
 import type { FixedRangeProfileState } from './profileState';
 import { drawProfileValueLabels, MAX_VALUE_FONT_PX, valueFont } from './profileValueLabels';
-import { DEFAULT_FIXED_RANGE_PROFILE_APPEARANCE, type FixedRangeProfileAppearance } from './fixedRangeProfileSettings';
+import { readFixedRangeProfileSettings, type FixedRangeProfileAppearance } from './fixedRangeProfileSettings';
 
 // Level lines keep the TAP look: same alpha.
 const LEVEL_ALPHA = 0.95;
@@ -151,7 +151,7 @@ export function drawFixedRangeProfile(
   ctx: CanvasRenderingContext2D,
   viewport: RenderViewport,
   state: FixedRangeProfileState,
-  appearance: FixedRangeProfileAppearance = DEFAULT_FIXED_RANGE_PROFILE_APPEARANCE,
+  appearance: FixedRangeProfileAppearance = readFixedRangeProfileSettings(undefined).appearance,
   handles?: HandleEdges,
   newestBarX?: number,
 ): void {

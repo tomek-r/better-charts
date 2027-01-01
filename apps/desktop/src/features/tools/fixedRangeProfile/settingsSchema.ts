@@ -1,7 +1,11 @@
 import { withOpacityPercent } from '../../../shared/theme/hexColor';
 import { palette } from '../../../shared/theme/palette';
 import { settingInput, type SettingInputDefinition } from '../../chart/engine/settings/settingInputs';
-import { settingStyle, type SettingStyleDefinition } from '../../chart/engine/settings/settingStyles';
+import {
+  settingStyle,
+  type SettingStyleDefinition,
+  type SettingStyleLine,
+} from '../../chart/engine/settings/settingStyles';
 import { lineStyleDef } from '../geometry/lineSettingsSchemas';
 import {
   DEFAULT_ROW_COUNT,
@@ -56,14 +60,56 @@ export const FIXED_RANGE_PROFILE_INPUTS: readonly SettingInputDefinition[] = [
 ];
 
 // Fully transparent, so drawings saved before the boxes existed look unchanged.
-const TRANSPARENT_BOX_DEFAULT_COLOR = withOpacityPercent(palette.raised, 0);
+function transparentBoxDefaultColor(): string {
+  return withOpacityPercent(palette.raised, 0);
+}
+
+/** The VAH and VAL rows: a 1 px dashed line in the bright text colour, shown, whichever level it names. */
+function valueAreaLineDef(id: string, title: string): SettingStyleLine {
+  return lineStyleDef(id, title, {
+    visible: true,
+    get color() {
+      return palette.textBright;
+    },
+    width: 1,
+    style: 'dashed',
+  });
+}
 
 /** The settings that only change how the computed profile is painted: changing one repaints. */
 export const FIXED_RANGE_PROFILE_STYLES: readonly SettingStyleDefinition[] = [
-  { kind: 'color', id: 'upVolume', title: 'Up Volume', defaults: { color: palette.up } },
-  { kind: 'color', id: 'downVolume', title: 'Down Volume', defaults: { color: palette.down } },
+  {
+    kind: 'color',
+    id: 'upVolume',
+    title: 'Up Volume',
+    defaults: {
+      get color() {
+        return palette.up;
+      },
+    },
+  },
+  {
+    kind: 'color',
+    id: 'downVolume',
+    title: 'Down Volume',
+    defaults: {
+      get color() {
+        return palette.down;
+      },
+    },
+  },
   // Off by default so drawings saved before the labels existed look unchanged.
-  { kind: 'color', id: 'values', title: 'Values', defaults: { visible: false, color: palette.text } },
+  {
+    kind: 'color',
+    id: 'values',
+    title: 'Values',
+    defaults: {
+      visible: false,
+      get color() {
+        return palette.text;
+      },
+    },
+  },
   settingStyle('choice', 'valuesPosition', 'Values Position', {
     defaultValue: VALUES_CENTERED_ON_LINE,
     options: [
@@ -74,12 +120,23 @@ export const FIXED_RANGE_PROFILE_STYLES: readonly SettingStyleDefinition[] = [
     parentId: 'values',
   }),
   settingStyle('color', 'valuesBackground', 'Values Background', {
-    defaults: { color: TRANSPARENT_BOX_DEFAULT_COLOR },
+    defaults: {
+      get color() {
+        return transparentBoxDefaultColor();
+      },
+    },
     parentId: 'values',
   }),
-  lineStyleDef('poc', 'POC', { visible: true, color: palette.profilePoc, width: 1, style: 'solid' }),
-  lineStyleDef('vah', 'VAH', { visible: true, color: palette.textBright, width: 1, style: 'dashed' }),
-  lineStyleDef('val', 'VAL', { visible: true, color: palette.textBright, width: 1, style: 'dashed' }),
+  lineStyleDef('poc', 'POC', {
+    visible: true,
+    get color() {
+      return palette.profilePoc;
+    },
+    width: 1,
+    style: 'solid',
+  }),
+  valueAreaLineDef('vah', 'VAH'),
+  valueAreaLineDef('val', 'VAL'),
   settingStyle('number', 'widthPercent', 'Width (% of range)', {
     defaultValue: 20,
     minValue: 1,
@@ -95,5 +152,14 @@ export const FIXED_RANGE_PROFILE_STYLES: readonly SettingStyleDefinition[] = [
   }),
   // Listed last but painted first, under the bars and level lines. Transparent until the user picks an opacity,
   // so drawings saved before the box existed look unchanged.
-  { kind: 'color', id: 'histogramBox', title: 'Histogram Box', defaults: { color: TRANSPARENT_BOX_DEFAULT_COLOR } },
+  {
+    kind: 'color',
+    id: 'histogramBox',
+    title: 'Histogram Box',
+    defaults: {
+      get color() {
+        return transparentBoxDefaultColor();
+      },
+    },
+  },
 ];
