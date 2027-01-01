@@ -7,6 +7,10 @@ import { OpenChartsScope } from '../src/features/open-charts/OpenChartsProvider'
 import type { OpenChartsFields } from '../src/features/open-charts/openChartsStore';
 import { AppSettingsProvider, useAppSettingsActions } from '../src/features/settings/AppSettingsProvider';
 import { BridgeScreen } from '../src/features/settings/setup/BridgeScreen';
+import {
+  forgetMt5VersionsVerified,
+  rememberMt5VersionsVerified,
+} from '../src/features/settings/setup/verifiedMt5Versions';
 import type { BridgeStatus } from '../src/shared/bridge/types';
 import { createFieldStore } from '../src/shared/store/fieldStore';
 import { ErrorNotificationsProvider } from '../src/shared/ui/notification/ErrorNotifications';
@@ -45,6 +49,19 @@ const LOCKED_DEVICES = [
   { name: 'a device that never finished its setup', completed: false },
 ] as const;
 
+const UNMARKED_LOADING_CASES = [
+  {
+    name: 'a completed device awaiting the bridge says Loading market data without the history-wait marker',
+    unverifiedDevice: false,
+    bridgeCase: { completed: true, status: CONNECTING, cannotBeDrawn: true },
+  },
+  {
+    name: 'an unverified completed device with a drawn chart says Loading market data without the marker',
+    unverifiedDevice: true,
+    bridgeCase: { completed: true, status: CONNECTING, hasCandle: true },
+  },
+] as const;
+
 interface BridgeCase {
   readonly completed: boolean;
   readonly lockReason?: string;
@@ -60,6 +77,8 @@ let host: TauriHost;
 beforeEach(() => {
   mockAnswers.cannotBeDrawn = false;
   mockAnswers.everyChartLoading = false;
+  // The device of every case here has passed the bridge's MT5 version check, so its chart is uncovered at once.
+  rememberMt5VersionsVerified();
   host = createTauriHost({
     get_app_settings: () => Promise.resolve({}),
     list_mt5_installations: () => [],
@@ -69,6 +88,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   host.restore();
+  localStorage.clear();
 });
 
 /** An empty open-charts store standing in for the window's charts, since the chart answers are mocked. */
@@ -153,11 +173,28 @@ test('a completed device loading its charts says Loading market data with the hi
   expect(screen.queryByText(HISTORY_WAIT_MARKER)).not.toBeNull();
 });
 
-test('a completed device awaiting the bridge says Loading market data without the history-wait marker', () => {
-  renderBridge({ completed: true, status: CONNECTING, cannotBeDrawn: true });
+for (const loadingCase of UNMARKED_LOADING_CASES) {
+  test(loadingCase.name, () => {
+    if (loadingCase.unverifiedDevice) {
+      forgetMt5VersionsVerified();
+    }
+    renderBridge(loadingCase.bridgeCase);
 
-  expect(screen.getByRole('region', { name: LOADING_TITLE })).not.toBeNull();
-  expect(screen.queryByText(HISTORY_WAIT_MARKER)).toBeNull();
+    expect(screen.getByRole('region', { name: LOADING_TITLE })).not.toBeNull();
+    expect(screen.queryByText(HISTORY_WAIT_MARKER)).toBeNull();
+  });
+}
+
+test('an unverified completed device whose MT5 files are outdated shows the update lock', () => {
+  forgetMt5VersionsVerified();
+  renderBridge({
+    completed: true,
+    lockReason: OUTDATED_COMPONENT_MESSAGE,
+    status: CONNECTING,
+    hasCandle: true,
+  });
+
+  expectUpdateLockShown();
 });
 
 test('a completed device with neither wait shows nothing', () => {
