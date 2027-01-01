@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import { AppWindowControls } from '../src/features/chart-tabs/AppWindowControls';
+import { showsWindowControls } from '../src/features/chart-tabs/showsWindowControls';
+import type { WindowChromeState } from '../src/features/chart-tabs/useWindowChrome';
 import { WindowControls } from '../src/features/chart-tabs/WindowControls';
 
 afterEach(cleanup);
@@ -65,4 +68,33 @@ test('shows a restore icon with a path over a rect once the window is maximized'
   const restoreButton = screen.getByRole('button', { name: 'Restore window' });
   expect(restoreButton.querySelectorAll('path')).toHaveLength(1);
   expect(restoreButton.querySelectorAll('rect')).toHaveLength(1);
+});
+
+test('AppWindowControls drives the window it is given', () => {
+  const chrome: WindowChromeState = {
+    maximized: true,
+    fullscreen: false,
+    minimize: vi.fn(),
+    toggleMaximize: vi.fn(),
+    close: vi.fn(),
+  };
+  render(<AppWindowControls chrome={chrome} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Minimize window' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Restore window' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close window' }));
+
+  expect(chrome.minimize).toHaveBeenCalledTimes(1);
+  expect(chrome.toggleMaximize).toHaveBeenCalledTimes(1);
+  expect(chrome.close).toHaveBeenCalledTimes(1);
+});
+
+test('only a Windows or Linux window in the app shows its own window buttons', () => {
+  expect(showsWindowControls(true, 'windows')).toBe(true);
+  expect(showsWindowControls(true, 'linux')).toBe(true);
+
+  expect(showsWindowControls(true, 'macos')).toBe(false);
+  expect(showsWindowControls(true, undefined)).toBe(false);
+  expect(showsWindowControls(false, 'windows')).toBe(false);
+  expect(showsWindowControls(false, undefined)).toBe(false);
 });

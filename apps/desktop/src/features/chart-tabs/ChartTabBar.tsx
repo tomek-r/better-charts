@@ -1,9 +1,10 @@
 import { useTauriAvailable } from '../bridge/bridgeSelectors';
 import { useShownTabId } from '../open-charts/chartTabs';
 import { useAppPlatform } from '../settings/AppSettingsProvider';
+import { AppWindowControls } from './AppWindowControls';
 import { ChartTabStrip } from './ChartTabStrip';
+import { showsWindowControls } from './showsWindowControls';
 import { useWindowChrome } from './useWindowChrome';
-import { WindowControls } from './WindowControls';
 import './chart-tabs.css';
 
 /**
@@ -18,7 +19,7 @@ export function ChartTabBar() {
   const chrome = useWindowChrome(tauriAvailable);
 
   const macOverlay = tauriAvailable && platform === 'macos' && !chrome.fullscreen;
-  const showWindowControls = tauriAvailable && platform !== undefined && platform !== 'macos';
+  const showWindowControls = showsWindowControls(tauriAvailable, platform);
   const barClassName = [
     'chart-tab-bar',
     macOverlay ? 'chart-tab-bar-macos' : '',
@@ -26,14 +27,7 @@ export function ChartTabBar() {
   ]
     .filter(Boolean)
     .join(' ');
-  const controls = showWindowControls ? (
-    <WindowControls
-      maximized={chrome.maximized}
-      onMinimize={chrome.minimize}
-      onToggleMaximize={chrome.toggleMaximize}
-      onClose={chrome.close}
-    />
-  ) : null;
+  const controls = showWindowControls ? <AppWindowControls chrome={chrome} /> : null;
 
   if (shownTabId === undefined) {
     if (!tauriAvailable) {

@@ -419,6 +419,12 @@ Not implemented: break even.
   dismissible bottom-right notifications with bright text, red borders and an error
   icon; messages start with a capital letter. Failed OrderCheck shows one broker
   rejection notice, without a separate last-error-code notice. Negative free margin preserves charts.
+- A component that throws while rendering never leaves the window blank: the whole window is replaced by
+  one screen with a Reload button, and nothing reloads on its own. The screen leaves out the error's own
+  text, which goes to the console. Errors of event handlers and promises, and a failure before the app's
+  first render, do not reach this screen. Its top right corner keeps the App settings button, so the MT5
+  files can be reinstalled from there, and on Windows and Linux the window buttons. A clean
+  install from there reloads the window, because the screen has no bridge session of its own to wait for the EA.
 - Arrow/Crosshair share a toolbar group; Escape closes the menu without deselecting the tool.
   A group's head button opens the menu when the group holds pointers; a group whose tools place
   drawings picks the tool its head shows and opens the menu from the arrow tab beside it. The menu

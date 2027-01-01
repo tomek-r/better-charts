@@ -1,10 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppWorkspaceView } from './features/app-workspace/AppWorkspaceView';
+import { ErrorScreenToolbar } from './features/app-workspace/ErrorScreenToolbar';
 import { SideDrawerProvider } from './features/side-drawers/SideDrawerProvider';
 import { loadAppFont } from './shared/theme/appFont';
 import { initAppTheme } from './shared/theme/appTheme';
 import { offersTextEditing } from './shared/ui/textEditing/textEditingTarget';
+import { AppErrorBoundary } from './shared/ui/errorBoundary/AppErrorBoundary';
 import { ErrorNotificationsProvider } from './shared/ui/notification/ErrorNotifications';
 import '@fontsource-variable/inter/index.css';
 import 'virtual:palette.css';
@@ -36,12 +38,18 @@ initAppTheme();
 
 await loadAppFont(document.fonts);
 
+function reloadWindow(): void {
+  window.location.reload();
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorNotificationsProvider>
-      <SideDrawerProvider>
-        <AppWorkspaceView />
-      </SideDrawerProvider>
-    </ErrorNotificationsProvider>
+    <AppErrorBoundary onReload={reloadWindow} toolbar={<ErrorScreenToolbar onReload={reloadWindow} />}>
+      <ErrorNotificationsProvider>
+        <SideDrawerProvider>
+          <AppWorkspaceView />
+        </SideDrawerProvider>
+      </ErrorNotificationsProvider>
+    </AppErrorBoundary>
   </StrictMode>,
 );
