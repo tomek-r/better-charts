@@ -110,6 +110,7 @@
 }
 
 .watchlist-row {
+  position: relative;
   display: flex;
   box-sizing: border-box;
   align-items: center;
@@ -162,9 +163,10 @@
   white-space: nowrap;
 }
 
-/* The row's remove button: the quiet icon button of shared/styles/quiet-icon-button.css, out of sight until the
-   row is hovered or holds the focus (shared/styles/side-list-row.css), sized for a row. */
-.watchlist-row-remove {
+/* The row's remove button and a section's actions: the quiet icon button of shared/styles/quiet-icon-button.css,
+   out of sight until the row is hovered or holds the focus (shared/styles/side-list-row.css), sized for a row. */
+.watchlist-row-remove,
+.watchlist-section-action {
   display: grid;
   flex: none;
   place-items: center;
@@ -178,23 +180,42 @@
   transition: opacity 120ms ease-out;
 }
 
-/* A section's title stands where its symbols would, in the panel's own 14px, one step quieter. */
-.watchlist-section-row {
+/* A section row gives its heading the row like a symbol row does, and turns the caret when it is folded. */
+.watchlist-section-heading {
   display: flex;
-  box-sizing: border-box;
-  align-items: center;
-  height: 31px;
-  padding-inline: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
 }
 
-.watchlist-section-title {
-  margin: 0;
-  overflow: hidden;
+.watchlist-section-button {
   color: var(--color-text-secondary);
   font-size: 14px;
+  cursor: pointer;
+}
+
+.watchlist-section-caret {
+  flex: none;
+  transition: transform 120ms ease-out;
+}
+
+.watchlist-section-button[aria-expanded='false'] .watchlist-section-caret {
+  transform: rotate(-90deg);
+}
+
+/* A section's title stands where its symbols would, in the panel's own 14px, one step quieter. */
+.watchlist-section-title {
+  overflow: hidden;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The pencil keeps the action's glyph size inside its quiet icon button. */
+.watchlist-section-pencil {
+  width: 14px;
+  height: 14px;
 }
 
 /* What a list of no rows says, and the button that starts it off. */
@@ -341,7 +362,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .watchlist-row-remove {
+  .watchlist-row-remove,
+  .watchlist-section-action,
+  .watchlist-section-caret {
     transition: none;
   }
 }

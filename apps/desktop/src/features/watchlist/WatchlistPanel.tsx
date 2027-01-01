@@ -96,6 +96,7 @@ function WatchlistAccountPanel({ account }: { readonly account: WatchlistAccount
           onActivate={watchlists.activateList}
           onCreate={watchlists.createList}
           onRename={watchlists.renameList}
+          onAddSection={watchlists.addSection}
           onClear={watchlists.clearList}
           onDelete={watchlists.deleteList}
         />
@@ -110,6 +111,14 @@ function WatchlistAccountPanel({ account }: { readonly account: WatchlistAccount
         onOpenSymbol={picks.chooseSymbolByName}
         onRemoveSymbol={(symbol) => watchlists.removeSymbol(activeList.watchlistId, symbol)}
         onAddSymbol={addSymbolToActiveList}
+        sectionActions={{
+          rename: (title, nextTitle) => watchlists.renameSection(activeList.watchlistId, title, nextTitle),
+          remove: (title) => watchlists.removeSection(activeList.watchlistId, title),
+          fold: (title, isCollapsed) => watchlists.foldSection(activeList.watchlistId, title, isCollapsed),
+        }}
+        onMoveEntry={(movedKey, targetKey, edge) =>
+          watchlists.moveEntry(activeList.watchlistId, movedKey, targetKey, edge)
+        }
       />
     </div>
   );

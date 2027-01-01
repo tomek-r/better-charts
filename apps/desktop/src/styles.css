@@ -4,6 +4,7 @@
 @import './shared/styles/bordered-surface.css';
 @import './shared/styles/field-look.css';
 @import './shared/styles/side-list-row.css';
+@import './shared/styles/row-drag.css';
 @import './shared/styles/dialog-tab.css';
 @import './shared/styles/chart-floating-text.css';
 @import './shared/styles/settings-caption.css';

@@ -1,5 +1,6 @@
 //! What a watchlist accepts: an account key within its limit, a name and a section title that are
-//! present and at most as long as a name may be, and symbols a list holds once.
+//! present and at most as long as a name may be, and the symbols and section titles a list holds
+//! once.
 
 use super::{error::WatchlistError, store::WatchlistEntry};
 use crate::chart_database::limits::is_present_within;
@@ -32,6 +33,7 @@ pub(super) fn clean_entries(
         .map(clean_entry)
         .collect::<Result<Vec<_>, _>>()?;
     check_symbols_once(&cleaned)?;
+    check_sections_once(&cleaned)?;
     Ok(cleaned)
 }
 
@@ -55,13 +57,32 @@ fn clean_entry(entry: &WatchlistEntry) -> Result<WatchlistEntry, WatchlistError>
 
 /// A list holds a symbol once, so a second entry naming the same symbol is refused.
 fn check_symbols_once(entries: &[WatchlistEntry]) -> Result<(), WatchlistError> {
+    let symbols = entries.iter().filter_map(|entry| match entry {
+        WatchlistEntry::Symbol { symbol } => Some(symbol.as_str()),
+        WatchlistEntry::Section { .. } => None,
+    });
+    check_labels_once(symbols, "is already in this watchlist")
+}
+
+/// A list holds a section title once, compared after trimming, so no two sections share a name.
+fn check_sections_once(entries: &[WatchlistEntry]) -> Result<(), WatchlistError> {
+    let titles = entries.iter().filter_map(|entry| match entry {
+        WatchlistEntry::Section { title, .. } => Some(title.trim()),
+        WatchlistEntry::Symbol { .. } => None,
+    });
+    check_labels_once(titles, "is already a section of this watchlist")
+}
+
+/// Refuses the first label `labels` yields twice, naming it with `sentence` in the refusal.
+fn check_labels_once<'a>(
+    labels: impl Iterator<Item = &'a str>,
+    sentence: &str,
+) -> Result<(), WatchlistError> {
     let mut seen = BTreeSet::new();
-    for entry in entries {
-        if let WatchlistEntry::Symbol { symbol } = entry {
-            if !seen.insert(symbol.as_str()) {
-                let refusal = format!("{symbol} is already in this watchlist");
-                return Err(WatchlistError::Invalid(refusal));
-            }
+    for label in labels {
+        if !seen.insert(label) {
+            let refusal = format!("{label} {sentence}");
+            return Err(WatchlistError::Invalid(refusal));
         }
     }
     Ok(())

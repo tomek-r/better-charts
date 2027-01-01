@@ -401,6 +401,21 @@ fn refused_entries_leave_the_old_entries() {
     assert_refused(&[section("", false)]);
     assert_refused(&[section("   ", true)]);
     assert_refused(&[section(&"t".repeat(MAX_NAME_BYTES + 1), false)]);
+    assert_refused(&[section("Majors", false), section(" Majors ", true)]);
+}
+
+#[test]
+fn the_same_section_title_in_two_lists_is_accepted() {
+    let store = store();
+    let majors = [section("Majors", false), symbol("EURUSD")];
+    let minors = [section("Majors", true), symbol("GBPUSD")];
+    create_list(&store, ACCOUNT_KEY, "Majors", &majors);
+    create_list(&store, ACCOUNT_KEY, "Minors", &minors);
+
+    let lists = store.load(ACCOUNT_KEY).expect("the lists load");
+    assert_eq!(names(&lists), vec!["Majors", "Minors"]);
+    assert_eq!(lists[0].entries, majors);
+    assert_eq!(lists[1].entries, minors);
 }
 
 #[test]

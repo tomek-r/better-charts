@@ -13,7 +13,9 @@ list belongs to one trading account: the broker server and the account number. A
   empty one named "Watchlist". The last list stays.
 - Symbols are added through the app's symbol search and removed with the row's × or Delete. A list holds a symbol
   once. Symbols and sections are reordered by mouse and by keyboard.
-- Sections group symbols under a heading that folds.
+- Sections group symbols under a heading that folds. A section title is used once per list. Moving a section takes its
+  symbols along; symbols above the first section stay on top. Removing a section keeps its symbols. A section that
+  receives a symbol while folded opens, so nothing disappears from view.
 - Every row shows the last price, the change and the change in percent since the previous daily close, live, and
   whether the symbol's market is open. A value MT5 has not delivered is shown as missing, never as zero.
 - A click on a row opens the symbol on the active chart. The row of the active chart's symbol is highlighted.
@@ -91,11 +93,11 @@ Needs a new EA version, so the setup guide asks for the update as usual.
    symbol. Check: unit and E2E tests, account switch, leak test.
 3. [x] `watchlist-docking`: moving the panel left and right by its header or the menu, its own width. Check: unit and
    E2E tests in wide and narrow windows.
-4. [ ] `watchlist-order`: sections, drag and keyboard reordering, sorting, columns. Check: unit and E2E tests.
+4. [x] `watchlist-order`: sections that fold, drag and keyboard reordering. Check: unit and E2E tests.
 5. [ ] `watch-quotes`: protocol, Rust, EA, mock, docs, and the account name, which the EA does not send yet, for the
    list menu. Check: full Rust gate, mock self-test, MetaEditor compile.
-6. [ ] `watchlist-prices`: previous close, change, market dot in the rows. Check: unit and E2E tests, then a demo
-   account.
+6. [ ] `watchlist-prices`: previous close, change, market dot in the rows, the price columns and sorting by a column.
+   Check: unit and E2E tests, then a demo account.
 
 Each step is one commit that passes the full hook.
 

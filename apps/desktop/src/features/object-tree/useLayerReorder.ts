@@ -1,27 +1,12 @@
-import { useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { arrowStep, type ArrowSteps } from '../../shared/ui/keyboard/arrowStep';
-import { dropEdgeAt, dropTargetIndex, type DropEdge, type DropIndicator } from './layerDropTarget';
+import { dropTargetIndex, type DropIndicator } from '../../shared/ui/reorder/rowDropTarget';
+import { useRowDrag, type RowDragItemProps } from '../../shared/ui/reorder/useRowDrag';
 import { focusRowNameAt, walkRowFocus } from './objectTreeRowFocus';
-
-/** What a reorderable row spreads on its `<li>`: the HTML5 drag events, and the attributes object-tree.css selects. */
-export interface ReorderableRowItemProps {
-  /** False while the row stays put: the row a lock holds in place starts no drag. */
-  readonly draggable: boolean;
-  readonly 'data-row-index': number;
-  /** 'true' while this row is the dragged one, which dims it. */
-  readonly 'data-dragging': 'true' | undefined;
-  /** The side of this row a drop would land on: undefined for every row the pointer is not over. */
-  readonly 'data-drop-edge': DropEdge | undefined;
-  readonly onDragStart: (event: DragEvent<HTMLLIElement>) => void;
-  readonly onDragOver: (event: DragEvent<HTMLLIElement>) => void;
-  readonly onDragLeave: () => void;
-  readonly onDrop: (event: DragEvent<HTMLLIElement>) => void;
-  readonly onDragEnd: () => void;
-}
 
 /** Everything one row needs to take part in the reordering. */
 export interface RowReorder {
-  readonly listItemProps: ReorderableRowItemProps;
+  readonly listItemProps: RowDragItemProps;
   /**
    * The row's name-button keys: Alt+Arrow moves the row, a plain arrow walks focus to the next one. A row
    * that stays put moves for no key, and a plain arrow still walks focus off it.
@@ -57,8 +42,6 @@ export function useLayerReorder(
   lockedRows: ReadonlySet<number> = NO_LOCKED_ROWS,
 ): RowReorderList {
   const listRef = useRef<HTMLUListElement>(null);
-  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
-  const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
   const [focusAfterMove, setFocusAfterMove] = useState<number | null>(null);
 
   // The moved row is another element after the re-render, so its focus is handed back here.
@@ -70,10 +53,15 @@ export function useLayerReorder(
     setFocusAfterMove(null);
   }, [focusAfterMove]);
 
-  const endDrag = () => {
-    setDraggingIndex(null);
-    setDropIndicator(null);
+  const dropRow = (fromIndex: number, landing: DropIndicator) => {
+    // A drop on the row's own place moves nothing.
+    const targetIndex = dropTargetIndex(fromIndex, landing.index, landing.edge);
+    if (targetIndex !== fromIndex) {
+      moveRow(fromIndex, targetIndex);
+    }
   };
+
+  const rowDragProps = useRowDrag(dropRow);
 
   const moveRowByKey = (rowIndex: number, step: number) => {
     const targetIndex = rowIndex + step;
@@ -84,51 +72,10 @@ export function useLayerReorder(
     setFocusAfterMove(targetIndex);
   };
 
-  const onDragOver = (rowIndex: number, event: DragEvent<HTMLLIElement>) => {
-    if (draggingIndex === null) {
-      return;
-    }
-    // preventDefault is what makes this row a drop target.
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-    const edge = dropEdgeAt(event);
-    setDropIndicator((current) =>
-      current?.index === rowIndex && current.edge === edge ? current : { index: rowIndex, edge },
-    );
-  };
-
-  const onDrop = (rowIndex: number, event: DragEvent<HTMLLIElement>) => {
-    event.preventDefault();
-    const source = draggingIndex;
-    endDrag();
-    if (source === null) {
-      return;
-    }
-    // A drop on the row's own place moves nothing.
-    const targetIndex = dropTargetIndex(source, rowIndex, dropEdgeAt(event));
-    if (targetIndex !== source) {
-      moveRow(source, targetIndex);
-    }
-  };
-
   const forRow = (rowIndex: number): RowReorder => {
     const staysPut = lockedRows.has(rowIndex);
     return {
-      listItemProps: {
-        draggable: !staysPut,
-        'data-row-index': rowIndex,
-        'data-dragging': draggingIndex === rowIndex ? 'true' : undefined,
-        'data-drop-edge': dropIndicator?.index === rowIndex ? dropIndicator.edge : undefined,
-        onDragStart: (event) => {
-          event.dataTransfer.effectAllowed = 'move';
-          event.dataTransfer.setData('text/plain', String(rowIndex));
-          setDraggingIndex(rowIndex);
-        },
-        onDragOver: (event) => onDragOver(rowIndex, event),
-        onDragLeave: () => setDropIndicator(null),
-        onDrop: (event) => onDrop(rowIndex, event),
-        onDragEnd: endDrag,
-      },
+      listItemProps: rowDragProps(rowIndex, !staysPut),
       onNameKeyDown: (event) => {
         const step = arrowStep(event.key, MOVE_STEPS);
         if (event.altKey && step !== undefined) {

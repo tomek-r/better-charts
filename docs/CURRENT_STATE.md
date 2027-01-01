@@ -761,11 +761,16 @@ moves it, a line shows where it will land, and Escape cancels the drag. The titl
 positions. Position, width and the open panels are kept on this device and survive a restart. In a window under
 1216 px the shared panel lies over the chart while the trade panel is open.
 
+Add section in the list menu adds a heading at the end of the list; symbols under it belong to it, and a title is used
+once per list. A click on the heading folds the section, and its buttons rename or remove it; removing it keeps its
+symbols. Rows are moved by dragging or with Alt+Arrow Up and Down, and the plain arrows walk from row to row. A section
+moves with its symbols, and symbols above the first section stay on top. A folded section that receives a symbol opens.
+
 Not there yet (steps in `docs/specs/watchlists.md`):
 
 - Rows show no price, change or market state: the EA sends prices only for symbols with an open chart.
 - The menu names the account by login and server. The EA does not send the account's name.
-- Rows cannot be reordered, sorted or grouped in sections.
+- Rows cannot be sorted by a column: the price columns come with the prices.
 
 ## Chart settings
 

@@ -2,7 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { errorText } from '../../shared/errorText';
 import { useEventCallback } from '../../shared/identity/useEventCallback';
 import { useNotifyError } from '../../shared/ui/notification/ErrorNotifications';
-import { withSymbol, withoutSymbol, type Watchlist, type WatchlistEntry } from './watchlists';
+import type { DropEdge } from '../../shared/ui/reorder/rowDropTarget';
+import { withoutSymbol, type Watchlist, type WatchlistEntry } from './watchlists';
+import {
+  movedEntry,
+  withSection,
+  withSectionFolded,
+  withSectionTitle,
+  withSymbol,
+  withoutSection,
+} from './watchlistOrder';
 import { createTauriWatchlistsBackend, type WatchlistsBackend } from './watchlistsBackend';
 
 /** The rows of a list that holds none. */
@@ -38,6 +47,16 @@ export interface WatchlistsView {
   /** Appends a symbol the list does not hold yet; a symbol it holds already saves nothing. */
   addSymbol(watchlistId: string, symbol: string): void;
   removeSymbol(watchlistId: string, symbol: string): void;
+  /** Appends a section of `title`, unfolded, as the last row. */
+  addSection(watchlistId: string, title: string): void;
+  /** Names a section `nextTitle` and keeps the rows it heads where they are. */
+  renameSection(watchlistId: string, title: string, nextTitle: string): void;
+  /** Drops a section's heading and keeps the symbols it heads in place. */
+  removeSection(watchlistId: string, title: string): void;
+  /** Folds or unfolds the symbols a section heads. */
+  foldSection(watchlistId: string, title: string, isCollapsed: boolean): void;
+  /** Moves the row keyed `movedKey` to the `edge` of the row keyed `targetKey`. */
+  moveEntry(watchlistId: string, movedKey: string, targetKey: string, edge: DropEdge): void;
 }
 
 /**
@@ -171,6 +190,26 @@ export function useWatchlists(accountKey: string): WatchlistsView {
     saveRows(watchlistId, (entries) => withoutSymbol(entries, symbol));
   });
 
+  const addSection = useEventCallback((watchlistId: string, title: string) => {
+    saveRows(watchlistId, (entries) => withSection(entries, title));
+  });
+
+  const renameSection = useEventCallback((watchlistId: string, title: string, nextTitle: string) => {
+    saveRows(watchlistId, (entries) => withSectionTitle(entries, title, nextTitle));
+  });
+
+  const removeSection = useEventCallback((watchlistId: string, title: string) => {
+    saveRows(watchlistId, (entries) => withoutSection(entries, title));
+  });
+
+  const foldSection = useEventCallback((watchlistId: string, title: string, isCollapsed: boolean) => {
+    saveRows(watchlistId, (entries) => withSectionFolded(entries, title, isCollapsed));
+  });
+
+  const moveEntry = useEventCallback((watchlistId: string, movedKey: string, targetKey: string, edge: DropEdge) => {
+    saveRows(watchlistId, (entries) => movedEntry(entries, movedKey, targetKey, edge));
+  });
+
   return {
     lists,
     loadError,
@@ -182,5 +221,10 @@ export function useWatchlists(accountKey: string): WatchlistsView {
     clearList,
     addSymbol,
     removeSymbol,
+    addSection,
+    renameSection,
+    removeSection,
+    foldSection,
+    moveEntry,
   };
 }

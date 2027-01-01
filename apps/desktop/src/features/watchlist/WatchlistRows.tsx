@@ -1,4 +1,9 @@
-import { useRef, type KeyboardEvent, type RefObject } from 'react';
+import type { RefObject } from 'react';
+import type { DropEdge } from '../../shared/ui/reorder/rowDropTarget';
+import { useWatchlistRowOrder } from './useWatchlistRowOrder';
+import { WatchlistSectionRow } from './WatchlistSectionRow';
+import { WatchlistSymbolRow } from './WatchlistSymbolRow';
+import { entryKey, visibleEntries } from './watchlistOrder';
 import type { WatchlistEntry } from './watchlists';
 
 /** What a list that holds no rows says in place of them. */
@@ -13,100 +18,6 @@ const DISCONNECTED_ADD_TITLE = 'Connect MetaTrader 5 to add symbols';
 /** The title every add button wears: its own label while connected, the reason it is refused while not. */
 export function addSymbolTitle(connected: boolean): string {
   return connected ? ADD_SYMBOL_LABEL : DISCONNECTED_ADD_TITLE;
-}
-
-/** The keys that remove the row the focus stands in. */
-const REMOVE_KEYS: ReadonlySet<string> = new Set(['Delete', 'Backspace']);
-
-/** The letter a symbol's round badge wears: its first letter. */
-function badgeLetter(symbol: string): string {
-  return symbol.slice(0, 1).toUpperCase();
-}
-
-/** The symbols a list holds, in list order: the rows a removal may hand the focus to. */
-function listedSymbols(entries: readonly WatchlistEntry[]): readonly string[] {
-  return entries.flatMap((entry) => (entry.kind === 'symbol' ? [entry.symbol] : []));
-}
-
-interface WatchlistSymbolRowProps {
-  readonly symbol: string;
-  /** Whether the active chart shows this symbol, which the row marks as current. */
-  readonly isCurrent: boolean;
-  /** Whether the session is connected: a row opens no chart while it is not. */
-  readonly connected: boolean;
-  /** The row buttons by symbol, so a removal can hand the focus to the row that takes its place. */
-  readonly rowRefs: RefObject<Map<string, HTMLButtonElement>>;
-  readonly onOpenSymbol: (symbol: string) => void;
-  readonly onRemoveSymbol: (symbol: string) => void;
-}
-
-/**
- * One symbol row: the button that opens the symbol on the active chart, wearing the round letter of the symbol,
- * and the quiet button that removes it. Delete or Backspace anywhere in the row removes it as well.
- */
-function WatchlistSymbolRow({
-  symbol,
-  isCurrent,
-  connected,
-  rowRefs,
-  onOpenSymbol,
-  onRemoveSymbol,
-}: WatchlistSymbolRowProps) {
-  const bindRow = (button: HTMLButtonElement | null) => {
-    if (button === null) {
-      rowRefs.current.delete(symbol);
-      return;
-    }
-    rowRefs.current.set(symbol, button);
-  };
-  const openSymbol = () => {
-    if (connected) {
-      onOpenSymbol(symbol);
-    }
-  };
-  const onRowKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
-    if (!REMOVE_KEYS.has(event.key)) {
-      return;
-    }
-    // The chart removes its selected indicator on a window Delete, which a row that takes the key keeps from it.
-    event.preventDefault();
-    event.stopPropagation();
-    onRemoveSymbol(symbol);
-  };
-  return (
-    <li className="watchlist-row" onKeyDown={onRowKeyDown}>
-      <button
-        ref={bindRow}
-        type="button"
-        className="watchlist-row-symbol"
-        aria-current={isCurrent ? 'true' : undefined}
-        aria-disabled={connected ? undefined : 'true'}
-        onClick={openSymbol}
-      >
-        <span className="watchlist-row-badge" aria-hidden="true">
-          {badgeLetter(symbol)}
-        </span>
-        <span className="watchlist-row-label">{symbol}</span>
-      </button>
-      <button
-        type="button"
-        className="watchlist-row-remove"
-        aria-label={`Remove ${symbol}`}
-        onClick={() => onRemoveSymbol(symbol)}
-      >
-        ×
-      </button>
-    </li>
-  );
-}
-
-/** One section row: the title of the symbols that follow it, shown as the row's heading. */
-function WatchlistSectionRow({ title }: { readonly title: string }) {
-  return (
-    <li className="watchlist-section-row">
-      <h2 className="watchlist-section-title">{title}</h2>
-    </li>
-  );
 }
 
 /** What a list that holds no rows shows: the note that says so and the button that adds its first symbol. */
@@ -133,6 +44,16 @@ function WatchlistEmptyList({
   );
 }
 
+/** The commands the rows of one list offer its sections. */
+export interface WatchlistSectionActions {
+  /** Names the section `title` `nextTitle`, keeping the symbols it heads where they are. */
+  readonly rename: (title: string, nextTitle: string) => void;
+  /** Drops the section `title`'s heading, keeping the symbols it heads in place. */
+  readonly remove: (title: string) => void;
+  /** Folds or unfolds the symbols the section `title` heads. */
+  readonly fold: (title: string, isCollapsed: boolean) => void;
+}
+
 export interface WatchlistRowsProps {
   /** The name of the list, which names its rows for assistive tech. */
   readonly listName: string;
@@ -146,12 +67,16 @@ export interface WatchlistRowsProps {
   readonly onOpenSymbol: (symbol: string) => void;
   readonly onRemoveSymbol: (symbol: string) => void;
   readonly onAddSymbol: () => void;
+  readonly sectionActions: WatchlistSectionActions;
+  /** Moves the row keyed `movedKey` to the `edge` of the row keyed `targetKey`. */
+  readonly onMoveEntry: (movedKey: string, targetKey: string, edge: DropEdge) => void;
 }
 
 /**
- * The rows of one list in list order: a symbol row opens its symbol on the active chart and removes itself, a
- * section row shows its title as a heading, and a list of no rows says so beside its first add button. A removal
- * hands the focus on to the row that takes its place, and to the panel's add button when no row is left.
+ * The visible rows of one list in list order: a symbol row opens its symbol on the active chart, a section
+ * row folds, renames and removes itself, and a list of no rows says so beside its first add button. Rows
+ * reorder by drag and keyboard, and a removal hands the focus on to the row that takes its place, and to the
+ * panel's add button when no row is left.
  */
 export function WatchlistRows({
   listName,
@@ -162,40 +87,55 @@ export function WatchlistRows({
   onOpenSymbol,
   onRemoveSymbol,
   onAddSymbol,
+  sectionActions,
+  onMoveEntry,
 }: WatchlistRowsProps) {
-  const rowRefs = useRef(new Map<string, HTMLButtonElement>());
-  // The rows are read before the removal, while the row that goes is still in the list.
-  const removeAndFocusRow = (symbol: string) => {
-    const symbols = listedSymbols(entries);
-    const removedIndex = symbols.indexOf(symbol);
-    const nextSymbol = symbols[removedIndex + 1] ?? symbols[removedIndex - 1];
-    onRemoveSymbol(symbol);
-    if (nextSymbol === undefined) {
-      addButtonRef.current?.focus();
+  const removeEntry = (entry: WatchlistEntry) => {
+    if (entry.kind === 'section') {
+      sectionActions.remove(entry.title);
       return;
     }
-    rowRefs.current.get(nextSymbol)?.focus();
+    onRemoveSymbol(entry.symbol);
   };
+  const rowOrder = useWatchlistRowOrder(entries, onMoveEntry, removeEntry, addButtonRef);
   if (entries.length === 0) {
     return <WatchlistEmptyList connected={connected} onAddSymbol={onAddSymbol} />;
   }
   return (
     <ul className="watchlist-rows" aria-label={listName}>
-      {entries.map((entry) =>
-        entry.kind === 'section' ? (
-          <WatchlistSectionRow key={`section:${entry.title}`} title={entry.title} />
-        ) : (
+      {visibleEntries(entries).map((entry, index) => {
+        const key = entryKey(entry);
+        if (entry.kind === 'section') {
+          return (
+            <WatchlistSectionRow
+              key={key}
+              title={entry.title}
+              isCollapsed={entry.isCollapsed}
+              rowProps={rowOrder.rowProps(entry, index)}
+              rowButtonRef={rowOrder.rowButtonRef(key)}
+              onFold={() => sectionActions.fold(entry.title, !entry.isCollapsed)}
+              onRename={(nextTitle) => {
+                sectionActions.rename(entry.title, nextTitle);
+                // A renamed section is keyed anew, so its row mounts anew and takes the focus back here.
+                rowOrder.focusAfterChange(entryKey({ ...entry, title: nextTitle }));
+              }}
+              onRemove={() => rowOrder.removeRow(entry)}
+            />
+          );
+        }
+        return (
           <WatchlistSymbolRow
-            key={`symbol:${entry.symbol}`}
+            key={key}
             symbol={entry.symbol}
             isCurrent={entry.symbol === activeSymbol}
             connected={connected}
-            rowRefs={rowRefs}
+            rowProps={rowOrder.rowProps(entry, index)}
+            rowButtonRef={rowOrder.rowButtonRef(key)}
             onOpenSymbol={onOpenSymbol}
-            onRemoveSymbol={removeAndFocusRow}
+            onRemove={() => rowOrder.removeRow(entry)}
           />
-        ),
-      )}
+        );
+      })}
     </ul>
   );
 }

@@ -43,6 +43,20 @@ const TECH = listOf('list-2', 'Tech', false, [AAPL]);
 /** The lists every case starts from, in list order. */
 const START_LISTS = [MAJORS, TECH];
 
+/** One section row of a case's lists. */
+function sectionOf(title: string, isCollapsed = false): WatchlistEntry {
+  return { kind: 'section', title, isCollapsed };
+}
+
+/** The section the section cases start with. */
+const MAJORS_SECTION = sectionOf('Majors');
+
+/** The list the section cases start with: a section heading one symbol. */
+const SECTIONED = listOf('list-3', 'Sectioned', true, [MAJORS_SECTION, EURUSD]);
+
+/** The lists the section cases start from. */
+const SECTION_START: readonly Watchlist[] = [SECTIONED];
+
 /** The text one command carries in `field`; a command that names no text is a bug in the hook. */
 function textOf(payload: Record<string, unknown>, field: string): string {
   const value = payload[field];
@@ -75,11 +89,11 @@ interface InMemoryWatchlists {
 }
 
 /**
- * The host every case runs against: one account's saved lists, the six commands answered over them, and
- * the refusals a case asks for. A refusal rejects with a plain string, as the Rust commands do.
+ * The host every case runs against: one account's saved lists from `start`, the six commands answered over
+ * them, and the refusals a case asks for. A refusal rejects with a plain string, as the Rust commands do.
  */
-function inMemoryWatchlists(): InMemoryWatchlists {
-  let saved: Watchlist[] = [...START_LISTS];
+function inMemoryWatchlists(start: readonly Watchlist[] = START_LISTS): InMemoryWatchlists {
+  let saved: Watchlist[] = [...start];
   let nextId = 3;
   let changeRefusal: string | undefined;
   let loadRefusal: string | undefined;
@@ -200,6 +214,8 @@ interface ActionCase {
   readonly call: TauriCall;
   /** The lists the account holds once the change settled, in list order. */
   readonly lists: readonly Watchlist[];
+  /** The lists the account starts with; the lists every case shares when the case names none. */
+  readonly start?: readonly Watchlist[];
 }
 
 /** Every change the hook offers, one case each. */
@@ -267,6 +283,60 @@ const ACTION_CASES: readonly ActionCase[] = [
     },
     lists: [MAJORS, listOf('list-2', 'Tech', false)],
   },
+  {
+    name: 'addSection saves the section appended after the rows the list holds',
+    run: (view) => view.addSection('list-3', 'Minors'),
+    call: {
+      command: 'save_watchlist_entries',
+      payload: {
+        accountKey: ACCOUNT_KEY,
+        watchlistId: 'list-3',
+        entries: [MAJORS_SECTION, EURUSD, sectionOf('Minors')],
+      },
+    },
+    lists: [listOf('list-3', 'Sectioned', true, [MAJORS_SECTION, EURUSD, sectionOf('Minors')])],
+    start: SECTION_START,
+  },
+  {
+    name: 'renameSection saves the section under its new title',
+    run: (view) => view.renameSection('list-3', 'Majors', 'Minors'),
+    call: {
+      command: 'save_watchlist_entries',
+      payload: { accountKey: ACCOUNT_KEY, watchlistId: 'list-3', entries: [sectionOf('Minors'), EURUSD] },
+    },
+    lists: [listOf('list-3', 'Sectioned', true, [sectionOf('Minors'), EURUSD])],
+    start: SECTION_START,
+  },
+  {
+    name: 'removeSection saves the rows the list holds without the section heading',
+    run: (view) => view.removeSection('list-3', 'Majors'),
+    call: {
+      command: 'save_watchlist_entries',
+      payload: { accountKey: ACCOUNT_KEY, watchlistId: 'list-3', entries: [EURUSD] },
+    },
+    lists: [listOf('list-3', 'Sectioned', true, [EURUSD])],
+    start: SECTION_START,
+  },
+  {
+    name: 'foldSection saves the section folded',
+    run: (view) => view.foldSection('list-3', 'Majors', true),
+    call: {
+      command: 'save_watchlist_entries',
+      payload: { accountKey: ACCOUNT_KEY, watchlistId: 'list-3', entries: [sectionOf('Majors', true), EURUSD] },
+    },
+    lists: [listOf('list-3', 'Sectioned', true, [sectionOf('Majors', true), EURUSD])],
+    start: SECTION_START,
+  },
+  {
+    name: 'moveEntry saves the moved symbol on the edge of the target row',
+    run: (view) => view.moveEntry('list-3', 'symbol:EURUSD', 'section:Majors', 'before'),
+    call: {
+      command: 'save_watchlist_entries',
+      payload: { accountKey: ACCOUNT_KEY, watchlistId: 'list-3', entries: [EURUSD, MAJORS_SECTION] },
+    },
+    lists: [listOf('list-3', 'Sectioned', true, [EURUSD, MAJORS_SECTION])],
+    start: SECTION_START,
+  },
 ];
 
 let watchlists: InMemoryWatchlists;
@@ -292,6 +362,10 @@ test('the lists the account saved are loaded and shown', async () => {
 
 for (const actionCase of ACTION_CASES) {
   test(actionCase.name, async () => {
+    if (actionCase.start !== undefined) {
+      watchlists.host.restore();
+      watchlists = inMemoryWatchlists(actionCase.start);
+    }
     const { result } = renderWatchlists();
     await settle();
 

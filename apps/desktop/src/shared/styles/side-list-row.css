@@ -3,7 +3,8 @@
    own colour, font size, cursor, sizes and transitions. */
 
 .object-tree-row-name,
-.watchlist-row-symbol {
+.watchlist-row-symbol,
+.watchlist-section-button {
   display: flex;
   flex: 1;
   min-width: 0;
@@ -18,7 +19,8 @@
 }
 
 .object-tree-row-name:focus-visible,
-.watchlist-row-symbol:focus-visible {
+.watchlist-row-symbol:focus-visible,
+.watchlist-section-button:focus-visible {
   outline: none;
   border-color: var(--color-accent);
 }
@@ -27,6 +29,8 @@
 .object-tree-row:hover .object-tree-row-action,
 .object-tree-row:focus-within .object-tree-row-action,
 .watchlist-row:hover .watchlist-row-remove,
-.watchlist-row:focus-within .watchlist-row-remove {
+.watchlist-row:focus-within .watchlist-row-remove,
+.watchlist-row:hover .watchlist-section-action,
+.watchlist-row:focus-within .watchlist-section-action {
   opacity: 1;
 }

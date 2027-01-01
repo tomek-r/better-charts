@@ -54,36 +54,6 @@
   height: 18px;
 }
 
-/* A row its list reorders drags: the grab cursor, grabbing while it is in flight, dimmed where it started. */
-.object-tree-row[data-row-index] {
-  cursor: grab;
-}
-
-.object-tree-row[data-dragging] {
-  cursor: grabbing;
-  opacity: 0.4;
-}
-
-/* The drop line: a full-width 2px rule on the edge the dragged row would land on, straddling the divider. */
-.object-tree-row[data-drop-edge='before']::before,
-.object-tree-row[data-drop-edge='after']::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--color-accent);
-  pointer-events: none;
-}
-
-.object-tree-row[data-drop-edge='before']::before {
-  top: -1px;
-}
-
-.object-tree-row[data-drop-edge='after']::before {
-  bottom: -1px;
-}
-
 .object-tree-row-label {
   overflow: hidden;
   text-overflow: ellipsis;

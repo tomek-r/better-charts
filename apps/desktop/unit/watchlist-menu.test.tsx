@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { WatchlistAccount } from '../src/features/watchlist/useWatchlistAccount';
 import { WatchlistMenu } from '../src/features/watchlist/WatchlistMenu';
 import type { Watchlist, WatchlistEntry } from '../src/features/watchlist/watchlists';
-import { InertResizeObserver } from './helpers/inertResizeObserver';
+import { nameField, stubDialogEnvironment, submitNameDialog, typeName } from './helpers/watchlistNameDialog';
 
 /** The account the menu shows: the login and the server its first line reads. */
 const ACCOUNT: WatchlistAccount = { accountKey: '1049:MetaQuotes-Demo', login: '1049', server: 'MetaQuotes-Demo' };
@@ -13,7 +13,14 @@ const ACCOUNT: WatchlistAccount = { accountKey: '1049:MetaQuotes-Demo', login: '
 const ACCOUNT_LINE = '1049, MetaQuotes-Demo';
 
 /** The command rows every menu offers, in menu order. */
-const COMMANDS: readonly string[] = ['Create new list…', 'Rename…', 'Make a copy…', 'Clear list', 'Delete list'];
+const COMMANDS: readonly string[] = [
+  'Create new list…',
+  'Rename…',
+  'Make a copy…',
+  'Add section…',
+  'Clear list',
+  'Delete list',
+];
 
 /** The rows the active list of most cases holds, which a copy of it carries over in the same order. */
 const FOREX_ROWS: readonly WatchlistEntry[] = [
@@ -21,11 +28,7 @@ const FOREX_ROWS: readonly WatchlistEntry[] = [
   { kind: 'symbol', symbol: 'GBPUSD' },
 ];
 
-beforeEach(() => {
-  // The popup hangs by a resize observer, and a dialog that says reduced motion is on leaves as it opens.
-  vi.stubGlobal('ResizeObserver', InertResizeObserver);
-  vi.stubGlobal('matchMedia', (): { readonly matches: boolean } => ({ matches: true }));
-});
+beforeEach(stubDialogEnvironment);
 
 afterEach(() => {
   cleanup();
@@ -47,6 +50,7 @@ interface MenuLog {
   readonly activated: string[];
   readonly created: { readonly name: string; readonly entries: readonly WatchlistEntry[] }[];
   readonly renamed: { readonly watchlistId: string; readonly name: string }[];
+  readonly addedSections: { readonly watchlistId: string; readonly title: string }[];
   readonly cleared: string[];
   readonly deleted: string[];
 }
@@ -62,7 +66,7 @@ function activeListOf(lists: readonly Watchlist[]): Watchlist {
 
 /** Renders the menu over the lists of a case and hands back the log the menu wrote to. */
 function renderMenu(lists: readonly Watchlist[]): MenuLog {
-  const log: MenuLog = { activated: [], created: [], renamed: [], cleared: [], deleted: [] };
+  const log: MenuLog = { activated: [], created: [], renamed: [], addedSections: [], cleared: [], deleted: [] };
   render(
     <WatchlistMenu
       account={ACCOUNT}
@@ -76,6 +80,9 @@ function renderMenu(lists: readonly Watchlist[]): MenuLog {
       }}
       onRename={(watchlistId, name) => {
         log.renamed.push({ watchlistId, name });
+      }}
+      onAddSection={(watchlistId, title) => {
+        log.addedSections.push({ watchlistId, title });
       }}
       onClear={(watchlistId) => {
         log.cleared.push(watchlistId);
@@ -114,29 +121,6 @@ function dialog(title: string): HTMLElement {
   return screen.getByRole('dialog', { name: title });
 }
 
-/** The Name field of the open name dialog. */
-function nameField(): HTMLInputElement {
-  const field = screen.getByRole('textbox', { name: 'Name' });
-  if (!(field instanceof HTMLInputElement)) {
-    throw new Error('the name dialog drew no input field');
-  }
-  return field;
-}
-
-/** Types a name into the open dialog's field. */
-function typeName(name: string): void {
-  fireEvent.change(nameField(), { target: { value: name } });
-}
-
-/** Submits the open name dialog as Enter in its field does, by submitting the form the field sits in. */
-function submitNameField(): void {
-  const form = nameField().form;
-  if (form === null) {
-    throw new Error('the name field sits in no form to submit');
-  }
-  fireEvent.submit(form);
-}
-
 test('the list button names the active list and opens the menu named Watchlists', () => {
   renderMenu(twoLists());
 
@@ -172,7 +156,7 @@ test('only the row of the active list carries the tick, and every row still read
   expect(rowTick(listRow('Ideas'))).toBeNull();
 });
 
-test('a separator stands between the lists and the five commands, which come in menu order', () => {
+test('a separator stands between the lists and the six commands, which come in menu order', () => {
   renderMenu(twoLists());
 
   openMenu('Forex');
@@ -324,7 +308,7 @@ test('Create saves the list under the name typed, holding no symbols', () => {
   openMenu('Forex');
   fireEvent.click(commandRow('Create new list…'));
   typeName('Ideas');
-  submitNameField();
+  submitNameDialog();
 
   expect(log.created).toEqual([{ name: 'Ideas', entries: [] }]);
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -336,7 +320,7 @@ test('Rename saves the active list under the name typed', () => {
   openMenu('Forex');
   fireEvent.click(commandRow('Rename…'));
   typeName('Spot');
-  submitNameField();
+  submitNameDialog();
 
   expect(log.renamed).toEqual([{ watchlistId: 'fx', name: 'Spot' }]);
 });
@@ -346,9 +330,24 @@ test('Make a copy saves a new list of the active name and copy, holding the same
 
   openMenu('Forex');
   fireEvent.click(commandRow('Make a copy…'));
-  submitNameField();
+  submitNameDialog();
 
   expect(log.created).toEqual([{ name: 'Forex copy', entries: FOREX_ROWS }]);
+});
+
+test('Add section asks a name titled New section and reports the active list and the title', () => {
+  const log = renderMenu(twoLists());
+
+  openMenu('Forex');
+  fireEvent.click(commandRow('Add section…'));
+
+  expect(dialog('New section')).not.toBeNull();
+  expect(nameField().value).toBe('');
+
+  typeName('Majors');
+  submitNameDialog();
+
+  expect(log.addedSections).toEqual([{ watchlistId: 'fx', title: 'Majors' }]);
 });
 
 /** One name the Save button waits on: an emptied field, and a field of spaces alone. */
@@ -380,7 +379,7 @@ test('a blank name submitted saves nothing and leaves the dialog open', () => {
   openMenu('Forex');
   fireEvent.click(commandRow('Rename…'));
   typeName('  ');
-  submitNameField();
+  submitNameDialog();
 
   expect(log.renamed).toEqual([]);
   expect(screen.queryByRole('dialog')).not.toBeNull();

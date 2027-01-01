@@ -97,17 +97,6 @@ function isRowOfSymbol(entry: WatchlistEntry, symbol: string): boolean {
 }
 
 /**
- * The rows with `symbol` appended, or the very rows given when the list holds it already: a symbol
- * added twice is still one row, and a list showing it needs no save.
- */
-export function withSymbol(entries: readonly WatchlistEntry[], symbol: string): readonly WatchlistEntry[] {
-  if (entries.some((entry) => isRowOfSymbol(entry, symbol))) {
-    return entries;
-  }
-  return [...entries, { kind: 'symbol', symbol }];
-}
-
-/**
  * The rows with every row of `symbol` left out, or the very rows given when the list holds none: the
  * sections and the other symbols keep their order, and a list without the symbol needs no save.
  */

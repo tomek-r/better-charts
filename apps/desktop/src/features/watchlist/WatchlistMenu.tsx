@@ -85,14 +85,16 @@ export interface WatchlistMenuProps {
   readonly onActivate: (watchlistId: string) => void;
   readonly onCreate: (name: string, entries: readonly WatchlistEntry[]) => void;
   readonly onRename: (watchlistId: string, name: string) => void;
+  readonly onAddSection: (watchlistId: string, title: string) => void;
   readonly onClear: (watchlistId: string) => void;
   readonly onDelete: (watchlistId: string) => void;
 }
 
 /**
  * The list button of the panel's header and the menu it opens: the account the lists are of, one radio per list,
- * then the commands that create, rename, copy, clear and delete a list. Clear and Delete ask first, naming the list
- * they change; Create, Rename and Copy ask for a name, a copy starting at the name it copies, with its rows.
+ * then the commands that create, rename, copy and add a section to, clear and delete a list. Clear and Delete
+ * ask first, naming the list they change; Create, Rename, Copy and Add section ask for a name, a copy starting
+ * at the name it copies, with its rows.
  */
 export function WatchlistMenu({
   account,
@@ -101,6 +103,7 @@ export function WatchlistMenu({
   onActivate,
   onCreate,
   onRename,
+  onAddSection,
   onClear,
   onDelete,
 }: WatchlistMenuProps) {
@@ -142,6 +145,11 @@ export function WatchlistMenu({
       label: 'Make a copy…',
       disabled: false,
       run: () => askName('Copy list', `${active.name} copy`, (name) => onCreate(name, active.entries)),
+    },
+    {
+      label: 'Add section…',
+      disabled: false,
+      run: () => askName('New section', '', (title) => onAddSection(active.watchlistId, title)),
     },
     {
       label: 'Clear list',

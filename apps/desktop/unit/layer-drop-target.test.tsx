@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { DragEvent } from 'react';
 import { expect, test } from 'vitest';
-import { type DropEdge, dropEdgeAt, dropTargetIndex } from '../src/features/object-tree/layerDropTarget';
+import { type DropEdge, dropEdgeAt, dropTargetIndex } from '../src/shared/ui/reorder/rowDropTarget';
 
 /** The box a row reports to a drag: jsdom lays nothing out, so each case states the geometry it sees. */
 function rowRect(top: number, height: number): DOMRect {

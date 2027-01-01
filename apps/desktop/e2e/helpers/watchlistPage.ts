@@ -6,6 +6,17 @@ import { brokerSymbolFixture, pushEvent, stubInvocations } from './tauriStub';
 /** The drawers' strip, which holds the buttons that open and close every drawer. */
 const STRIP_SELECTOR = '.side-drawer-strip';
 
+/** The rows the panel lists: a section's heading row and a symbol's row. */
+const ROW_SELECTOR = 'li.watchlist-row';
+
+/** The label the name field of every dialog that names a list or a section wears. */
+const NAME_FIELD_LABEL = 'Name';
+
+/** The pointer a drop lands at: across a row, 4px down it lands above the row and 27px down it lands below. */
+const DROP_X = 40;
+const DROP_ABOVE_Y = 4;
+const DROP_BELOW_Y = 27;
+
 /** The watchlist drawer: the complementary region the strip opens and closes. */
 export function watchlistDrawer(page: Page): Locator {
   return page.getByRole('complementary', { name: 'Watchlist' });
@@ -55,17 +66,42 @@ export async function openListMenu(page: Page): Promise<Locator> {
   return menu;
 }
 
+/** The name dialog the panel opened, which asks for the name of the list or section it names. */
+export function nameDialog(page: Page): Locator {
+  return page.getByRole('dialog').filter({ has: page.getByRole('textbox', { name: NAME_FIELD_LABEL }) });
+}
+
+/** The field of the open name dialog, where its name is typed. */
+export function nameField(dialog: Locator): Locator {
+  return dialog.getByRole('textbox', { name: NAME_FIELD_LABEL });
+}
+
+/** Clicks Save in the open name dialog, which either saves the name or refuses it. */
+export async function saveNameDialog(dialog: Locator): Promise<void> {
+  await dialog.getByRole('button', { name: 'Save' }).click();
+}
+
+/** Types `name` into the open name dialog and clicks Save, leaving the answer to the caller. */
+async function submitName(dialog: Locator, name: string): Promise<void> {
+  await nameField(dialog).fill(name);
+  await saveNameDialog(dialog);
+}
+
 /** Types `name` into the open name dialog and saves it. */
 async function saveName(dialog: Locator, name: string): Promise<void> {
-  await dialog.getByRole('textbox', { name: 'Name' }).fill(name);
-  await dialog.getByRole('button', { name: 'Save' }).click();
+  await submitName(dialog, name);
   await expect(dialog).toBeHidden();
+}
+
+/** Runs the command `command` of the list menu. */
+async function runMenuCommand(page: Page, command: string): Promise<void> {
+  await openListMenu(page);
+  await page.getByRole('menuitem', { name: command }).click();
 }
 
 /** Runs the command `command` of the menu and hands back the dialog titled `title` it opened. */
 async function openCommandDialog(page: Page, command: string, title: string): Promise<Locator> {
-  await openListMenu(page);
-  await page.getByRole('menuitem', { name: command }).click();
+  await runMenuCommand(page, command);
   const dialog = page.getByRole('dialog', { name: title });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -92,6 +128,13 @@ export async function createList(page: Page, name: string): Promise<void> {
   await expect(currentListButton(page, name)).toBeVisible();
 }
 
+/** Adds a section titled `title` at the end of the active list through the menu. */
+export async function addSection(page: Page, title: string): Promise<void> {
+  await runMenuCommand(page, 'Add section…');
+  await saveName(nameDialog(page), title);
+  await expect(sectionButton(page, title)).toBeVisible();
+}
+
 /** Renames the active list through the menu. */
 export async function renameActiveList(page: Page, name: string): Promise<void> {
   await saveName(await openCommandDialog(page, 'Rename…', 'Rename list'), name);
@@ -101,7 +144,7 @@ export async function renameActiveList(page: Page, name: string): Promise<void> 
 /** Copies the active list `name` as `<name> copy`, rows included, which the account then shows. */
 export async function copyActiveList(page: Page, name: string): Promise<void> {
   const dialog = await openCommandDialog(page, 'Make a copy…', 'Copy list');
-  await dialog.getByRole('button', { name: 'Save' }).click();
+  await saveNameDialog(dialog);
   await expect(dialog).toBeHidden();
   await expect(currentListButton(page, `${name} copy`)).toBeVisible();
 }
@@ -141,6 +184,13 @@ export async function addSymbolToActiveList(page: Page, symbol: string): Promise
   await expect(drawer.getByRole('button', { name: symbol, exact: true })).toBeVisible();
 }
 
+/** Adds every symbol of `symbols` to the active list, in order. */
+export async function addSymbolsToActiveList(page: Page, symbols: readonly string[]): Promise<void> {
+  for (const symbol of symbols) {
+    await addSymbolToActiveList(page, symbol);
+  }
+}
+
 /** Reconnects the stub bridge to another account and dismisses the notice that announces the switch. */
 export async function switchToWatchlistAccount(page: Page, login: string, server: string): Promise<void> {
   const switchNotice = page.getByRole('dialog', { name: `Account was switched to Demo ${login}` });
@@ -148,4 +198,57 @@ export async function switchToWatchlistAccount(page: Page, login: string, server
   await connectBridgeSession(page, accountSnapshotFixture({ accountLogin: login, brokerServer: server }));
   await switchNotice.getByRole('button', { name: 'Dismiss' }).click();
   await expect(switchNotice).toBeHidden();
+}
+
+/** The label of every row the panel lists, in list order: a section's title or a symbol's name. */
+export async function rowTexts(page: Page): Promise<string[]> {
+  return watchlistDrawer(page).locator('.watchlist-row-label, .watchlist-section-title').allInnerTexts();
+}
+
+/** The button of the symbol `symbol`: it opens the symbol on the active chart and takes the row's focus. */
+export function symbolButton(page: Page, symbol: string): Locator {
+  return watchlistDrawer(page).getByRole('button', { name: symbol, exact: true });
+}
+
+/** The row the list holds for `symbol`, which drags to a place of its own in the list. */
+export function symbolRow(page: Page, symbol: string): Locator {
+  return watchlistDrawer(page)
+    .locator(ROW_SELECTOR)
+    .filter({ has: page.getByRole('button', { name: symbol, exact: true }) });
+}
+
+/** The row the list holds for the section `title`, which drags its symbols along with it. */
+export function sectionRow(page: Page, title: string): Locator {
+  return watchlistDrawer(page)
+    .locator(ROW_SELECTOR)
+    .filter({ has: page.getByRole('button', { name: `Remove section ${title}`, exact: true }) });
+}
+
+/** The heading button of the section `title`, which folds and unfolds its section. */
+export function sectionButton(page: Page, title: string): Locator {
+  return sectionRow(page, title).locator('.watchlist-section-button');
+}
+
+/** Drags `dragged` so that it lands just above `target`. */
+export async function dragAbove(dragged: Locator, target: Locator): Promise<void> {
+  await dragged.dragTo(target, { targetPosition: { x: DROP_X, y: DROP_ABOVE_Y } });
+}
+
+/** Drags `dragged` so that it lands just below `target`. */
+export async function dragBelow(dragged: Locator, target: Locator): Promise<void> {
+  await dragged.dragTo(target, { targetPosition: { x: DROP_X, y: DROP_BELOW_Y } });
+}
+
+/** Opens the rename dialog of the section `title`. */
+export async function openSectionRename(page: Page, title: string): Promise<void> {
+  await sectionRow(page, title)
+    .getByRole('button', { name: `Rename section ${title}`, exact: true })
+    .click();
+  await expect(nameDialog(page)).toBeVisible();
+}
+
+/** Saves `nextTitle` in the rename dialog of the section `title`, which the panel may refuse. */
+export async function submitSectionRename(page: Page, title: string, nextTitle: string): Promise<void> {
+  await openSectionRename(page, title);
+  await submitName(nameDialog(page), nextTitle);
 }

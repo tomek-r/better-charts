@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
+import { withSymbol } from '../src/features/watchlist/watchlistOrder';
 import {
   readWatchlist,
   readWatchlists,
   withoutSymbol,
-  withSymbol,
   type Watchlist,
   type WatchlistEntry,
 } from '../src/features/watchlist/watchlists';

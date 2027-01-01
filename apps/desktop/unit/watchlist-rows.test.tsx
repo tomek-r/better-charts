@@ -1,9 +1,22 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { useRef, type RefObject } from 'react';
-import { afterEach, expect, test } from 'vitest';
-import { WatchlistRows } from '../src/features/watchlist/WatchlistRows';
+import { useRef, useState, type RefObject } from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { movedEntry, withSectionFolded, withSectionTitle } from '../src/features/watchlist/watchlistOrder';
+import { WatchlistRows, type WatchlistSectionActions } from '../src/features/watchlist/WatchlistRows';
 import type { WatchlistEntry } from '../src/features/watchlist/watchlists';
+import type { DropEdge } from '../src/shared/ui/reorder/rowDropTarget';
+import {
+  ABOVE_MIDDLE,
+  BELOW_MIDDLE,
+  bandRows,
+  dragOn,
+  dragOverRow,
+  dropOnRow,
+  pointerAt,
+  startDrag,
+} from './helpers/rowBands';
+import { nameField, stubDialogEnvironment, submitNameDialog, typeName } from './helpers/watchlistNameDialog';
 
 /** The name of every list a case renders; the rows wear it as their list's name. */
 const LIST_NAME = 'Forex';
@@ -11,34 +24,80 @@ const LIST_NAME = 'Forex';
 /** The two symbols most cases list, in list order. */
 const ROW_SYMBOLS: readonly string[] = ['EURUSD', 'GBPUSD'];
 
-afterEach(cleanup);
+/** The section commands a list of no rows never calls. */
+const NO_SECTION_ACTIONS: WatchlistSectionActions = {
+  rename: () => undefined,
+  remove: () => undefined,
+  fold: () => undefined,
+};
+
+beforeEach(stubDialogEnvironment);
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 /** A row a list holds: a symbol the user follows. */
 function symbolRow(symbol: string): WatchlistEntry {
   return { kind: 'symbol', symbol };
 }
 
-/** A row a list holds: a section titling the rows under it. */
-function sectionRow(title: string): WatchlistEntry {
-  return { kind: 'section', title, isCollapsed: false };
+/** A row a list holds: a section titling the rows under it, unfolded unless a case folds it. */
+function sectionRow(title: string, isCollapsed = false): WatchlistEntry {
+  return { kind: 'section', title, isCollapsed };
 }
 
-/** What a case recorded: the symbols its rows opened on the chart and the symbols they removed. */
+/** One move the rows asked their host for. */
+interface ReportedMove {
+  readonly movedKey: string;
+  readonly targetKey: string;
+  readonly edge: DropEdge;
+}
+
+/** One section the rows asked their host to name anew. */
+interface ReportedRename {
+  readonly title: string;
+  readonly nextTitle: string;
+}
+
+/** One section the rows asked their host to fold or unfold. */
+interface ReportedFold {
+  readonly title: string;
+  readonly isCollapsed: boolean;
+}
+
+/** Every command the rows of a case asked their host for, in the order they asked them. */
 interface RowsLog {
   opened: string[];
   removed: string[];
+  removedSections: string[];
+  renamed: ReportedRename[];
+  folded: ReportedFold[];
+  moved: ReportedMove[];
+}
+
+/** The log of a case that has asked its host for nothing yet. */
+function emptyLog(): RowsLog {
+  return { opened: [], removed: [], removedSections: [], renamed: [], folded: [], moved: [] };
 }
 
 /** The panel in miniature: the add button its header keeps, beside the rows of the one list it shows. */
 interface RowsHostProps {
-  readonly entries: readonly WatchlistEntry[];
+  readonly initialEntries: readonly WatchlistEntry[];
   readonly activeSymbol: string | undefined;
   readonly connected: boolean;
   readonly log: RowsLog;
+  /** Whether the host applies what its rows ask for: a refused change renders the very same rows anew. */
+  readonly refuseChanges?: boolean;
 }
 
-function RowsHost({ entries, activeSymbol, connected, log }: RowsHostProps) {
+function RowsHost({ initialEntries, activeSymbol, connected, log, refuseChanges = false }: RowsHostProps) {
+  const [entries, setEntries] = useState(initialEntries);
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  const apply = (next: readonly WatchlistEntry[]) => {
+    setEntries([...(refuseChanges ? entries : next)]);
+  };
   return (
     <>
       <button ref={addButtonRef} type="button">
@@ -57,6 +116,23 @@ function RowsHost({ entries, activeSymbol, connected, log }: RowsHostProps) {
           log.removed.push(symbol);
         }}
         onAddSymbol={() => undefined}
+        sectionActions={{
+          rename: (title, nextTitle) => {
+            log.renamed.push({ title, nextTitle });
+            apply(withSectionTitle(entries, title, nextTitle));
+          },
+          remove: (title) => {
+            log.removedSections.push(title);
+          },
+          fold: (title, isCollapsed) => {
+            log.folded.push({ title, isCollapsed });
+            apply(withSectionFolded(entries, title, isCollapsed));
+          },
+        }}
+        onMoveEntry={(movedKey, targetKey, edge) => {
+          log.moved.push({ movedKey, targetKey, edge });
+          apply(movedEntry(entries, movedKey, targetKey, edge));
+        }}
       />
     </>
   );
@@ -66,13 +142,20 @@ function RowsHost({ entries, activeSymbol, connected, log }: RowsHostProps) {
 interface RowsOptions {
   readonly activeSymbol?: string;
   readonly connected?: boolean;
+  readonly refuseChanges?: boolean;
 }
 
 /** Renders the rows of one list over the case's options and hands back the log the rows wrote to. */
 function renderRows(entries: readonly WatchlistEntry[], options: RowsOptions = {}): RowsLog {
-  const log: RowsLog = { opened: [], removed: [] };
+  const log = emptyLog();
   render(
-    <RowsHost entries={entries} activeSymbol={options.activeSymbol} connected={options.connected ?? true} log={log} />,
+    <RowsHost
+      initialEntries={entries}
+      activeSymbol={options.activeSymbol}
+      connected={options.connected ?? true}
+      log={log}
+      refuseChanges={options.refuseChanges ?? false}
+    />,
   );
   return log;
 }
@@ -82,6 +165,30 @@ function mountedRows(): HTMLElement[] {
   return within(screen.getByRole('list', { name: LIST_NAME })).getAllByRole('listitem');
 }
 
+/** Presses the quiet button of the section `title` that opens its rename dialog. */
+function openRenameDialog(title: string): void {
+  fireEvent.click(screen.getByRole('button', { name: `Rename section ${title}` }));
+}
+
+/** Renames the section `title` to `nextTitle` through its rename dialog. */
+function renameSection(title: string, nextTitle: string): void {
+  openRenameDialog(title);
+  typeName(nextTitle);
+  submitNameDialog();
+}
+
+/** Presses an arrow key in the row button named `name`, which walks the focus from the row it stands in. */
+function pressArrowIn(name: string, key: 'ArrowDown' | 'ArrowUp'): void {
+  const button = screen.getByRole('button', { name });
+  button.focus();
+  fireEvent.keyDown(button, { key });
+}
+
+/** Presses Alt and an arrow key in the row button named `name`, which moves that row along the list. */
+function moveRowByKey(name: string, key: 'ArrowDown' | 'ArrowUp'): void {
+  fireEvent.keyDown(screen.getByRole('button', { name }), { key, altKey: true });
+}
+
 test('the rows are one list named by the list, holding its rows in list order', () => {
   renderRows([symbolRow('EURUSD'), sectionRow('Majors'), symbolRow('GBPUSD')]);
 
@@ -89,7 +196,7 @@ test('the rows are one list named by the list, holding its rows in list order', 
 
   expect(rows).toHaveLength(3);
   expect(rows[0].textContent).toContain('EURUSD');
-  expect(rows[1].textContent).toBe('Majors');
+  expect(rows[1].textContent).toContain('Majors');
   expect(rows[2].textContent).toContain('GBPUSD');
 });
 
@@ -195,7 +302,7 @@ const ROW_KEY_CASES: readonly RowKeyCase[] = [
   { name: 'Backspace removes the row', key: 'Backspace', removes: true },
   { name: 'Enter leaves the row alone', key: 'Enter', removes: false },
   { name: 'a letter leaves the row alone', key: 'a', removes: false },
-  { name: 'ArrowDown leaves the row alone', key: 'ArrowDown', removes: false },
+  { name: 'a function key leaves the row alone', key: 'F5', removes: false },
 ];
 
 for (const keyCase of ROW_KEY_CASES) {
@@ -213,23 +320,50 @@ for (const keyCase of ROW_KEY_CASES) {
 /** The keys the chart removes its selected indicator for, which a row that takes them keeps from the chart. */
 const CHART_KEYS: readonly string[] = ['Delete', 'Backspace'];
 
+/** Listens on the window as the chart does, and hands back the keys it heard and the stop of that listening. */
+function listenToWindowKeys(): { readonly heard: readonly string[]; readonly stop: () => void } {
+  const heard: string[] = [];
+  const listener = (event: KeyboardEvent): void => {
+    heard.push(event.key);
+  };
+  window.addEventListener('keydown', listener);
+  return {
+    heard,
+    stop: () => {
+      window.removeEventListener('keydown', listener);
+    },
+  };
+}
+
 for (const key of CHART_KEYS) {
   test(`${key} in a row removes the row and never reaches a window keydown listener`, () => {
     const log = renderRows(ROW_SYMBOLS.map(symbolRow));
-    const chartHeard: string[] = [];
-    const chartKeyListener = (event: KeyboardEvent): void => {
-      chartHeard.push(event.key);
-    };
-    window.addEventListener('keydown', chartKeyListener);
+    const chartKeys = listenToWindowKeys();
 
     fireEvent.keyDown(screen.getByRole('button', { name: 'GBPUSD' }), { key });
 
-    window.removeEventListener('keydown', chartKeyListener);
+    chartKeys.stop();
 
     expect(log.removed).toEqual(['GBPUSD']);
-    expect(chartHeard).toEqual([]);
+    expect(chartKeys.heard).toEqual([]);
   });
 }
+
+test('Backspace typed in the rename dialog removes no row and reaches the window unprevented', () => {
+  const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD')]);
+  const chartKeys = listenToWindowKeys();
+
+  openRenameDialog('Majors');
+  const pressed = fireEvent.keyDown(nameField(), { key: 'Backspace' });
+
+  chartKeys.stop();
+
+  expect(pressed).toBe(true);
+  expect(chartKeys.heard).toEqual(['Backspace']);
+  expect(log.removedSections).toEqual([]);
+  expect(log.removed).toEqual([]);
+  expect(mountedRows()).toHaveLength(2);
+});
 
 /** One removal and the button that takes the focus once the row is gone, named as assistive tech names it. */
 interface RemovalCase {
@@ -276,13 +410,200 @@ for (const removalCase of REMOVAL_CASES) {
   });
 }
 
-test('a section entry shows its title as a heading row of the list', () => {
+test('a section entry shows its title as a third level heading row of the list', () => {
   renderRows([symbolRow('EURUSD'), sectionRow('Majors')]);
 
-  const heading = screen.getByRole('heading', { level: 2, name: 'Majors' });
+  const heading = screen.getByRole('heading', { level: 3, name: 'Majors' });
   const section = mountedRows()[1];
 
-  expect(within(section).getByRole('heading', { level: 2, name: 'Majors' })).toBe(heading);
+  expect(within(section).getByRole('heading', { level: 3, name: 'Majors' })).toBe(heading);
+});
+
+test('the section button folds its section and a folded section hides the symbols it heads', () => {
+  const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD'), symbolRow('GBPUSD')]);
+
+  const button = screen.getByRole('button', { name: 'Majors' });
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+
+  fireEvent.click(button);
+
+  expect(screen.getByRole('button', { name: 'Majors' }).getAttribute('aria-expanded')).toBe('false');
+  expect(log.folded).toEqual([{ title: 'Majors', isCollapsed: true }]);
+  expect(mountedRows()).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'EURUSD' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'GBPUSD' })).toBeNull();
+});
+
+test('the rename dialog saves a section only under a title that changed', () => {
+  const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD')]);
+
+  openRenameDialog('Majors');
+  submitNameDialog();
+
+  expect(log.renamed).toEqual([]);
+
+  renameSection('Majors', 'Minors');
+
+  expect(log.renamed).toEqual([{ title: 'Majors', nextTitle: 'Minors' }]);
+});
+
+test('the remove button of a section reports the title it heads', () => {
+  const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD')]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove section Majors' }));
+
+  expect(log.removedSections).toEqual(['Majors']);
+  expect(log.removed).toEqual([]);
+});
+
+/** One alt-arrow move a case asks of a row, and the landing the rows report for it. */
+interface MoveKeyCase {
+  readonly name: string;
+  readonly entries: readonly WatchlistEntry[];
+  readonly pressedIn: string;
+  readonly key: 'ArrowDown' | 'ArrowUp';
+  readonly reported: readonly ReportedMove[];
+}
+
+/** Every move the keyboard asks of a symbol and of a section, both ends of the list included. */
+const MOVE_KEY_CASES: readonly MoveKeyCase[] = [
+  {
+    name: 'Alt+ArrowDown on a symbol reports the symbol below it',
+    entries: [symbolRow('EURUSD'), symbolRow('GBPUSD')],
+    pressedIn: 'EURUSD',
+    key: 'ArrowDown',
+    reported: [{ movedKey: 'symbol:EURUSD', targetKey: 'symbol:GBPUSD', edge: 'after' }],
+  },
+  {
+    name: 'Alt+ArrowUp on a symbol reports the symbol above it',
+    entries: [symbolRow('EURUSD'), symbolRow('GBPUSD')],
+    pressedIn: 'GBPUSD',
+    key: 'ArrowUp',
+    reported: [{ movedKey: 'symbol:GBPUSD', targetKey: 'symbol:EURUSD', edge: 'before' }],
+  },
+  {
+    name: 'Alt+ArrowDown on a section reports the section below it',
+    entries: [sectionRow('Majors'), symbolRow('EURUSD'), sectionRow('Minors')],
+    pressedIn: 'Majors',
+    key: 'ArrowDown',
+    reported: [{ movedKey: 'section:Majors', targetKey: 'section:Minors', edge: 'after' }],
+  },
+  {
+    name: 'Alt+ArrowUp on a section reports the section above it',
+    entries: [sectionRow('Majors'), symbolRow('EURUSD'), sectionRow('Minors')],
+    pressedIn: 'Minors',
+    key: 'ArrowUp',
+    reported: [{ movedKey: 'section:Minors', targetKey: 'section:Majors', edge: 'before' }],
+  },
+  {
+    name: 'Alt+ArrowUp on the first row reports nothing',
+    entries: [sectionRow('Majors'), symbolRow('EURUSD'), sectionRow('Minors')],
+    pressedIn: 'Majors',
+    key: 'ArrowUp',
+    reported: [],
+  },
+  {
+    name: 'Alt+ArrowDown on the last row reports nothing',
+    entries: [sectionRow('Majors'), symbolRow('EURUSD'), sectionRow('Minors')],
+    pressedIn: 'Minors',
+    key: 'ArrowDown',
+    reported: [],
+  },
+];
+
+for (const moveCase of MOVE_KEY_CASES) {
+  test(moveCase.name, () => {
+    const log = renderRows(moveCase.entries);
+
+    moveRowByKey(moveCase.pressedIn, moveCase.key);
+
+    expect(log.moved).toEqual(moveCase.reported);
+  });
+}
+
+test('plain arrows walk the focus over the visible rows and skip the symbols of a folded section', () => {
+  renderRows([sectionRow('Majors'), symbolRow('EURUSD'), sectionRow('Minors', true), symbolRow('GBPUSD')]);
+
+  pressArrowIn('Majors', 'ArrowDown');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'EURUSD' }));
+
+  pressArrowIn('EURUSD', 'ArrowDown');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Minors' }));
+
+  pressArrowIn('Minors', 'ArrowDown');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Minors' }));
+
+  pressArrowIn('Minors', 'ArrowUp');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'EURUSD' }));
+
+  pressArrowIn('EURUSD', 'ArrowUp');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Majors' }));
+});
+
+test('a keyboard move hands the focus back to the row it moved once the host renders the new rows', () => {
+  const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD'), sectionRow('Minors')]);
+  screen.getByRole('button', { name: 'EURUSD' }).focus();
+
+  moveRowByKey('Majors', 'ArrowDown');
+
+  expect(log.moved).toEqual([{ movedKey: 'section:Majors', targetKey: 'section:Minors', edge: 'after' }]);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Majors' }));
+});
+
+test('a rename hands the focus to the renamed section once its row mounts anew', () => {
+  const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD')]);
+
+  renameSection('Majors', 'Minors');
+
+  expect(log.renamed).toEqual([{ title: 'Majors', nextTitle: 'Minors' }]);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Minors' }));
+});
+
+test('a refused change takes no focus and leaves none for the next render', () => {
+  const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD'), sectionRow('Minors')], {
+    refuseChanges: true,
+  });
+
+  moveRowByKey('Majors', 'ArrowDown');
+  const euroButton = screen.getByRole('button', { name: 'EURUSD' });
+  euroButton.focus();
+  fireEvent.click(screen.getByRole('button', { name: 'Minors' }));
+
+  expect(log.moved).toEqual([{ movedKey: 'section:Majors', targetKey: 'section:Minors', edge: 'after' }]);
+  expect(document.activeElement).toBe(euroButton);
+});
+
+test('a drag of a symbol reports the landing and the drop line stands on the edge of the hovered row', () => {
+  const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD'), symbolRow('GBPUSD')]);
+  const rows = mountedRows();
+  bandRows(rows);
+
+  dragOn(rows[1], 'dragstart', pointerAt(1, ABOVE_MIDDLE));
+  dragOn(rows[2], 'dragover', pointerAt(2, BELOW_MIDDLE));
+
+  expect(rows[1].getAttribute('data-dragging')).toBe('true');
+  expect(rows[2].getAttribute('data-drop-edge')).toBe('after');
+
+  dragOn(rows[2], 'drop', pointerAt(2, BELOW_MIDDLE));
+
+  expect(log.moved).toEqual([{ movedKey: 'symbol:EURUSD', targetKey: 'symbol:GBPUSD', edge: 'after' }]);
+});
+
+test('a drag of a section reports the landing and the drop line stands at the edge of the section', () => {
+  const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD'), sectionRow('Minors'), symbolRow('GBPUSD')]);
+  const rows = mountedRows();
+  bandRows(rows);
+
+  startDrag(rows, 0, ABOVE_MIDDLE);
+  dragOverRow(rows, 2, ABOVE_MIDDLE);
+
+  // A section takes every row it heads along, so its drop line stands below the last row of the hovered one.
+  expect(rows[2].getAttribute('data-drop-edge')).toBeNull();
+  expect(rows[3].getAttribute('data-drop-edge')).toBe('after');
+
+  dropOnRow(rows, 2, ABOVE_MIDDLE);
+
+  expect(log.moved).toEqual([{ movedKey: 'section:Majors', targetKey: 'symbol:GBPUSD', edge: 'after' }]);
 });
 
 /** Renders a list that holds no rows over one connection state and hands back the calls its add button made. */
@@ -299,6 +620,8 @@ function renderEmptyList(connected: boolean): string[] {
       onOpenSymbol={(symbol) => calls.push(`open:${symbol}`)}
       onRemoveSymbol={(symbol) => calls.push(`remove:${symbol}`)}
       onAddSymbol={() => calls.push('add')}
+      sectionActions={NO_SECTION_ACTIONS}
+      onMoveEntry={() => undefined}
     />,
   );
   return calls;

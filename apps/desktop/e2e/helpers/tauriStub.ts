@@ -2150,20 +2150,27 @@ export async function installTauriStub(
       return firstUnusedNumberedId('watchlist', new Set(saved.map((list) => list.watchlistId)));
     }
 
-    /** The rows a command carries, refusing a symbol the rows list twice, as the backend saves them. */
+    /** The rows a command carries, refusing a symbol or section title listed twice, as the backend saves them. */
     function watchlistRowsOf(raw: unknown): StubWatchlistEntry[] {
       const rows = Array.isArray(raw) ? (raw as StubWatchlistEntry[]) : [];
       const symbols = new Set<string>();
+      const titles = new Set<string>();
       for (const row of rows) {
-        if (row.kind !== 'symbol') {
-          continue;
+        if (row.kind === 'symbol') {
+          refuseTwice(symbols, row.symbol, 'is already in this watchlist');
+        } else {
+          refuseTwice(titles, row.title.trim(), 'is already a section of this watchlist');
         }
-        if (symbols.has(row.symbol)) {
-          throw new Error(`${row.symbol} is already in this watchlist`);
-        }
-        symbols.add(row.symbol);
       }
       return rows;
+    }
+
+    /** Refuses `label` when `labels` holds it already, with the words the backend refuses it in. */
+    function refuseTwice(labels: Set<string>, label: string, sentence: string): void {
+      if (labels.has(label)) {
+        throw new Error(`${label} ${sentence}`);
+      }
+      labels.add(label);
     }
 
     /** Appends a list of the name and rows the command carries, making it the only active one. */
