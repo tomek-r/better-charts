@@ -430,8 +430,12 @@ Not implemented: break even.
 
 ## Interface decisions
 
-- Chart-first workspace; Panel opens the ticket/portfolio drawer (overlay at
-  ≤900 px). No separate execution-status panel or Commands list. Errors use
+- Chart-first workspace: the right-hand strip opens two drawers that stay open
+  together, each in its own place and at its own width — the trade panel keeps the
+  strip, the object tree stands in the companion place left of it. From 1216 px up the
+  chart shrinks for both; at 901-1215 px the companion overlays the chart and only the
+  trade panel reserves its width; at 900 px and under both overlay the chart, the
+  companion on top. No separate execution-status panel or Commands list. Errors use
   dismissible bottom-right notifications with bright text, red borders and an error
   icon; messages start with a capital letter. Failed OrderCheck shows one broker
   rejection notice, without a separate last-error-code notice. Negative free margin preserves charts.

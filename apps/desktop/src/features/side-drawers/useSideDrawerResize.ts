@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { capturePointerDrag } from '../../shared/ui/pointerDrag/capturePointerDrag';
 import { useSideDrawerActions, type SideDrawerId } from './SideDrawerProvider';
-import { closesSideDrawer, clampSideDrawerWidth, SIDE_DRAWER_KEYBOARD_STEP_PX } from './sideDrawerWidth';
-import { setPreferredSideDrawerWidth, storePreferredSideDrawerWidth, useSideDrawerWidth } from './sideDrawerWidthStore';
+import { SIDE_DRAWERS } from './sideDrawerCatalog';
+import {
+  closesSideDrawer,
+  clampSideDrawerWidth,
+  sideDrawerMaxWidth,
+  SIDE_DRAWER_KEYBOARD_STEP_PX,
+} from './sideDrawerWidth';
+import {
+  setPreferredSideDrawerWidth,
+  storePreferredSideDrawerWidth,
+  useSideDrawerSpace,
+  useSideDrawerWidth,
+} from './sideDrawerWidthStore';
 
 /** The primary pointer button: a drag is never a right or middle click. */
 const PRIMARY_BUTTON = 0;
@@ -11,7 +22,7 @@ const PRIMARY_BUTTON = 0;
 const RESIZING_CLASS = 'side-drawer-resizing';
 
 /**
- * The drag in progress: where it pressed, the width the drawer had then, and the latest width the
+ * The drag in progress: where it pressed, the width the panel had then, and the latest width the
  * pointer asked for. That width stays unclamped, so a release below the close threshold still
  * closes the drawer the clamp would have pinned to the minimum.
  */
@@ -21,8 +32,12 @@ interface DrawerDrag {
   draggedWidth: number;
 }
 
-/** What the handle spreads: the press that starts a drag and the arrow keys that step the width. */
+/** What the handle spreads: the panel's width range, the press that starts a drag and the keys that step it. */
 export interface SideDrawerResizeHandlers {
+  /** The width the panel is drawn at now. */
+  readonly width: number;
+  /** Widest the panel may grow beside this window and the panel of the other place. */
+  readonly maxWidth: number;
   readonly onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 }
@@ -39,14 +54,16 @@ function keyboardStep(key: string): number | null {
 }
 
 /**
- * Resizes the shared drawer width from `drawer`'s edge: a pointer drag that follows
- * the handle, or an arrow-key step. A drag stores its width once it ends, a keystroke
- * stores it at once, so a reload always finds the last chosen width. Releasing a drag
- * that would leave the drawer narrower than the close threshold closes `drawer`, which
- * then reopens at the minimum width; a cancelled drag and the keyboard never close it.
+ * Resizes `drawer`'s own place from its edge: a pointer drag that follows the handle, or an
+ * arrow-key step. A drag stores its width once it ends, a keystroke stores it at once, so a reload
+ * always finds the last chosen width. Releasing a drag that would leave the panel narrower than the
+ * close threshold closes `drawer`, which then reopens at the minimum width; a cancelled drag and the
+ * keyboard never close it.
  */
 export function useSideDrawerResize(drawer: SideDrawerId): SideDrawerResizeHandlers {
-  const width = useSideDrawerWidth();
+  const { place } = SIDE_DRAWERS[drawer];
+  const width = useSideDrawerWidth(place);
+  const space = useSideDrawerSpace(place);
   const { toggleDrawer } = useSideDrawerActions();
   const drag = useRef<DrawerDrag | null>(null);
   // Aborts the pointer listeners of the drag in progress, so a finished or abandoned drag leaves none behind.
@@ -63,8 +80,8 @@ export function useSideDrawerResize(drawer: SideDrawerId): SideDrawerResizeHandl
   /** Ends the drag's handling and saves the width it reached: the last step of every drag. */
   const settleDrag = useCallback(() => {
     releaseDrag();
-    storePreferredSideDrawerWidth();
-  }, [releaseDrag]);
+    storePreferredSideDrawerWidth(place);
+  }, [place, releaseDrag]);
 
   /** A release settles the drag, then closes the drawer when the drag would have left it too narrow. */
   const finishResize = useCallback(() => {
@@ -75,16 +92,19 @@ export function useSideDrawerResize(drawer: SideDrawerId): SideDrawerResizeHandl
     }
   }, [drawer, settleDrag, toggleDrawer]);
 
-  const followPointer = useCallback((event: PointerEvent) => {
-    const current = drag.current;
-    if (current === null) {
-      return;
-    }
-    // The drawer is anchored on the right, so a pointer moving left widens it.
-    const draggedWidth = current.startWidth + current.startX - event.clientX;
-    current.draggedWidth = draggedWidth;
-    setPreferredSideDrawerWidth(clampSideDrawerWidth(draggedWidth, window.innerWidth));
-  }, []);
+  const followPointer = useCallback(
+    (event: PointerEvent) => {
+      const current = drag.current;
+      if (current === null) {
+        return;
+      }
+      // The drawer is anchored on the right, so a pointer moving left widens it.
+      const draggedWidth = current.startWidth + current.startX - event.clientX;
+      current.draggedWidth = draggedWidth;
+      setPreferredSideDrawerWidth(place, clampSideDrawerWidth(draggedWidth, space));
+    },
+    [place, space],
+  );
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     // Only the primary button drags, and a drag already in progress owns the width until it ends.
@@ -111,12 +131,12 @@ export function useSideDrawerResize(drawer: SideDrawerId): SideDrawerResizeHandl
       return;
     }
     event.preventDefault();
-    setPreferredSideDrawerWidth(clampSideDrawerWidth(width + step, window.innerWidth));
-    storePreferredSideDrawerWidth();
+    setPreferredSideDrawerWidth(place, clampSideDrawerWidth(width + step, space));
+    storePreferredSideDrawerWidth(place);
   };
 
   // A drawer can close with its handle held down, so no listener may outlive the drag's element.
   useEffect(() => releaseDrag, [releaseDrag]);
 
-  return { onPointerDown, onKeyDown };
+  return { width, maxWidth: sideDrawerMaxWidth(space), onPointerDown, onKeyDown };
 }

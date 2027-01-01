@@ -1,24 +1,12 @@
-import type { ReactElement } from 'react';
 import { useSavedBarsShown } from '../bridge/bridgeSelectors';
 import { useChartDrawn } from '../chart/useChartDrawn';
-import { useSideDrawerActions, useSideDrawerOpen, type SideDrawerId } from './SideDrawerProvider';
-import { ObjectTreeIcon, TradePanelIcon } from './sideDrawerIcons';
+import { useSideDrawerActions, useSideDrawerOpen } from './SideDrawerProvider';
+import { SIDE_DRAWER_ORDER, SIDE_DRAWERS, type SideDrawerId } from './sideDrawerCatalog';
 import { useAppliedSideDrawerWidth } from './sideDrawerWidthStore';
 
-interface SideDrawerButtonSpec {
-  drawer: SideDrawerId;
-  label: string;
-  Icon: () => ReactElement;
-}
-
-/** The strip's buttons, in display order: one per drawer. */
-const SIDE_DRAWER_BUTTONS: readonly SideDrawerButtonSpec[] = [
-  { drawer: 'tradePanel', label: 'Trade panel', Icon: TradePanelIcon },
-  { drawer: 'objectTree', label: 'Object tree', Icon: ObjectTreeIcon },
-];
-
-/** One strip button, pressed while its drawer is the open one. */
-function SideDrawerStripButton({ drawer, label, Icon }: SideDrawerButtonSpec) {
+/** One strip button, pressed while the drawer it names stands open in its own place. */
+function SideDrawerStripButton({ drawer }: { readonly drawer: SideDrawerId }) {
+  const { label, Icon } = SIDE_DRAWERS[drawer];
   const open = useSideDrawerOpen(drawer);
   const { toggleDrawer } = useSideDrawerActions();
   return (
@@ -37,7 +25,7 @@ function SideDrawerStripButton({ drawer, label, Icon }: SideDrawerButtonSpec) {
 
 /**
  * Right-edge icon strip mirroring the tool rail: it sits below the topbar and
- * opens one side drawer at a time. Hidden while no chart is drawn yet, so it
+ * toggles the drawer of each place. Hidden while no chart is drawn yet, so it
  * cannot open drawers over a workspace that is still loading.
  */
 export function SideDrawerStrip() {
@@ -45,16 +33,17 @@ export function SideDrawerStrip() {
   const savedBarsShown = useSavedBarsShown();
   const stripWaiting = !chartDrawn && !savedBarsShown;
   const stripInert = !chartDrawn && savedBarsShown;
-  // The applied width lives on the document root, so it needs exactly one writer: this strip is mounted once.
-  useAppliedSideDrawerWidth();
+  // Each place's applied width lives on the document root, so this once-mounted strip is its one writer.
+  useAppliedSideDrawerWidth('trade');
+  useAppliedSideDrawerWidth('companion');
   return (
     <nav
       className={`side-drawer-strip${stripWaiting ? ' side-drawer-strip-waiting' : ''}`}
       aria-label="Side panels"
       inert={stripInert}
     >
-      {SIDE_DRAWER_BUTTONS.map(({ drawer, label, Icon }) => (
-        <SideDrawerStripButton key={drawer} drawer={drawer} label={label} Icon={Icon} />
+      {SIDE_DRAWER_ORDER.map((drawer) => (
+        <SideDrawerStripButton key={drawer} drawer={drawer} />
       ))}
     </nav>
   );
