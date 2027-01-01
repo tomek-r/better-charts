@@ -278,6 +278,15 @@ test('a connected account reopens its saved window on its saved bars', async () 
   expect(rig.host.calls.map((call) => call.command)).toEqual(['load_cached_bars', 'search_symbols']);
 });
 
+test('a saved window of the symbol already quoted keeps that quote', async () => {
+  const rig = createSavedWindowRig();
+  const quote = quoteOf('EURUSD', '1.08450', '1.08460');
+  rig.session.setQuote(quote);
+  await restoreListingSavedSymbol(rig);
+  expect(rig.asks).toEqual([{ symbol: 'EURUSD', timeframe: 'M15', bars: PANE_BARS }]);
+  expect(rig.session.stores.quote.getState().quote).toBe(quote);
+});
+
 test('a saved tick-built window is asked through the MT5 timeframe shown last', async () => {
   const rig = createRig({ saved: { [SAVED_ACCOUNT_KEY]: TICK_WINDOW }, supportedTimeframes: [] });
   rig.session.mt5TimeframeRef.current = 'H1';

@@ -10,6 +10,8 @@ import { createChartWorkspace, type ChartWorkspace } from '../src/features/chart
 import type {
   BrokerSymbol,
   Candle,
+  ChartTickBar,
+  ChartTickBarsEvent,
   HistoryPage,
   LiveProfileResult,
   ProfileCancelled,
@@ -39,6 +41,11 @@ function candleOf(timeMs: number, prices: readonly [string, string, string, stri
 const NATIVE_PAGE_CANDLES: Candle[] = [
   candleOf(FIRST_ANCHOR_MS, ['1.10', '1.12', '1.09', '1.11']),
   candleOf(FIRST_ANCHOR_MS + 15 * MINUTE_MS, ['1.11', '1.13', '1.10', '1.12']),
+];
+
+/** The one bar a tick read opens with, its prices as the wire's decimal strings. */
+const OPENING_BARS: ChartTickBar[] = [
+  { timeMs: DAY_MS, open: '1.10', high: '1.12', low: '1.09', close: '1.11', tickVolume: 10 },
 ];
 
 /** Five valid M1 base candles: three open the first 7-minute block, two open the next. */
@@ -263,6 +270,30 @@ function createHistoryRig(symbol: string, timeframe: string): Rig {
   return rig;
 }
 
+/** Opens a tick read of EURUSD over the saved bars a restored chart still shows, with no chart on screen. */
+function openOverSavedBars(rig: Rig): void {
+  rig.workspace.chart.current = null;
+  rig.session.setSavedBarsShown(true);
+  rig.session.targetSymbol.current = 'EURUSD';
+  rig.session.requestedTickIntervalRef.current = 'T10';
+  rig.runtime.onMarketSnapshot({
+    payload: { symbol: 'EURUSD', timeframe: 'M1', complete: true, candles: NATIVE_PAGE_CANDLES },
+  });
+}
+
+/** Hands the runtime the EURUSD quotes of `instantsMs`, in that order. */
+function hearQuotes(rig: Rig, ...instantsMs: number[]): void {
+  for (const timeMs of instantsMs) {
+    rig.runtime.onQuoteUpdate({ payload: quoteOf(timeMs) });
+  }
+}
+
+/** Delivers the opening draw `bars` of the EURUSD T10 tick read in flight. */
+function drawOpening(rig: Rig, bars: ChartTickBar[]): void {
+  const opening: ChartTickBarsEvent = { symbol: 'EURUSD', interval: 'T10', phase: 'opening', bars, more: false };
+  rig.bridge.deliver('chart-tick-bars', opening);
+}
+
 /** Lets the tick port's awaited listener registration and the command it then sends settle. */
 async function flushMicrotasks(): Promise<void> {
   await Promise.resolve();
@@ -413,4 +444,47 @@ test('a tick read asks the host from the newest quoted instant', async () => {
     paneBars: PANE_BARS,
     newestMs: NEWEST_QUOTE_MS,
   });
+});
+
+test('the newest quote heard while a tick read opens over saved bars lands once its bars are drawn', () => {
+  const rig = createRig();
+  openOverSavedBars(rig);
+  hearQuotes(rig, FIRST_QUOTE_MS, NEWEST_QUOTE_MS);
+  expect(rig.session.stores.quote.getState().quote).toBeUndefined();
+
+  drawOpening(rig, OPENING_BARS);
+
+  expect(rig.session.stores.quote.getState().quote).toEqual(quoteOf(NEWEST_QUOTE_MS));
+});
+
+test('a quote of another symbol heard while a tick read opens never lands', () => {
+  const rig = createRig();
+  openOverSavedBars(rig);
+  rig.runtime.onQuoteUpdate({ payload: { ...quoteOf(FIRST_QUOTE_MS), symbol: 'GBPUSD' } });
+
+  drawOpening(rig, OPENING_BARS);
+
+  expect(rig.session.stores.quote.getState().quote).toBeUndefined();
+});
+
+test('a tick read that finds no tick drops the quote it heard', () => {
+  const rig = createRig();
+  openOverSavedBars(rig);
+  hearQuotes(rig, FIRST_QUOTE_MS);
+
+  drawOpening(rig, []);
+
+  expect(rig.session.stores.quote.getState().quote).toBeUndefined();
+});
+
+test('a quote heard by a read the session reset never lands on the next read', () => {
+  const rig = createRig();
+  openOverSavedBars(rig);
+  hearQuotes(rig, FIRST_QUOTE_MS);
+  rig.runtime.resetTickBars();
+  openOverSavedBars(rig);
+
+  drawOpening(rig, OPENING_BARS);
+
+  expect(rig.session.stores.quote.getState().quote).toBeUndefined();
 });

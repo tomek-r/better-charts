@@ -21,7 +21,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   so a thinly traded symbol that receives no quotes for 30 minutes during an
   open session will also display `Market closed (no recent quotes)` until its
   next quote; the order submission gate is unchanged and reads `market_session`
-  alone.
+  alone. A quote that arrives while a restored tick-built chart still shows its
+  saved bars is kept and applied once its own bars are drawn.
 - Closing a single chart from a multi-chart layout: when a tab shows two or more
   panes, each pane renders a top-right `×` close button and the chart context
   menu offers `Close chart`. Closing one chart moves it into a closed archive

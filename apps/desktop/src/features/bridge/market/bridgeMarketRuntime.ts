@@ -166,6 +166,9 @@ export function createBridgeMarketRuntime(
   const pendingCandles = new Map<number, Candle>();
   let candleFrame: number | undefined;
   const pageState = emptyPageState();
+  /** The newest quote of the symbol a tick read is opening, heard before its bars put that symbol on screen. */
+  let openingQuote: QuoteSnapshot | undefined;
+
   /** The newest instant the bridge reported for the feed: the chart symbol's quote, or the session's clock. */
   const brokerNowMs = () =>
     newestKnownInstantMs([
@@ -184,6 +187,7 @@ export function createBridgeMarketRuntime(
     // A restored tick interval of the symbol on screen has no window of its own to settle its pick: the
     // read's opening draw is what ends the loading screen, once its bars stand in place of the stale ones.
     onOpeningSettled: () => {
+      publishOpeningQuote();
       if (targetSymbol.current !== undefined) {
         return;
       }
@@ -645,6 +649,10 @@ export function createBridgeMarketRuntime(
   const onQuoteUpdate = (event: PayloadEvent<QuoteSnapshot>) => {
     if (!run.disposed) {
       const nextQuote = normalizeQuote(event.payload);
+      if (nextQuote.symbol !== currentSymbolRef.current && tickBars.isOpening(nextQuote.symbol)) {
+        openingQuote = nextQuote;
+        return;
+      }
       if (currentSymbolRef.current && nextQuote.symbol === currentSymbolRef.current) {
         // The newest tick instant is noted before the frame gate, so a read started this frame does not
         // look past a tick that already arrived; React consumers take the newest quote at most once a frame.
@@ -670,6 +678,18 @@ export function createBridgeMarketRuntime(
           pendingQuote = nextQuote;
         }
       }
+    }
+  };
+
+  /**
+   * Hands the chart the quote heard while its tick read opened: the EA sends a quote only when the tick changes, so
+   * in a closed market no later one would replace it. A read that settled without drawing its symbol drops it.
+   */
+  const publishOpeningQuote = () => {
+    const quote = openingQuote;
+    openingQuote = undefined;
+    if (quote !== undefined) {
+      onQuoteUpdate({ payload: quote });
     }
   };
 

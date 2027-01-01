@@ -159,7 +159,8 @@ export function createSavedWindowRestore(
     setSymbolLoading(true);
     setTickPickPending(tickInterval);
     setInstrument(undefined);
-    setQuote(undefined);
+    // The EA never repeats a quote it already sent, so the saved symbol's own quote stays.
+    setQuote((shown) => (shown?.symbol === saved.symbol ? shown : undefined));
     return requestWindow(adapter, saved);
   };
 
