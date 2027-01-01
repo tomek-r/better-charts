@@ -43,32 +43,17 @@
   background: var(--color-accent-fill);
 }
 
+/* The row's name layout and focus ring are the shared side list row's in shared/styles/side-list-row.css; the
+   tree's colour, 13px and cursor are its own. */
 .object-tree-row-name {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  height: 100%;
-  padding: 0;
-  border: 1px solid transparent;
   color: var(--color-text-secondary);
-  background: transparent;
-  font-family: inherit;
   font-size: 13px;
-  text-align: left;
   cursor: inherit;
 }
 
 /* A hidden drawing reads as a ghost row: still listed and still clickable, visibly switched off. */
 .object-tree-row[data-hidden] .object-tree-row-name {
   opacity: 0.5;
-}
-
-.object-tree-row-name:focus-visible,
-.object-tree-row-action:focus-visible {
-  outline: none;
-  border-color: var(--color-accent);
 }
 
 .object-tree-row-icon {
@@ -119,31 +104,20 @@
   gap: 2px;
 }
 
-/* The action's quiet look is the shared icon button's in shared/styles/quiet-icon-button.css; its size, its
-   fill and the reveal the row drives are its own. */
+/* The action's quiet look is the shared icon button's in shared/styles/quiet-icon-button.css, and the row's
+   reveal and the action's hover look are the shared side list row's in shared/styles/side-list-row.css; its
+   size, its fill and its transition are its own. */
 .object-tree-row-action {
   display: grid;
   place-items: center;
   width: 28px;
   height: 28px;
   background: transparent;
-  /* Out of sight, still focusable, until the row is hovered or holds focus. */
   opacity: 0;
   transition:
     opacity 120ms ease-out,
     background-color 120ms ease-out,
     border-color 120ms ease-out;
-}
-
-.object-tree-row:hover .object-tree-row-action,
-.object-tree-row:focus-within .object-tree-row-action {
-  opacity: 1;
-}
-
-.object-tree-row-action:hover {
-  border-color: var(--color-border);
-  color: var(--color-text-secondary);
-  background: var(--color-raised);
 }
 
 /* A locked or hidden drawing keeps its toggle in sight, so the row states it without a hover. */

@@ -80,3 +80,15 @@ export async function windowListenerCount(cdp: CDPSession, eventType: string): P
     await cdp.send('Runtime.releaseObjectGroup', { objectGroup: WINDOW_OBJECT_GROUP });
   }
 }
+
+/** The live listener count of every event in `eventTypes` the window itself holds. */
+export async function windowListenerCounts(
+  cdp: CDPSession,
+  eventTypes: readonly string[],
+): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const eventType of eventTypes) {
+    counts[eventType] = await windowListenerCount(cdp, eventType);
+  }
+  return counts;
+}

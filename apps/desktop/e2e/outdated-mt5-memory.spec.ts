@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-import { detachedElementCount, openDomProbe, windowListenerCount } from './helpers/detachedElements';
+import { detachedElementCount, openDomProbe, windowListenerCounts } from './helpers/detachedElements';
 import {
   OUTDATED_HISTORY_READER_MESSAGE,
   OUTDATED_HISTORY_READER_STATUS,
@@ -57,15 +57,6 @@ async function runCycles(page: Page, cycles: number): Promise<void> {
   }
 }
 
-/** The live listener count of every window event the lock listens to. */
-async function windowListenerCounts(cdp: CDPSession): Promise<Record<string, number>> {
-  const counts: Record<string, number> = {};
-  for (const eventType of WINDOW_EVENTS) {
-    counts[eventType] = await windowListenerCount(cdp, eventType);
-  }
-  return counts;
-}
-
 /** What the cycles may leak, so a failing poll names the leak that stayed behind. */
 interface LeakSnapshot {
   readonly listeners: Record<string, number>;
@@ -76,7 +67,7 @@ interface LeakSnapshot {
 async function leakSnapshot(cdp: CDPSession, detachedBackdropsAtBaseline: number): Promise<LeakSnapshot> {
   const detachedBackdrops = await detachedElementCount(cdp, BACKDROP_PROTOTYPE, GUIDE_BACKDROP_SELECTOR);
   return {
-    listeners: await windowListenerCounts(cdp),
+    listeners: await windowListenerCounts(cdp, WINDOW_EVENTS),
     leakedBackdrops: Math.max(0, detachedBackdrops - detachedBackdropsAtBaseline),
   };
 }
@@ -87,7 +78,7 @@ test('locking and unlocking the window for an outdated MT5 component leaks nothi
   const errors = await gotoWithStub(page);
   await waitForLiveChart(page);
   const cdp = await openDomProbe(page);
-  const listenersBefore = await windowListenerCounts(cdp);
+  const listenersBefore = await windowListenerCounts(cdp, WINDOW_EVENTS);
 
   await runCycles(page, CYCLES_BEFORE_BASELINE);
   const detachedBackdropsAtBaseline = await detachedElementCount(cdp, BACKDROP_PROTOTYPE, GUIDE_BACKDROP_SELECTOR);

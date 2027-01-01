@@ -31,3 +31,20 @@ export function LayersIcon({ className }: { className: string }) {
 export function ObjectTreeIcon() {
   return <LayersIcon className={STRIP_ICON_CLASS} />;
 }
+
+/** The heights each watchlist row is drawn at: three short rows, evenly spaced in the 24px frame. */
+const WATCHLIST_ROW_HEIGHTS = [7, 12, 17];
+
+/** The Watchlist drawer's glyph: three short rows, each a dot at the left and a line beside it. */
+export function WatchlistIcon() {
+  return (
+    <OutlineIcon className={STRIP_ICON_CLASS}>
+      {WATCHLIST_ROW_HEIGHTS.map((height) => (
+        <g key={height}>
+          <circle cx="6" cy={height} r="0.9" />
+          <line x1="10" y1={height} x2="18" y2={height} />
+        </g>
+      ))}
+    </OutlineIcon>
+  );
+}

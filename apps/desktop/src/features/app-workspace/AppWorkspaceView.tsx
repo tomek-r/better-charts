@@ -41,6 +41,7 @@ import { SetupCompleteScreen } from '../settings/setup/SetupCompleteScreen';
 import { ChartTabBar } from '../chart-tabs/ChartTabBar';
 import { SymbolSearchProvider } from '../symbol-search/SymbolSearchProvider';
 import { SymbolSearchView } from '../symbol-search/SymbolSearchView';
+import { WatchlistPanel } from '../watchlist/WatchlistPanel';
 
 /** The header, its notifications and the settings and setup surfaces, all inside the app's settings scope. */
 function AppHeaderFeature() {
@@ -116,6 +117,16 @@ function ObjectTreeDrawer() {
   );
 }
 
+/** The watchlist drawer; the panel mounts only while it is open. */
+function WatchlistDrawer() {
+  const open = useSideDrawerOpen('watchlist');
+  return (
+    <SideDrawer drawer="watchlist" className="watchlist-drawer" label="Watchlist">
+      {open && <WatchlistPanel />}
+    </SideDrawer>
+  );
+}
+
 function OrderTicketPanel() {
   const panelOpen = useSideDrawerOpen('tradePanel');
   const [hasOpened, setHasOpened] = useState(panelOpen);
@@ -167,29 +178,30 @@ export function AppWorkspaceView() {
                 <ChartTabBar />
                 <AppHeaderFeature />
                 <SymbolSearchView />
+                <DrawingToolsView />
+                <SideDrawerStrip />
+                <ExecutionProvider>
+                  <main className="dashboard">
+                    {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
+                    <DrawingSettingsProvider>
+                      <IndicatorSettingsProvider>
+                        <IndicatorActionsMenuProvider>
+                          <ChartWorkspaceView />
+                          <WatchlistDrawer />
+                          <ObjectTreeDrawer />
+                        </IndicatorActionsMenuProvider>
+                      </IndicatorSettingsProvider>
+                    </DrawingSettingsProvider>
+                    <OrderTicketProvider>
+                      <OrderTicketPanel />
+                      <OpenChartLifecycles />
+                      <AppLifecycle />
+                      <AccountSwitchGuard />
+                      <SymbolChangeTicketReset />
+                    </OrderTicketProvider>
+                  </main>
+                </ExecutionProvider>
               </SymbolSearchProvider>
-              <DrawingToolsView />
-              <SideDrawerStrip />
-              <ExecutionProvider>
-                <main className="dashboard">
-                  {/* One settings dialog each for the chart's drawings and its indicators, shared the same way. */}
-                  <DrawingSettingsProvider>
-                    <IndicatorSettingsProvider>
-                      <IndicatorActionsMenuProvider>
-                        <ChartWorkspaceView />
-                        <ObjectTreeDrawer />
-                      </IndicatorActionsMenuProvider>
-                    </IndicatorSettingsProvider>
-                  </DrawingSettingsProvider>
-                  <OrderTicketProvider>
-                    <OrderTicketPanel />
-                    <OpenChartLifecycles />
-                    <AppLifecycle />
-                    <AccountSwitchGuard />
-                    <SymbolChangeTicketReset />
-                  </OrderTicketProvider>
-                </main>
-              </ExecutionProvider>
             </AppSettingsScope>
             <OpenChartSettingsEffects />
           </ActiveChartScope>

@@ -432,7 +432,8 @@ Not implemented: break even.
 
 - Chart-first workspace: the right-hand strip opens two drawers that stay open
   together, each in its own place and at its own width — the trade panel keeps the
-  strip, the object tree stands in the companion place left of it. From 1216 px up the
+  strip, the companion place left of it holds the watchlist or the object tree, one at a
+  time. From 1216 px up the
   chart shrinks for both; at 901-1215 px the companion overlays the chart and only the
   trade panel reserves its width; at 900 px and under both overlay the chart, the
   companion on top. No separate execution-status panel or Commands list. Errors use
@@ -739,6 +740,26 @@ Known gaps:
 - Generated ticks took about 8 bytes each.
 - A size limit file that cannot be read counts as no limit, with a warning in the log.
 - The time saved on a real terminal is not measured, and history reader 1.008 is not compiled in this environment.
+
+## Watchlists
+
+The strip's Watchlist button opens the lists of the trading account the session shows. Every list belongs to one
+account, keyed by login and broker server, and is stored in the app database, so it survives a restart. While MT5 is
+not connected the lists of the account shown last stay readable. Another account shows its own lists, and a new
+account starts with one empty list named Watchlist.
+
+The button with the list's name opens a menu that names the account, switches between its lists, and creates, renames,
+copies, clears and deletes them. Clear and Delete ask first, and the last list cannot be deleted. Add symbol opens the
+symbol search and adds the pick to the shown list, without changing the chart; a list holds a symbol once. If the
+account changes while the search is open, the pick is not added and a notice says so. A click on a row opens its symbol
+on the active chart, whose symbol is highlighted, and the row's × or Delete or Backspace removes it. Without a
+connection Add symbol is disabled and a row opens nothing.
+
+Not there yet (steps in `docs/specs/watchlists.md`):
+
+- Rows show no price, change or market state: the EA sends prices only for symbols with an open chart.
+- The menu names the account by login and server. The EA does not send the account's name.
+- The panel cannot be moved to the left side, and rows cannot be reordered, sorted or grouped in sections.
 
 ## Chart settings
 
@@ -1212,11 +1233,11 @@ they are made (after a short pause) and are saved only on OK; every other way ou
 dialog opened with. A hidden drawing keeps its stored `visible` flag and is neither
 painted nor hit; the toolbar's Hide/Show button sets that flag.
 
-A strip down the chart's right edge holds the Trade panel and Object tree buttons, and the far
-right of the chart header holds a Settings button that opens the chart's settings dialog: one
-drawer is open at a time, and the chart shrinks beside the open drawer instead of sitting
-under it. Dragging the open drawer's left edge (or its focused edge with the Left/Right arrow
-keys) resizes it; the width is shared by every drawer, stays between its 340px default (the drawer
+A strip down the chart's right edge holds the Trade panel, Watchlist and Object tree buttons, and the far
+right of the chart header holds a Settings button that opens the chart's settings dialog. The watchlist and
+the object tree close each other, either of them stands open beside the trade panel, and the chart shrinks
+beside an open drawer instead of sitting under it. Dragging the open drawer's left edge (or its focused edge with the Left/Right arrow
+keys) resizes it; the two places each keep a width of their own, which stays between its 340px default (the drawer
 never narrows below it) and 480px, narrowed further where needed to leave the chart 400px (or to
 88% of a window 900px or narrower, where the drawer overlays the chart), and is remembered across
 restarts; releasing a drag that would leave it narrower than 50px closes the drawer, which

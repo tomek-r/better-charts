@@ -87,12 +87,13 @@ Needs a new EA version, so the setup guide asks for the update as usual.
 
 1. [x] `watchlist-store`: migration, store, commands. Check: Rust tests, including account separation and migration
    of an existing file.
-2. [ ] `watchlist-panel`: the two places, the panel, list menu, rows without prices, adding, removing, opening a
+2. [x] `watchlist-panel`: the two places, the panel, list menu, rows without prices, adding, removing, opening a
    symbol. Check: unit and E2E tests, account switch, leak test.
 3. [ ] `watchlist-docking`: moving the panel left and right by its header or the menu, its own width. Check: unit and
    E2E tests in wide and narrow windows.
 4. [ ] `watchlist-order`: sections, drag and keyboard reordering, sorting, columns. Check: unit and E2E tests.
-5. [ ] `watch-quotes`: protocol, Rust, EA, mock, docs. Check: full Rust gate, mock self-test, MetaEditor compile.
+5. [ ] `watch-quotes`: protocol, Rust, EA, mock, docs, and the account name, which the EA does not send yet, for the
+   list menu. Check: full Rust gate, mock self-test, MetaEditor compile.
 6. [ ] `watchlist-prices`: previous close, change, market dot in the rows. Check: unit and E2E tests, then a demo
    account.
 

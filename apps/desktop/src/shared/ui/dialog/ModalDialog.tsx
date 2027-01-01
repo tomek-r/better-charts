@@ -54,6 +54,15 @@ export function ModalDialogCloseButton({
   );
 }
 
+/** The footer's Cancel: the secondary button that dismisses a dialog without acting on it. */
+export function ModalDialogCancelButton({ onClick }: { readonly onClick: () => void }) {
+  return (
+    <ModalDialogButton variant="secondary" type="button" onClick={onClick}>
+      Cancel
+    </ModalDialogButton>
+  );
+}
+
 /**
  * Generic modal: backdrop, titled panel, body and a footer for actions.
  * Focus starts on `initialFocusRef` (else the first focusable element), Tab/Shift+Tab cycle inside the panel,

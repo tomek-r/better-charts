@@ -205,10 +205,15 @@ function DrawerConsumer({
   return <output data-testid={drawer}>{String(open)}</output>;
 }
 
+/** The drawers this case mounts, which are the only keys its render counts carry. */
+type MountedDrawerId = Extract<SideDrawerId, 'tradePanel' | 'objectTree'>;
+
 test('a drawer consumer renders again only when its own drawer changes', () => {
-  const renders: Record<SideDrawerId, number> = { tradePanel: 0, objectTree: 0 };
+  const renders: Record<MountedDrawerId, number> = { tradePanel: 0, objectTree: 0 };
   const countRender = (drawer: SideDrawerId): void => {
-    renders[drawer] += 1;
+    if (drawer === 'tradePanel' || drawer === 'objectTree') {
+      renders[drawer] += 1;
+    }
   };
   render(
     <SideDrawerProvider>

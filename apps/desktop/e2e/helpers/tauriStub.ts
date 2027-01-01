@@ -175,6 +175,12 @@ export interface TauriStubOptions {
    */
   chartGroups?: StubChartGroup[];
   /**
+   * The saved watchlists the app starts from, keyed by the account key the frontend scopes with, as
+   * `load_watchlists` answers them. Written before the app loads; a reload in the same test keeps
+   * whatever the app saved afterwards. An account unset here starts on one empty active `Watchlist`.
+   */
+  watchlists?: Record<string, StubWatchlist[]>;
+  /**
    * Chart setting overrides the backend already holds, keyed by `chartScopeKey(accountKey, symbol)`
    * as an earlier run of the app saved them. Written before the app loads; a reload in the
    * same test keeps whatever the app saved afterwards.
@@ -248,6 +254,21 @@ const STUB_CHART_SETTING_OVERRIDES_KEY = '__stubChartSettingOverrides';
 
 /** Session key of the chart groups the stub's backend holds, so a page reload keeps them. */
 const STUB_CHART_GROUPS_KEY = '__stubChartGroups';
+
+/** Session key of the watchlists the stub's backend holds, so a page reload keeps them. */
+const STUB_WATCHLISTS_KEY = '__stubWatchlists';
+
+/** One row of a saved watchlist, as `load_watchlists` carries it. */
+export type StubWatchlistEntry =
+  { kind: 'symbol'; symbol: string } | { kind: 'section'; title: string; isCollapsed: boolean };
+
+/** One saved watchlist, as `load_watchlists` answers it, per account key. */
+export interface StubWatchlist {
+  watchlistId: string;
+  name: string;
+  isActive: boolean;
+  entries: StubWatchlistEntry[];
+}
 
 export interface RecordedHistory {
   symbol: string;
@@ -457,6 +478,7 @@ export async function installTauriStub(
       drawings: STUB_CHART_DRAWINGS_KEY,
       settingOverrides: STUB_CHART_SETTING_OVERRIDES_KEY,
       groups: STUB_CHART_GROUPS_KEY,
+      watchlists: STUB_WATCHLISTS_KEY,
     },
     accountSnapshot: STUB_ACCOUNT_SNAPSHOT,
   };
@@ -507,6 +529,22 @@ export async function installTauriStub(
     const CACHED_BARS_STORAGE_KEY = `${chartStorage.groups}-cached-bars`;
     /** The storage key the closed chart groups are kept under, beside the saved chart groups. */
     const CLOSED_GROUPS_STORAGE_KEY = `${chartStorage.groups}-closed`;
+    /** The watchlist commands, answered from the page's own store. */
+    const WATCHLIST_COMMANDS = [
+      'load_watchlists',
+      'create_watchlist',
+      'rename_watchlist',
+      'activate_watchlist',
+      'delete_watchlist',
+      'save_watchlist_entries',
+    ];
+    /** The id the backend's own empty state starts an account's watchlists from. */
+    const DEFAULT_WATCHLIST_ID = 'watchlist-1';
+    /** The name the backend gives the one empty list an account starts with. */
+    const DEFAULT_WATCHLIST_NAME = 'Watchlist';
+    /** What the watchlist commands refuse with: a list that is gone, and the last list of an account. */
+    const WATCHLIST_NOT_SAVED = 'This watchlist is no longer saved';
+    const LAST_WATCHLIST_UNDELETABLE = 'The last watchlist cannot be deleted';
 
     // A test seeds the drawings an earlier run saved. Filling only an empty store
     // keeps a reload in the same test on what the app has saved since.
@@ -521,6 +559,10 @@ export async function installTauriStub(
     // and from then on whatever the app saves.
     if (sessionStorage.getItem(chartStorage.groups) === null) {
       sessionStorage.setItem(chartStorage.groups, JSON.stringify(opts.chartGroups ?? defaultStubChartGroups()));
+    }
+    // The saved watchlists are seeded once the same way: the lists a test names, then whatever the app saves.
+    if (opts.watchlists && sessionStorage.getItem(chartStorage.watchlists) === null) {
+      sessionStorage.setItem(chartStorage.watchlists, JSON.stringify(opts.watchlists));
     }
 
     const safety = {
@@ -783,6 +825,14 @@ export async function installTauriStub(
       // reopened chart starts on the bars it saved.
       load_cached_bars: 'reactive',
       save_cached_bars: 'reactive',
+      // The account's watchlists: its lists and their rows, answered from the page's own store so a reload in
+      // the same test keeps what the app saved.
+      load_watchlists: 'reactive',
+      create_watchlist: 'reactive',
+      rename_watchlist: 'reactive',
+      activate_watchlist: 'reactive',
+      delete_watchlist: 'reactive',
+      save_watchlist_entries: 'reactive',
       // Event-result commands: resolve the invoke AND push the matching event.
       project_risk_preview: null,
       request_risk_preview: 'reactive',
@@ -2057,12 +2107,158 @@ export async function installTauriStub(
 
     // jscpd:ignore-end
 
+    // ---- the account's watchlists: its lists and the rows each of them holds ----
+
+    /** Every account's watchlists the stub's backend holds right now, keyed by the account key. */
+    function watchlistsInStore(): Record<string, StubWatchlist[]> {
+      return storedBy(chartStorage.watchlists) as Record<string, StubWatchlist[]>;
+    }
+
+    /** Writes the watchlists back, so a reload in the same test keeps what the app saved. */
+    function storeWatchlists(byAccount: Record<string, StubWatchlist[]>): void {
+      sessionStorage.setItem(chartStorage.watchlists, JSON.stringify(byAccount));
+    }
+
+    /** The lists the backend starts an account on: one empty list named Watchlist, active. */
+    function startingWatchlists(): StubWatchlist[] {
+      return [{ watchlistId: DEFAULT_WATCHLIST_ID, name: DEFAULT_WATCHLIST_NAME, isActive: true, entries: [] }];
+    }
+
+    /** The lists of one account, an account it has never answered for starting on its own empty list. */
+    function accountWatchlists(byAccount: Record<string, StubWatchlist[]>, accountKey: unknown): StubWatchlist[] {
+      const saved = byAccount[String(accountKey)];
+      if (saved !== undefined) {
+        return saved;
+      }
+      const started = startingWatchlists();
+      byAccount[String(accountKey)] = started;
+      storeWatchlists(byAccount);
+      return started;
+    }
+
+    /** Where the list a command names stands in `saved`; a list the account no longer has refuses. */
+    function watchlistIndexOf(saved: readonly StubWatchlist[], watchlistId: unknown): number {
+      const index = saved.findIndex((list) => list.watchlistId === String(watchlistId));
+      if (index < 0) {
+        throw new Error(WATCHLIST_NOT_SAVED);
+      }
+      return index;
+    }
+
+    /** The first id no list of the account uses, so a created list never repeats one. */
+    function unusedWatchlistId(saved: readonly StubWatchlist[]): string {
+      return firstUnusedNumberedId('watchlist', new Set(saved.map((list) => list.watchlistId)));
+    }
+
+    /** The rows a command carries, refusing a symbol the rows list twice, as the backend saves them. */
+    function watchlistRowsOf(raw: unknown): StubWatchlistEntry[] {
+      const rows = Array.isArray(raw) ? (raw as StubWatchlistEntry[]) : [];
+      const symbols = new Set<string>();
+      for (const row of rows) {
+        if (row.kind !== 'symbol') {
+          continue;
+        }
+        if (symbols.has(row.symbol)) {
+          throw new Error(`${row.symbol} is already in this watchlist`);
+        }
+        symbols.add(row.symbol);
+      }
+      return rows;
+    }
+
+    /** Appends a list of the name and rows the command carries, making it the only active one. */
+    function createWatchlist(args: Record<string, unknown>): StubWatchlist {
+      const byAccount = watchlistsInStore();
+      const saved = accountWatchlists(byAccount, args.accountKey);
+      const created: StubWatchlist = {
+        watchlistId: unusedWatchlistId(saved),
+        name: String(args.name),
+        isActive: true,
+        entries: watchlistRowsOf(args.entries),
+      };
+      for (const list of saved) {
+        list.isActive = false;
+      }
+      saved.push(created);
+      storeWatchlists(byAccount);
+      return created;
+    }
+
+    /** Drops one saved list, refusing the last one and activating the next list, else the one before. */
+    function deleteWatchlist(args: Record<string, unknown>): void {
+      const byAccount = watchlistsInStore();
+      const saved = accountWatchlists(byAccount, args.accountKey);
+      const index = watchlistIndexOf(saved, args.watchlistId);
+      if (saved.length < 2) {
+        throw new Error(LAST_WATCHLIST_UNDELETABLE);
+      }
+      const [removed] = saved.splice(index, 1);
+      if (removed.isActive) {
+        saved[Math.min(index, saved.length - 1)].isActive = true;
+      }
+      storeWatchlists(byAccount);
+    }
+
+    /** Renames the list a command names, refusing the list its account no longer has. */
+    function renameWatchlist(args: Record<string, unknown>): void {
+      const byAccount = watchlistsInStore();
+      const saved = accountWatchlists(byAccount, args.accountKey);
+      saved[watchlistIndexOf(saved, args.watchlistId)].name = String(args.name);
+      storeWatchlists(byAccount);
+    }
+
+    /** Makes the list a command names the only active one of its account. */
+    function activateWatchlist(args: Record<string, unknown>): void {
+      const byAccount = watchlistsInStore();
+      const saved = accountWatchlists(byAccount, args.accountKey);
+      const active = saved[watchlistIndexOf(saved, args.watchlistId)];
+      for (const list of saved) {
+        list.isActive = list === active;
+      }
+      storeWatchlists(byAccount);
+    }
+
+    /** Replaces the rows of the list a command names with the rows it carries. */
+    function saveWatchlistEntries(args: Record<string, unknown>): void {
+      const byAccount = watchlistsInStore();
+      const saved = accountWatchlists(byAccount, args.accountKey);
+      saved[watchlistIndexOf(saved, args.watchlistId)].entries = watchlistRowsOf(args.entries);
+      storeWatchlists(byAccount);
+    }
+
+    /** The watchlist commands, answered from the page's own store as the app's backend answers them. */
+    function runWatchlists(cmd: string, args: Record<string, unknown>): unknown {
+      if (cmd === 'load_watchlists') {
+        return accountWatchlists(watchlistsInStore(), args.accountKey);
+      }
+      if (cmd === 'create_watchlist') {
+        return createWatchlist(args);
+      }
+      if (cmd === 'rename_watchlist') {
+        renameWatchlist(args);
+        return null;
+      }
+      if (cmd === 'activate_watchlist') {
+        activateWatchlist(args);
+        return null;
+      }
+      if (cmd === 'delete_watchlist') {
+        deleteWatchlist(args);
+        return null;
+      }
+      saveWatchlistEntries(args);
+      return null;
+    }
+
     function runReactive(cmd: string, args: Record<string, unknown>): unknown {
       if (CHART_GROUP_COMMANDS.includes(cmd)) {
         return runChartGroups(cmd, args);
       }
       if (CACHED_BARS_COMMANDS.includes(cmd)) {
         return runCachedBars(cmd, args);
+      }
+      if (WATCHLIST_COMMANDS.includes(cmd)) {
+        return runWatchlists(cmd, args);
       }
       if (cmd === 'close_position') {
         // The host answers a close with the id of the command it registered; a fresh one per close keeps them apart.

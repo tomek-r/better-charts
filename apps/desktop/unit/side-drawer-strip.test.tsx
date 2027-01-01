@@ -12,7 +12,12 @@ import {
 } from '../src/features/side-drawers/SideDrawerProvider';
 import { SideDrawerStrip } from '../src/features/side-drawers/SideDrawerStrip';
 import type { SideDrawerPlace } from '../src/features/side-drawers/sideDrawerCatalog';
-import { LayersIcon, ObjectTreeIcon, TradePanelIcon } from '../src/features/side-drawers/sideDrawerIcons';
+import {
+  LayersIcon,
+  ObjectTreeIcon,
+  TradePanelIcon,
+  WatchlistIcon,
+} from '../src/features/side-drawers/sideDrawerIcons';
 import {
   loadSideDrawerWidth,
   saveSideDrawerWidth,
@@ -30,7 +35,7 @@ import {
 import { createIsolatedBridgeSession } from './helpers/isolatedBridgeSession';
 import { candleOf } from './helpers/tradingData';
 
-const STRIP_LABELS = ['Trade panel', 'Object tree'];
+const STRIP_LABELS = ['Trade panel', 'Watchlist', 'Object tree'];
 
 const PLACES: readonly SideDrawerPlace[] = ['trade', 'companion'];
 
@@ -334,6 +339,14 @@ test('the object tree icon draws the layers glyph in the strip icon class', () =
   expect(renderIconSvg(<ObjectTreeIcon />).getAttribute('class')).toBe('side-drawer-icon');
 });
 
+test('the watchlist icon draws three rows of a dot and a line in the strip icon class', () => {
+  const svg = renderIconSvg(<WatchlistIcon />);
+
+  expect(svg.getAttribute('class')).toBe('side-drawer-icon');
+  expect(svg.querySelectorAll('circle')).toHaveLength(3);
+  expect(svg.querySelectorAll('line')).toHaveLength(3);
+});
+
 // SideDrawerStrip.tsx
 
 interface StripRig {
@@ -345,10 +358,12 @@ interface StripRig {
 
 function DrawerProbe() {
   const tradePanelOpen = useSideDrawerOpen('tradePanel');
+  const watchlistOpen = useSideDrawerOpen('watchlist');
   const objectTreeOpen = useSideDrawerOpen('objectTree');
   return (
     <div>
       <span data-drawer-probe="tradePanel">{String(tradePanelOpen)}</span>
+      <span data-drawer-probe="watchlist">{String(watchlistOpen)}</span>
       <span data-drawer-probe="objectTree">{String(objectTreeOpen)}</span>
     </div>
   );
@@ -406,7 +421,7 @@ test('the strip drops the waiting class once a chart is drawn', () => {
 test('clicking a strip button toggles only the drawer of its own place', () => {
   const rig = renderStrip();
   const tradeButton = buttonAt(rig, 0);
-  const treeButton = buttonAt(rig, 1);
+  const treeButton = buttonAt(rig, 2);
 
   fireEvent.click(tradeButton);
   expect(drawerOpen(rig.container, 'tradePanel')).toBe('true');
@@ -425,6 +440,25 @@ test('clicking a strip button toggles only the drawer of its own place', () => {
   expect(drawerOpen(rig.container, 'objectTree')).toBe('true');
   expect(tradeButton.getAttribute('class')).toBe('tool-rail-btn');
   expect(treeButton.getAttribute('aria-pressed')).toBe('true');
+});
+
+test('opening the watchlist closes the object tree and leaves the trade panel open', () => {
+  const rig = renderStrip();
+  const tradeButton = buttonAt(rig, 0);
+  const watchlistButton = buttonAt(rig, 1);
+  const treeButton = buttonAt(rig, 2);
+
+  fireEvent.click(tradeButton);
+  fireEvent.click(treeButton);
+  expect(drawerOpen(rig.container, 'objectTree')).toBe('true');
+
+  fireEvent.click(watchlistButton);
+
+  expect(drawerOpen(rig.container, 'watchlist')).toBe('true');
+  expect(drawerOpen(rig.container, 'objectTree')).toBe('false');
+  expect(drawerOpen(rig.container, 'tradePanel')).toBe('true');
+  expect(watchlistButton.getAttribute('aria-pressed')).toBe('true');
+  expect(treeButton.getAttribute('aria-pressed')).toBe('false');
 });
 
 test('the strip publishes each place applied width on its own stylesheet variable', () => {
