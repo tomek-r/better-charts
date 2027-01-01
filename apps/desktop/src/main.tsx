@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppWorkspaceView } from './features/app-workspace/AppWorkspaceView';
+import { ErrorScreenToolbar } from './features/app-workspace/ErrorScreenToolbar';
 import { SideDrawerProvider } from './features/side-drawers/SideDrawerProvider';
 import { loadAppFont } from './shared/theme/appFont';
 import { initAppTheme } from './shared/theme/appTheme';
@@ -37,9 +38,13 @@ initAppTheme();
 
 await loadAppFont(document.fonts);
 
+function reloadWindow(): void {
+  window.location.reload();
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AppErrorBoundary onReload={() => window.location.reload()}>
+    <AppErrorBoundary onReload={reloadWindow} toolbar={<ErrorScreenToolbar onReload={reloadWindow} />}>
       <ErrorNotificationsProvider>
         <SideDrawerProvider>
           <AppWorkspaceView />

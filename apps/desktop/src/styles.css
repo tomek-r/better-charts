@@ -46,6 +46,7 @@
 @import './features/settings/setup/bridge-screen.css';
 @import './shared/ui/notification/notification.css';
 @import './shared/ui/errorBoundary/app-error-boundary.css';
+@import './features/app-workspace/error-screen-toolbar.css';
 @import './shared/ui/loading/loading-message.css';
 @import './shared/ui/dialog/modal-dialog.css';
 @import './shared/ui/popup/popup-surface.css';

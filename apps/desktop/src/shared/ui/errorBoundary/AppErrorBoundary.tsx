@@ -1,49 +1,40 @@
-import { Component, type ReactNode } from 'react';
-import { errorText } from '../../errorText';
+import type { ReactNode } from 'react';
+import { ErrorBoundary } from './ErrorBoundary';
 
 interface AppErrorBoundaryProps {
   readonly children: ReactNode;
   readonly onReload: () => void;
+  readonly toolbar: ReactNode;
 }
 
-interface AppErrorBoundaryState {
-  readonly failure: { readonly message: string } | undefined;
+interface AppErrorScreenProps {
+  readonly onReload: () => void;
+  readonly toolbar: ReactNode;
 }
 
-function AppErrorScreen({ message, onReload }: { message: string; onReload: () => void }) {
+function AppErrorScreen({ onReload, toolbar }: AppErrorScreenProps) {
   return (
-    <div className="app-error-screen" role="alert" data-tauri-drag-region="">
-      <h1>Better Charts has stopped</h1>
-      <p>
-        A part of the window failed. Reload to open it again. If you were sending an order, check it in MetaTrader 5
-        first.
-      </p>
-      {message !== '' && <pre>{message}</pre>}
-      <button type="button" className="primary-button" onClick={onReload}>
-        Reload
-      </button>
+    <div className="app-error-screen" data-tauri-drag-region="">
+      {/* The crash may come from what the toolbar shows, and its own boundary keeps Reload reachable. */}
+      <ErrorBoundary fallback={null}>{toolbar}</ErrorBoundary>
+      <div className="app-error-message" role="alert" data-tauri-drag-region="">
+        <h1>Better Charts has stopped</h1>
+        <p>
+          A part of the window failed. Reload to open it again. If you were sending an order, check it in MetaTrader 5
+          first.
+        </p>
+        <button type="button" className="primary-button" onClick={onReload}>
+          Reload
+        </button>
+      </div>
     </div>
   );
 }
 
 /**
- * Shows a readable screen with a Reload button instead of a blank window: React unmounts the whole
- * tree for an error no boundary catches, so one thrown while rendering or in an effect would
- * otherwise leave nothing on screen. It catches render and effect errors only, not those of event
- * handlers or promises, and it stands outside every provider because a provider can throw too.
+ * Shows the app's error screen instead of a blank window. It stands outside every provider because a
+ * provider can throw too.
  */
-export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundaryState> {
-  state: AppErrorBoundaryState = { failure: undefined };
-
-  static getDerivedStateFromError(error: unknown): AppErrorBoundaryState {
-    return { failure: { message: errorText(error) } };
-  }
-
-  render(): ReactNode {
-    const { failure } = this.state;
-    if (failure === undefined) {
-      return this.props.children;
-    }
-    return <AppErrorScreen message={failure.message} onReload={this.props.onReload} />;
-  }
+export function AppErrorBoundary({ children, onReload, toolbar }: AppErrorBoundaryProps) {
+  return <ErrorBoundary fallback={<AppErrorScreen onReload={onReload} toolbar={toolbar} />}>{children}</ErrorBoundary>;
 }

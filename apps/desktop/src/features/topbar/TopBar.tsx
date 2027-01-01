@@ -3,7 +3,8 @@ import { isSimulatedEnvironment } from '../account-badge/accountEnvironment';
 import { useAccountEnvironment } from '../account-badge/useAccountEnvironment';
 import { useBridgeMarketSelector, useSavedBarsShown, useSavedChartNamed } from '../bridge/bridgeSelectors';
 import { useChartDrawn } from '../chart/useChartDrawn';
-import { BrandMark, PanelIcon, SearchIcon, SettingsIcon } from './topbarIcons';
+import { AppSettingsButton } from './AppSettingsButton';
+import { BrandMark, PanelIcon, SearchIcon } from './topbarIcons';
 
 /**
  * What the strip says, in reading order. The sentences are spaced, never separated by a glyph, so the
@@ -95,9 +96,7 @@ export function TopBar({
           <PanelIcon />
           <span>Trade</span>
         </button>
-        <button className="settings-trigger" aria-label="App settings" onClick={onOpenSettings}>
-          <SettingsIcon />
-        </button>
+        <AppSettingsButton onOpen={onOpenSettings} />
       </div>
       <DemoAccountNotice />
     </header>
