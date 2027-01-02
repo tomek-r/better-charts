@@ -33,8 +33,8 @@ pub use limits::{
 pub use market::{
     BarUpdate, BrokerSymbol, ChartFeedRequest, ChartFeedsRequest, FootprintBarCounts,
     FootprintCarry, FootprintLevel, FootprintSide, HistoryRequest, HistorySnapshot, MarketCandle,
-    MarketTick, PriceBasis, QuoteSession, QuoteUpdate, SymbolInfoRequest, SymbolInfoResult,
-    SymbolSearchRequest, SymbolSearchResult, TickFootprintHistoryRequest,
+    MarketTick, PriceBasis, PromptHistoryPage, QuoteSession, QuoteUpdate, SymbolInfoRequest,
+    SymbolInfoResult, SymbolSearchRequest, SymbolSearchResult, TickFootprintHistoryRequest,
     TickFootprintHistorySnapshot, TickHistoryRequest, TickHistorySnapshot, TickPriceCount,
     TickPriceHistoryRequest, TickPriceHistorySnapshot, TickStream, WatchQuote, WatchQuotes,
     WatchQuotesRequest, WatchTick, MAX_CHART_FEEDS,

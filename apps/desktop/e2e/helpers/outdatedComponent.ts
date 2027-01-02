@@ -6,7 +6,7 @@ export const OUTDATED_BRIDGE_MESSAGE =
 
 /** The history reader version refusal, worded as the Rust handshake words it. */
 export const OUTDATED_HISTORY_READER_MESSAGE =
-  'App requires MT5 history reader version 1.008, but installed history reader version is 1.007. Update and reattach the history reader in MT5.';
+  'App requires MT5 history reader version 1.009, but installed history reader version is 1.008. Update and reattach the history reader in MT5.';
 
 /** The refusal the bridge reports while the EA is not the version this app requires. */
 export const OUTDATED_BRIDGE_STATUS = {

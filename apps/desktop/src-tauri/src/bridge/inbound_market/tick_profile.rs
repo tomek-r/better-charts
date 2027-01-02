@@ -556,6 +556,9 @@ pub(crate) async fn tick_history_error(inbound: &Inbound<'_>, message: Envelope)
     // desktop's indicator series and ticks. Unrelated protocol errors retain the
     // existing fail-closed handling; stale page and indicator failures are
     // ignored.
+    if super::is_watch_daily_request(&message.id) {
+        return super::answer_watch_daily_error(inbound, &message.id);
+    }
     if message.id.starts_with("rust-profile-bars-") {
         return profile_bars_error(inbound, message.id, error.code, error.message);
     }

@@ -34,6 +34,9 @@ stops before the reader showed there: the template is deleted on stop, so
 that chart would otherwise stay empty in the MT5 profile and a new one
 would be opened on the next start.
 
+History reader version `1.009` takes the longest wait for a page from the request (`wait_ms`), so the app can read a
+watched symbol's daily bars without holding up a chart while MT5 still builds them.
+
 History reader version `1.008` says in every raw tick page whether MT5 read it without
 an error, because MT5 returns only the ticks it has so far when its own wait for the
 history runs out.

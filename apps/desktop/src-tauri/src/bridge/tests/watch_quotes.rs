@@ -3,11 +3,15 @@
 
 use super::common::*;
 use super::*;
+use std::time::Instant;
 use trading_core::protocol::{
-    AccountSnapshot, WatchQuote, WatchQuotes, WatchQuotesRequest, WatchTick,
+    AccountSnapshot, HistoryRequest, HistorySnapshot, WatchQuote, WatchQuotes, WatchQuotesRequest,
+    WatchTick,
 };
 
 const SESSION: &str = "session-1";
+const DAY_MS: i64 = 86_400_000;
+const SEED_REQUEST_ID: &str = "rust-watch-daily-seed";
 
 /// A bridge with a live session whose EA negotiated the watchlist feed.
 fn bridge_with_watch_quotes() -> BridgeState {
@@ -53,6 +57,69 @@ fn watch_quotes_envelope(payload: serde_json::Value) -> Envelope {
         sent_at_ms: 1,
         payload,
     }
+}
+
+fn daily_snapshot(
+    request_id: &str,
+    symbol: &str,
+    newest_open_ms: i64,
+    previous_close: &str,
+) -> HistorySnapshot {
+    let candle = |time_ms: i64, close: &str| {
+        serde_json::json!({
+            "time_ms": time_ms,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "tick_volume": 0,
+            "spread": 0,
+            "real_volume": 0,
+        })
+    };
+    let value = serde_json::json!({
+        "request_id": request_id,
+        "symbol": symbol,
+        "timeframe": "D1",
+        "complete": true,
+        "candles": [
+            candle(newest_open_ms - DAY_MS, previous_close),
+            candle(newest_open_ms, "110"),
+        ],
+    });
+    serde_json::from_value(value).expect("the daily snapshot decodes")
+}
+
+fn seed_daily_close(
+    bridge: &BridgeState,
+    symbol: &str,
+    tick_time_ms: i64,
+    newest_open_ms: i64,
+    previous_close: &str,
+) {
+    let now = Instant::now();
+    let mut daily = bridge.watch_daily.lock().unwrap();
+    daily.store_quotes(&[watch_quote(
+        symbol,
+        Some(watch_tick(tick_time_ms, "105.4", "105.6", "105.5")),
+        None,
+        true,
+    )]);
+    let watched = vec![symbol.to_owned()];
+    let claimed = daily.claim_next(
+        &watched,
+        now,
+        || SEED_REQUEST_ID.to_owned(),
+        |symbol| HistoryRequest {
+            symbol: symbol.to_owned(),
+            timeframe: "D1".to_owned(),
+            bars: 2,
+            before_ms: Some(9_000_000_000_000),
+        },
+    );
+    assert!(claimed.is_some(), "the seeded quote makes the symbol due");
+    let snapshot = daily_snapshot(SEED_REQUEST_ID, symbol, newest_open_ms, previous_close);
+    daily.complete_read(&snapshot, now);
 }
 
 /// Delivers one inbound `watch_quotes` frame to the bridge and returns its
@@ -279,11 +346,39 @@ async fn the_watch_quotes_event_is_camel_case_with_last_price_and_time() {
                 "lastPrice": "1.10010",
                 "timeMs": 1_700_000_000_000i64,
                 "isOpen": true,
+                "change": null,
+                "changePercent": null,
             }],
             "unavailable": ["GBPUSD"],
         })
     );
     assert!(emitted[0]["quotes"][0].get("last_price").is_none());
+}
+
+#[tokio::test]
+async fn the_watch_quotes_event_publishes_the_change_from_the_previous_close() {
+    let bridge = bridge_with_watch_quotes();
+    *bridge.watched_symbols.lock().unwrap() = vec!["EURUSD".into()];
+    let newest_open_ms = 1_700_000_000_000;
+    let tick_time_ms = newest_open_ms + 3_600_000;
+    seed_daily_close(&bridge, "EURUSD", tick_time_ms, newest_open_ms, "100");
+    let frame = WatchQuotes {
+        quotes: vec![watch_quote(
+            "EURUSD",
+            Some(watch_tick(tick_time_ms, "105.4", "105.6", "105.5")),
+            None,
+            true,
+        )],
+        unavailable: Vec::new(),
+    };
+
+    let (outcome, events) = deliver_watch_quotes(&bridge, frame_payload(&frame)).await;
+
+    assert!(matches!(outcome, InboundOutcome::Continue));
+    let emitted = events.named("watch-quotes");
+    assert_eq!(emitted.len(), 1);
+    assert_eq!(emitted[0]["quotes"][0]["change"], "5.4");
+    assert_eq!(emitted[0]["quotes"][0]["changePercent"], "5.40");
 }
 
 #[tokio::test]

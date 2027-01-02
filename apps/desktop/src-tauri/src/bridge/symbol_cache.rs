@@ -210,6 +210,7 @@ impl BridgeState {
             pending_chart_feeds: Arc::new(Mutex::new(None)),
             pending_watch_quotes: Arc::new(Mutex::new(None)),
             watched_symbols: Arc::new(Mutex::new(Vec::new())),
+            watch_daily: Arc::new(Mutex::new(super::watch_daily::WatchDailyCloses::default())),
             unavailable_other_symbols: Arc::new(Mutex::new(HashSet::new())),
             pending_symbol_search: Arc::new(Mutex::new(None)),
             expected_symbol_search: Arc::new(Mutex::new(None)),

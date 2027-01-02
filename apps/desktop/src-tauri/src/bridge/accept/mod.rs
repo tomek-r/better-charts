@@ -559,6 +559,11 @@ pub(crate) fn clear_request_slots(state: &BridgeState) {
         .lock()
         .expect("watched symbols mutex poisoned")
         .clear();
+    state
+        .watch_daily
+        .lock()
+        .expect("watch daily mutex poisoned")
+        .clear();
     *state
         .pending_symbol_search
         .lock()

@@ -39,6 +39,16 @@ impl HistoryRequest {
     }
 }
 
+/// A history page with the wait the host grants its reader. `wait_ms` is how
+/// long the reader may wait for a series MT5 is still building; 0 answers the
+/// correlated error at once, and the try has started the build.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PromptHistoryPage {
+    #[serde(flatten)]
+    pub page: HistoryRequest,
+    pub wait_ms: u32,
+}
+
 /// The chart window the EA's live feed (quotes, bar_update, tick_stream)
 /// follows. The host sends it once the history connection delivered that
 /// window, so the feed starts where the chart's history ends.

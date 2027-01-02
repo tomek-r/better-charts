@@ -269,6 +269,29 @@ fn history_request_accepts_boundary_limits() {
 }
 
 #[test]
+fn prompt_history_page_serializes_a_d1_page_with_wait_ms() {
+    let page = PromptHistoryPage {
+        page: HistoryRequest {
+            symbol: "NAS100".to_owned(),
+            timeframe: "D1".to_owned(),
+            bars: 2,
+            before_ms: Some(1_700_000_000_000),
+        },
+        wait_ms: 0,
+    };
+    assert_eq!(
+        serde_json::to_value(&page).unwrap(),
+        serde_json::json!({
+            "symbol": "NAS100",
+            "timeframe": "D1",
+            "bars": 2,
+            "before_ms": 1_700_000_000_000i64,
+            "wait_ms": 0,
+        })
+    );
+}
+
+#[test]
 fn history_snapshot_rejects_request_mismatch() {
     let request = history_request();
     assert_each_change_is_rejected(

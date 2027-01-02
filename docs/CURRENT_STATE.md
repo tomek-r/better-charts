@@ -138,7 +138,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads no ticks itself, since every tick read is the history reader's.
 - History needs the running history reader: the read-only
-  `BetterChartsHistoryReader` (an expert advisor, version 1.008, on a chart of its
+  `BetterChartsHistoryReader` (an expert advisor, version 1.009, on a chart of its
   own because MT5 runs one expert per chart) opens its own connection to the bridge
   port and is the only program that serves history — the chart's window,
   older-history pages for any symbol, indicator series, every tick read (those
@@ -201,7 +201,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   program (a call that can block for good while a chart closes: the likely cause of
   a reader that stopped answering right after an MT5 start), has not been compiled in
   MetaEditor or run on a real terminal yet either, and neither has 1.008, which reports in
-  each raw tick page whether MT5 read it without an error. EA 1.029, which waits for a symbol MT5 has not loaded
+  each raw tick page whether MT5 read it without an error, nor 1.009, whose page reads can answer at once when MT5 still
+  builds the series. EA 1.029, which waits for a symbol MT5 has not loaded
   instead of ending the session, has not been compiled in MetaEditor or run on a
   real terminal yet; nor has EA 1.030, which repeats the newest millisecond of
   each live tick frame. The mock's four modes (`smoke`, `reconcile`, `search`,
@@ -768,8 +769,10 @@ moves with its symbols, and symbols above the first section stay on top. A folde
 
 Not there yet (steps in `docs/specs/watchlists.md`):
 
-- Rows show no price, change or market state. EA 1.032 and the desktop backend carry watchlist prices
-  (`watch_quotes`), but the panel does not ask for them yet. That EA is not compiled in this environment.
+- Rows show no price, change or market state. EA 1.032, history reader 1.009 and the desktop backend carry watchlist
+  prices and the change since the previous daily close (`watch_quotes`), but the panel does not ask for them yet.
+- Neither program is compiled in this environment. How long MT5's own bar calls take for a symbol whose daily bars it
+  has never loaded is not measured; that time still delays the history reader.
 - Rows cannot be sorted by a column: the price columns come with the prices.
 
 ## Chart settings

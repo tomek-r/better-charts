@@ -4,6 +4,7 @@
 //! types, and the domain foundation for recording execution commands.
 
 pub mod chart_types;
+pub mod daily_change;
 pub mod execution;
 pub mod footprint;
 pub mod margin_projection;

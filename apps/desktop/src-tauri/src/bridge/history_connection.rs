@@ -10,7 +10,8 @@ use super::connection::{Inbound, InboundOutcome};
 use super::history_link::HistoryCapabilities;
 use super::indicator_ticks::TICK_ANSWER_TIMEOUT;
 use super::transport::{
-    flush_history_requests, hand_back_history_requests, prune_written_history_ids,
+    flush_history_requests, flush_watch_daily_close, hand_back_history_requests,
+    prune_written_history_ids,
 };
 use super::{
     answer_streamed_reads, bind_history_link, claim_for_session, configured_transfer_limits,
@@ -379,6 +380,15 @@ async fn history_loop(
             Err(_) => break,
         }
         prune_written_history_ids(state, &mut written_ids);
+        if written_ids.is_empty() {
+            match flush_watch_daily_close(stream, state, session_id).await {
+                Ok(Some(request_id)) => {
+                    written_ids.insert(request_id);
+                }
+                Ok(None) => {}
+                Err(_) => break,
+            }
+        }
         // MT5 can block the service for tens of seconds on a history read, during
         // which it cannot heartbeat: only a connection with nothing awaited is
         // gone after the heartbeat timeout.

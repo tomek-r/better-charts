@@ -450,14 +450,17 @@ def synthetic_history_page(request: dict, session_id: str, max_frame: int) -> di
 
 
 def history_page_reply(request: dict, session_id: str, max_frame: int, sync_delay_seconds: float) -> tuple[float, dict]:
-    """Returns (seconds to wait, frame). A series that synchronizes within the
-    deadline is answered after that delay; a slower one never is, and the EA
-    answers an error whose envelope id is the page's own request id (an
-    uncorrelated error would tear the Rust session down)."""
-    if sync_delay_seconds >= PAGE_SYNC_DEADLINE_SECONDS:
+    """Returns (seconds to wait, frame). The request's optional wait_ms bounds the
+    wait, defaulting to the full page deadline; a series that synchronizes within
+    the wait is answered after that delay, and a slower one gets an error whose
+    envelope id is the page's own request id (an uncorrelated error would tear the
+    Rust session down) after the wait."""
+    wait_ms = request.get("wait_ms")
+    wait_seconds = PAGE_SYNC_DEADLINE_SECONDS if wait_ms is None else wait_ms / 1000.0
+    if sync_delay_seconds > wait_seconds:
         error = envelope("error", request["_request_id"], session_id,
                          {"code": "INTERNAL_ERROR", "message": PAGE_SYNC_TIMEOUT_MESSAGE, "retryable": False})
-        return PAGE_SYNC_DEADLINE_SECONDS, error
+        return wait_seconds, error
     return sync_delay_seconds, synthetic_history_page(request, session_id, max_frame)
 
 
@@ -605,6 +608,20 @@ def self_test_history_page() -> int:
     assert wait == PAGE_SYNC_DEADLINE_SECONDS and frame["type"] == "error"
     assert frame["id"] == request["_request_id"]
     assert frame["payload"] == {"code": "INTERNAL_ERROR", "message": PAGE_SYNC_TIMEOUT_MESSAGE, "retryable": False}
+    # A request's wait_ms bounds the wait: zero answers the correlated error at
+    # once, a delay above a nonzero wait answers after it, and a delay within it
+    # still gets its page.
+    zero_wait = {**request, "wait_ms": 0}
+    wait, frame = history_page_reply(zero_wait, "synthetic-session", TRANSFER_LIMITS["max_frame_bytes"], 0.25)
+    assert wait == 0.0 and frame["type"] == "error" and frame["id"] == request["_request_id"]
+    assert frame["payload"] == {"code": "INTERNAL_ERROR", "message": PAGE_SYNC_TIMEOUT_MESSAGE, "retryable": False}
+    short_wait = {**request, "wait_ms": 100}
+    wait, frame = history_page_reply(short_wait, "synthetic-session", TRANSFER_LIMITS["max_frame_bytes"], 0.25)
+    assert wait == 0.1 and frame["type"] == "error" and frame["id"] == request["_request_id"]
+    assert frame["payload"] == {"code": "INTERNAL_ERROR", "message": PAGE_SYNC_TIMEOUT_MESSAGE, "retryable": False}
+    patient = {**request, "wait_ms": 1000}
+    wait, frame = history_page_reply(patient, "synthetic-session", TRANSFER_LIMITS["max_frame_bytes"], 0.25)
+    assert wait == 0.25 and frame["type"] == "history_snapshot" and frame["payload"]["candles"]
     print("mock older-history page self-test passed: strictly-older pages, any timeframe and symbol, sync delay and correlated timeout error")
     return 0
 

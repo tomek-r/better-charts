@@ -384,6 +384,9 @@ pub(crate) struct BridgeState {
     /// The watched symbols the latest request sent, so a `watch_quotes` frame
     /// naming any other symbol belongs to an older list. Cleared with the session.
     pub(crate) watched_symbols: Arc<Mutex<Vec<String>>>,
+    /// Daily closes of the watched symbols and the one read the history
+    /// connection awaits for them. Cleared with the session.
+    pub(crate) watch_daily: Arc<Mutex<super::watch_daily::WatchDailyCloses>>,
     /// Other symbols this session's broker already answered with no history: the
     /// series route stops asking for them until the session ends, because a
     /// broker that does not list a symbol keeps answering every request for it

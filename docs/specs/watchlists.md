@@ -77,9 +77,11 @@ so it can neither use up chart places nor change what a chart or an order sees.
 - **Cost.** Only the shown list is watched, and only while the panel is open.
 - **Market Watch.** MT5 gives prices only for symbols in its Market Watch, so a watched symbol is added there, as a
   chart's symbol is today. It is not removed again, because the user may have put it there.
-- **Previous daily close.** The history reader serves it as a two-bar D1 page, one symbol at a time and behind every
-  chart read. The EA must not read it: a daily series MT5 still has to build would block the thread that sends
-  orders. It is read again when the broker's day changes.
+- **Previous daily close.** The history reader serves it as a two-bar D1 page, one symbol at a time, and only while no
+  chart waits for history. It answers at once when MT5 still has to build the series (`wait_ms: 0`, reader 1.009), and
+  the backend asks again later, because the reader's usual wait of up to 60 s would hold up the charts. The EA must
+  not read it: a daily series MT5 still has to build would block the thread that sends orders. It is read again when
+  the broker's day changes.
 - Change and percent are computed in Rust from decimal strings. "Last" is the last price for symbols MT5 charts by
   last price and the bid for all others, the same rule the chart follows.
 
@@ -96,8 +98,10 @@ Needs a new EA version, so the setup guide asks for the update as usual.
 4. [x] `watchlist-order`: sections that fold, drag and keyboard reordering. Check: unit and E2E tests.
 5. [x] `watch-quotes`: protocol, Rust, EA, mock, docs, and the account name for the list menu. Check: full Rust gate,
    mock self-test; the MetaEditor compile is still open.
-6. [ ] `watchlist-prices`: previous close, change, market dot in the rows, the price columns and sorting by a column.
-   Check: unit and E2E tests, then a demo account.
+6. [x] `watchlist-daily-change`: previous close from the history reader and the change in the backend. Check: full Rust
+   gate, mock self-test; the MetaEditor compile is still open.
+7. [ ] `watchlist-prices`: market dot in the rows, the price columns and sorting by a column. Check: unit and E2E tests,
+   then a demo account.
 
 Each step is one commit that passes the full hook.
 

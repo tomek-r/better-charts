@@ -230,7 +230,7 @@ like the EA's `hello`.
 {
   "token": "example-token", "terminal_id": "installation-instance-id",
   "terminal_build": 5000, "account_login": "12345678",
-  "broker_server": "Broker-Demo", "history_reader_version": "1.008",
+  "broker_server": "Broker-Demo", "history_reader_version": "1.009",
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": true, "tick_footprint_counts": true,
   "other_symbol_series": true
@@ -416,8 +416,15 @@ unique, not blank and at most 128 bytes. A malformed list is refused whole with 
 - The prices are display only. The order ticket, risk preview and dispatch gates never read them.
 
 The desktop command `watch_quotes(symbols)` sends the list. The event `watch-quotes` carries
-`{quotes: [{symbol, lastPrice, timeMs, isOpen}], unavailable: [symbol]}`. `lastPrice` is the last price for a symbol MT5
-charts by last price and the bid for every other, and `null` while there is none.
+`{quotes: [{symbol, lastPrice, timeMs, isOpen, change, changePercent}], unavailable: [symbol]}`. `lastPrice` is the last
+price for a symbol MT5 charts by last price and the bid for every other, and `null` while there is none.
+
+`change` and `changePercent` are decimal strings against the previous daily close, computed by the desktop backend. They
+are `null` while that close is unknown, never zero. The backend reads the close itself, as a two-bar `D1` page under the
+id `rust-watch-daily-<n>` with `wait_ms: 0`: one symbol at a time, only for a symbol with a price, and only while no other
+history request is awaited, so a chart never queues behind a daily series MT5 still has to build. A read that fails is
+asked again after at least 10 seconds, and a symbol's close is read again once its tick is a day past its newest daily
+bar. An answer publishes that symbol's quote again. The EA never reads daily bars.
 
 ### Market session
 
@@ -618,6 +625,10 @@ When the deadline passes it sends an `error` frame (`INTERNAL_ERROR`,
 **envelope `id` equals the page's request id**. That correlated id is what lets
 the bridge fail just that request; an error with any other id is a session-level
 error.
+
+A page request may carry `wait_ms` (reader 1.009+, additive, `0..=60000`; absent means the full 60 s): how long the reader
+may wait for that series. `0` tries once, which starts the build in MT5, and answers the same correlated error at once
+when the series is not ready. A value outside the range is refused with `INVALID_MESSAGE`. The window request ignores it.
 
 The chart's window and the pages share the reader's one request at a time: a
 page queued while the window is being read is written once the window was

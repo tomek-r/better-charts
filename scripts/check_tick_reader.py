@@ -600,6 +600,22 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         # reader serves MT5's stored bar whatever the synchronized flag says.
         self.assertIn("ready=(synchronized || bars==1);", HISTORY_READER)
 
+    def test_history_request_reads_wait_ms_and_defaults_to_the_full_deadline(self):
+        # A page carries its own wait; absent keeps the full deadline, and a value
+        # outside 0..=that deadline is refused instead of read as absent.
+        self.assertIn("wait_ms=(long)BRIDGE_HISTORY_READ_DEADLINE_MS;", HISTORY_READER)
+        self.assertIn("if(!ParseHistoryWaitMs(json,wait_ms))", HISTORY_READER)
+        self.assertIn('SendProtocolError("INVALID_MESSAGE","unsupported history request")', HISTORY_READER)
+        self.assertLess(HISTORY_READER.index("if(!ParseHistoryWaitMs(json,wait_ms))"),
+                        HISTORY_READER.index("HandleHistoryPageRequest(request_id,symbol,timeframe,requested_timeframe,"
+                                             "bars,before_ms,wait_ms);"))
+
+    def test_page_handler_passes_its_deadline_to_read_bars(self):
+        page = HISTORY_READER.split("void HandleHistoryPageRequest(", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("const long wait_ms", page)
+        self.assertIn("ReadBars(symbol,timeframe,bars,before_ms,rates,copied,(ulong)wait_ms)", page)
+        self.assertNotIn("BRIDGE_HISTORY_READ_DEADLINE_MS", page)
+
     def test_page_skips_the_anchor_bar_only_when_a_bar_opens_at_the_anchor(self):
         # iBarShift answers the nearest older bar when none opens at the anchor;
         # that bar belongs to the page, and only a synchronized series proves
