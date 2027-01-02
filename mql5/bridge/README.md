@@ -47,6 +47,9 @@ History reader version `1.006` keeps the nearest older bar in a page whose ancho
 is not the open of a bar, so the previous day's close is right even before
 today's daily bar exists.
 
+EA version `1.032` sends the prices and market state of the symbols a watchlist shows, last in a timer turn and never
+while an order command runs or waits, and the account's name.
+
 EA version `1.031` follows the live feed of up to eight open charts at once, and runs
 waiting order commands before it reads market data on every timer turn. Its
 `InpBridgeTimingLog` input, off by default, prints a timing line every 10 seconds

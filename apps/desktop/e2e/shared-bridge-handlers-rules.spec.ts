@@ -38,6 +38,7 @@ function normalizedAccountSnapshot(overrides: Partial<AccountSnapshot> = {}): Ac
     marginLevelsMode: null,
     marginLevelsUnit: 'unknown',
     accountCompany: null,
+    accountName: null,
   };
 }
 

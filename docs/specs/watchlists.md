@@ -94,8 +94,8 @@ Needs a new EA version, so the setup guide asks for the update as usual.
 3. [x] `watchlist-docking`: moving the panel left and right by its header or the menu, its own width. Check: unit and
    E2E tests in wide and narrow windows.
 4. [x] `watchlist-order`: sections that fold, drag and keyboard reordering. Check: unit and E2E tests.
-5. [ ] `watch-quotes`: protocol, Rust, EA, mock, docs, and the account name, which the EA does not send yet, for the
-   list menu. Check: full Rust gate, mock self-test, MetaEditor compile.
+5. [x] `watch-quotes`: protocol, Rust, EA, mock, docs, and the account name for the list menu. Check: full Rust gate,
+   mock self-test; the MetaEditor compile is still open.
 6. [ ] `watchlist-prices`: previous close, change, market dot in the rows, the price columns and sorting by a column.
    Check: unit and E2E tests, then a demo account.
 

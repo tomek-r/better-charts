@@ -90,6 +90,7 @@ const NORMALIZED_ACCOUNT: AccountSnapshot = {
   marginLevelsMode: null,
   marginLevelsUnit: 'unknown',
   accountCompany: null,
+  accountName: null,
 };
 
 const PREVIOUS_ACCOUNT: AccountSnapshot = { ...NORMALIZED_ACCOUNT, accountLogin: '999999' };

@@ -97,6 +97,10 @@ pub struct HelloPayload {
     /// `chart_feeds_request`; used only when both peers advertise it.
     #[serde(default)]
     pub chart_feeds: bool,
+    /// The EA sends the prices of the symbols a watchlist shows, listed by
+    /// `watch_quotes_request`; used only when both peers advertise it.
+    #[serde(default)]
+    pub watch_quotes: bool,
     /// Standard MT5 periods supported by this EA.
     pub supported_timeframes: Vec<String>,
 }
@@ -128,6 +132,10 @@ pub struct HelloAckPayload {
     /// `chart_feeds_request`; used only when both peers advertise it.
     #[serde(default)]
     pub chart_feeds: bool,
+    /// The EA sends the prices of the symbols a watchlist shows, listed by
+    /// `watch_quotes_request`; used only when both peers advertise it.
+    #[serde(default)]
+    pub watch_quotes: bool,
 }
 
 /// The history reader's handshake on its own connection: it names the EA

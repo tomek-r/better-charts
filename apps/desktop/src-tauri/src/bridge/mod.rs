@@ -35,6 +35,7 @@ pub(crate) mod tick_profile;
 pub(crate) mod tick_turns;
 pub(crate) mod transport;
 pub(crate) mod views;
+pub(crate) mod watch_quotes;
 
 #[cfg(test)]
 mod tests;
@@ -68,6 +69,7 @@ use symbol_cache::*;
 use tick_profile::*;
 use transport::*;
 use views::*;
+use watch_quotes::*;
 
 #[cfg(test)]
 use crate::execution_adapter::dispatch_gate;

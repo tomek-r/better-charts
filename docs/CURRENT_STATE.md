@@ -748,8 +748,8 @@ account, keyed by login and broker server, and is stored in the app database, so
 not connected the lists of the account shown last stay readable. Another account shows its own lists, and a new
 account starts with one empty list named Watchlist.
 
-The button with the list's name opens a menu that names the account, switches between its lists, and creates, renames,
-copies, clears and deletes them. Clear and Delete ask first, and the last list cannot be deleted. Add symbol opens the
+The button with the list's name opens a menu that names the account by number, broker server and, while
+it is connected, its holder's name, switches between its lists, and creates, renames, copies, clears and deletes them. Clear and Delete ask first, and the last list cannot be deleted. Add symbol opens the
 symbol search and adds the pick to the shown list, without changing the chart; a list holds a symbol once. If the
 account changes while the search is open, the pick is not added and a notice says so. A click on a row opens its symbol
 on the active chart, whose symbol is highlighted, and the row's × or Delete or Backspace removes it. Without a
@@ -768,8 +768,8 @@ moves with its symbols, and symbols above the first section stay on top. A folde
 
 Not there yet (steps in `docs/specs/watchlists.md`):
 
-- Rows show no price, change or market state: the EA sends prices only for symbols with an open chart.
-- The menu names the account by login and server. The EA does not send the account's name.
+- Rows show no price, change or market state. EA 1.032 and the desktop backend carry watchlist prices
+  (`watch_quotes`), but the panel does not ask for them yet. That EA is not compiled in this environment.
 - Rows cannot be sorted by a column: the price columns come with the prices.
 
 ## Chart settings

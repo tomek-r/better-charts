@@ -103,6 +103,7 @@ export type RawAccount = Partial<AccountSnapshot> & {
   margin_levels_mode?: number | null;
   margin_levels_unit?: string;
   account_company?: string | null;
+  account_name?: string | null;
 };
 export function normalizeAccount(raw: RawAccount): AccountSnapshot {
   return {
@@ -127,6 +128,7 @@ export function normalizeAccount(raw: RawAccount): AccountSnapshot {
     marginLevelsMode: raw.marginLevelsMode ?? raw.margin_levels_mode ?? null,
     marginLevelsUnit: raw.marginLevelsUnit ?? raw.margin_levels_unit ?? 'unknown',
     accountCompany: raw.accountCompany ?? raw.account_company ?? null,
+    accountName: raw.accountName ?? raw.account_name ?? null,
   };
 }
 

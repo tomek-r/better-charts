@@ -482,6 +482,8 @@ export interface AccountSnapshot {
   marginLevelsUnit?: string;
   /** ACCOUNT_COMPANY, the broker's company name; null/absent = not reported. */
   accountCompany?: string | null;
+  /** ACCOUNT_NAME, the holder's name; null/absent = not reported. */
+  accountName?: string | null;
 }
 
 export type RiskSide = '' | 'buy' | 'sell';

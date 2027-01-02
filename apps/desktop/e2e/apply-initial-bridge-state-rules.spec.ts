@@ -70,6 +70,7 @@ const normalizedAccount: AccountSnapshot = {
   marginLevelsMode: null,
   marginLevelsUnit: 'unknown',
   accountCompany: null,
+  accountName: null,
 };
 
 const payloadPortfolio: PortfolioSnapshot = {

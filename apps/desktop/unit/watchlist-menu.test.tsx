@@ -9,8 +9,14 @@ import { nameField, stubDialogEnvironment, submitNameDialog, typeName } from './
 /** The account the menu shows: the login and the server its first line reads. */
 const ACCOUNT: WatchlistAccount = { accountKey: '1049:MetaQuotes-Demo', login: '1049', server: 'MetaQuotes-Demo' };
 
+/** The same account while the bridge reports the holder's name, which its first line names last. */
+const NAMED_ACCOUNT: WatchlistAccount = { ...ACCOUNT, name: 'Jane Trader' };
+
 /** The account line the menu opens with, as plain text rather than as a row of the menu. */
 const ACCOUNT_LINE = '1049, MetaQuotes-Demo';
+
+/** The account line of a named account: the name stands after the login and the server. */
+const NAMED_ACCOUNT_LINE = '1049, MetaQuotes-Demo, Jane Trader';
 
 /** The command rows every menu offers, in menu order. */
 const COMMANDS: readonly string[] = [
@@ -65,11 +71,11 @@ function activeListOf(lists: readonly Watchlist[]): Watchlist {
 }
 
 /** Renders the menu over the lists of a case and hands back the log the menu wrote to. */
-function renderMenu(lists: readonly Watchlist[]): MenuLog {
+function renderMenu(lists: readonly Watchlist[], account: WatchlistAccount = ACCOUNT): MenuLog {
   const log: MenuLog = { activated: [], created: [], renamed: [], addedSections: [], cleared: [], deleted: [] };
   render(
     <WatchlistMenu
-      account={ACCOUNT}
+      account={account}
       lists={lists}
       active={activeListOf(lists)}
       onActivate={(watchlistId) => {
@@ -145,6 +151,36 @@ test('the menu opens on the account as plain text, then one radio per list, chec
   expect(rows.map((row) => row.textContent)).toEqual(['Forex', 'Ideas']);
   expect(rows.map((row) => row.getAttribute('aria-checked'))).toEqual(['true', 'false']);
 });
+
+/** One account a case opens the menu for, with the first line that names it. */
+interface AccountLineCase {
+  readonly name: string;
+  readonly account: WatchlistAccount;
+  readonly line: string;
+}
+
+const ACCOUNT_LINE_CASES: readonly AccountLineCase[] = [
+  {
+    name: 'the first line reads the login and the server alone while the bridge names no holder',
+    account: ACCOUNT,
+    line: ACCOUNT_LINE,
+  },
+  {
+    name: 'the first line reads the login, the server and the holder last while the bridge names one',
+    account: NAMED_ACCOUNT,
+    line: NAMED_ACCOUNT_LINE,
+  },
+];
+
+for (const accountLineCase of ACCOUNT_LINE_CASES) {
+  test(accountLineCase.name, () => {
+    renderMenu(twoLists(), accountLineCase.account);
+
+    const menu = openMenu('Forex');
+
+    expect(menu.firstElementChild?.textContent).toBe(accountLineCase.line);
+  });
+}
 
 test('only the row of the active list carries the tick, and every row still reads as its list name', () => {
   renderMenu(twoLists());

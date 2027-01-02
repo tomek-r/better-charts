@@ -431,6 +431,7 @@ export function openPositionFixture(overrides: Record<string, unknown> = {}) {
 export const STUB_ACCOUNT_SNAPSHOT: AccountSnapshot = {
   accountLogin: '50123456',
   brokerServer: 'Broker-Demo',
+  accountName: 'Demo Trader',
   accountTradeMode: 0,
   accountTradeModeName: 'demo',
   currency: 'USD',

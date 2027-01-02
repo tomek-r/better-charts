@@ -75,8 +75,16 @@ function WatchlistMenuListRow({ list, onChoose }: { readonly list: Watchlist; re
   );
 }
 
+/** The menu's first line: the login and the server, then the holder's name last, so a long name cuts nothing off. */
+function accountLineOf(account: WatchlistAccount): string {
+  if (account.name === undefined) {
+    return `${account.login}, ${account.server}`;
+  }
+  return `${account.login}, ${account.server}, ${account.name}`;
+}
+
 export interface WatchlistMenuProps {
-  /** The account whose lists the menu shows, named by login and server on its first line. */
+  /** The account whose lists the menu shows, named by login, server and holder's name on its first line. */
   readonly account: WatchlistAccount;
   /** Every list of the account, in the order the menu offers them. */
   readonly lists: readonly Watchlist[];
@@ -188,7 +196,7 @@ export function WatchlistMenu({
               onClose={close}
               onDismiss={dismiss}
             >
-              <p className="watchlist-menu-account">{`${account.login}, ${account.server}`}</p>
+              <p className="watchlist-menu-account">{accountLineOf(account)}</p>
               {lists.map((list) => (
                 <WatchlistMenuListRow
                   key={list.watchlistId}

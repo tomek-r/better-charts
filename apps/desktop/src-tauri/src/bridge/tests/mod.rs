@@ -37,5 +37,6 @@ mod symbol_cache;
 pub(super) mod tick_cache;
 mod tick_cache_limits;
 mod tick_profile;
+mod watch_quotes;
 
 use super::*;

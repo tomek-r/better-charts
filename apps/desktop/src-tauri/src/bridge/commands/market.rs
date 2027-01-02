@@ -9,12 +9,13 @@ use super::super::profile_live::{
 use super::super::{
     cache_line, cached_tick_size, can_estimate, clear_profile_request_slots,
     invalidate_validated_order_check, is_unavailable_other_symbol, log_decision, log_info, now_ms,
-    series_slots, session_gate, supported_timeframes, ticks_slots, AccountView, BridgeState,
-    BridgeStatus, ChartEvent, HistoryRequest, IndicatorSeriesRequest, IndicatorTicksRequest,
-    LiveTarget, MarketSnapshot, Mt5BackendState, Mt5BackendStatus, PortfolioView, ProfileSettings,
-    ProfileSource, QuoteView, ReconciliationStatus, SourceDecision, SourceReason, State,
-    SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView, TickHistoryRequest,
-    TickProfileCancelledView, TickProfileProgress, TickProfileRequest, TickProfileResult,
+    series_slots, session_gate, supported_timeframes, ticks_slots, watch_quotes_inner, AccountView,
+    BridgeState, BridgeStatus, ChartEvent, HistoryRequest, IndicatorSeriesRequest,
+    IndicatorTicksRequest, LiveTarget, MarketSnapshot, Mt5BackendState, Mt5BackendStatus,
+    PortfolioView, ProfileSettings, ProfileSource, QuoteView, ReconciliationStatus, SourceDecision,
+    SourceReason, State, SymbolInfoRequest, SymbolSearchRequest, SymbolSearchResultView,
+    TickHistoryRequest, TickProfileCancelledView, TickProfileProgress, TickProfileRequest,
+    TickProfileResult,
 };
 use super::{require_connected, require_supported_timeframe, shows_symbol};
 use tauri::Emitter;
@@ -674,6 +675,16 @@ pub(crate) enum SymbolSearchOutcome {
     Invalid,
     /// The result matched the expected request and was cached.
     Accepted(SymbolSearchResultView),
+}
+
+/// Sends the watchlist's symbols to the EA so its quotes stream to the window.
+/// Display only: the order ticket, risk and the dispatch gates never read it.
+#[tauri::command]
+pub(crate) fn watch_quotes(
+    state: State<'_, BridgeState>,
+    symbols: Vec<String>,
+) -> Result<(), String> {
+    watch_quotes_inner(&state, symbols)
 }
 
 #[tauri::command]

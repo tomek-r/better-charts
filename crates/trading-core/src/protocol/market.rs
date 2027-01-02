@@ -94,6 +94,146 @@ impl ChartFeedsRequest {
     }
 }
 
+/// Most bytes one watched symbol name may take on the wire; how many names a
+/// request or a frame carries is left to the frame size.
+const MAX_WATCH_SYMBOL_BYTES: usize = 128;
+
+const INVALID_WATCH_QUOTES_REQUEST: &str = "invalid watch quotes request";
+const INVALID_WATCH_QUOTES: &str = "invalid watch quotes";
+
+/// A watched symbol is non-blank and within the wire bound.
+fn is_watch_symbol(symbol: &str) -> bool {
+    !symbol.trim().is_empty() && symbol.len() <= MAX_WATCH_SYMBOL_BYTES
+}
+
+/// Every watched symbol of one request or frame: nameable, and named once.
+fn validate_watch_symbols<'a>(
+    symbols: impl IntoIterator<Item = &'a str>,
+    error: &'static str,
+) -> Result<(), &'static str> {
+    let mut seen = std::collections::HashSet::new();
+    for symbol in symbols {
+        if !is_watch_symbol(symbol) || !seen.insert(symbol) {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// The symbols a watchlist shows. The latest list replaces the one before, and
+/// an empty list stops the feed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WatchQuotesRequest {
+    pub symbols: Vec<String>,
+}
+
+impl WatchQuotesRequest {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        validate_watch_symbols(
+            self.symbols.iter().map(String::as_str),
+            INVALID_WATCH_QUOTES_REQUEST,
+        )
+    }
+}
+
+/// One frame of the watchlist's quote feed. `quotes` holds only the symbols
+/// whose price or market state changed; `unavailable` names the symbols the
+/// terminal does not have.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WatchQuotes {
+    pub quotes: Vec<WatchQuote>,
+    #[serde(default)]
+    pub unavailable: Vec<String>,
+}
+
+impl WatchQuotes {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.quotes.is_empty() && self.unavailable.is_empty() {
+            return Err(INVALID_WATCH_QUOTES);
+        }
+        validate_watch_symbols(
+            self.quotes
+                .iter()
+                .map(|quote| quote.symbol.as_str())
+                .chain(self.unavailable.iter().map(String::as_str)),
+            INVALID_WATCH_QUOTES,
+        )?;
+        for quote in &self.quotes {
+            quote.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// One watched symbol's price and market state. `tick` is `null` while MT5 has
+/// no price for the symbol.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WatchQuote {
+    pub symbol: String,
+    pub tick: Option<WatchTick>,
+    /// Raw `SYMBOL_CHART_MODE`; `None` from an EA that reports none, which reads
+    /// as the bid.
+    #[serde(default)]
+    pub chart_mode: Option<u32>,
+    pub is_open: bool,
+}
+
+/// A wire price holds a price only once MT5 has delivered one: MT5 reports a
+/// bid or a last it has not delivered as zero, so a zero — and malformed text —
+/// means the symbol has no price rather than a price of nothing.
+fn is_delivered_price(price: &str) -> bool {
+    decimal(price, INVALID_WATCH_QUOTES).is_ok_and(|value| !value.is_zero())
+}
+
+impl WatchQuote {
+    /// The price the symbol's chart is built from: the last price when its
+    /// chart mode names it, the bid otherwise. `None` while MT5 has no price,
+    /// which includes a price MT5 reports as zero because it has not delivered
+    /// one yet; a zero last leaves the bid of a bid-mode chart in place.
+    pub fn last_price(&self) -> Option<&str> {
+        let tick = self.tick.as_ref()?;
+        let price = match price_basis_of(self.chart_mode) {
+            PriceBasis::Last => tick.last.as_str(),
+            PriceBasis::Bid => tick.bid.as_str(),
+        };
+        is_delivered_price(price).then_some(price)
+    }
+
+    fn validate(&self) -> Result<(), &'static str> {
+        if self
+            .chart_mode
+            .is_some_and(|chart_mode| !is_known_chart_mode(chart_mode))
+        {
+            return Err(INVALID_WATCH_QUOTES);
+        }
+        if let Some(tick) = self.tick.as_ref() {
+            tick.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// The price MT5 last quoted for a watched symbol.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WatchTick {
+    pub time_ms: i64,
+    pub bid: String,
+    pub ask: String,
+    pub last: String,
+}
+
+impl WatchTick {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.time_ms <= 0 {
+            return Err(INVALID_WATCH_QUOTES);
+        }
+        for price in [&self.bid, &self.ask, &self.last] {
+            decimal(price, INVALID_WATCH_QUOTES)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MarketCandle {
     pub time_ms: i64,
@@ -348,12 +488,7 @@ impl BrokerSymbol {
     /// The price MT5 builds this symbol's bars from, so the host can build tick,
     /// seconds and range bars and footprint trades from the same side.
     pub fn price_basis(&self) -> PriceBasis {
-        // MT5's default chart mode — and what an EA older than 1.020, which
-        // reports none, is treated as — is the bid.
-        match self.chart_mode {
-            Some(CHART_MODE_LAST) => PriceBasis::Last,
-            _ => PriceBasis::Bid,
-        }
+        price_basis_of(self.chart_mode)
     }
 }
 
@@ -363,6 +498,16 @@ const CHART_MODE_LAST: u32 = 1;
 
 fn is_known_chart_mode(chart_mode: u32) -> bool {
     chart_mode == CHART_MODE_BID || chart_mode == CHART_MODE_LAST
+}
+
+/// The price MT5 builds a symbol's bars from, read from its raw chart mode: the
+/// last price only for MT5's last-price mode, and the bid — MT5's default — for
+/// every other value, including the mode an EA older than 1.020 omits.
+fn price_basis_of(chart_mode: Option<u32>) -> PriceBasis {
+    match chart_mode {
+        Some(CHART_MODE_LAST) => PriceBasis::Last,
+        _ => PriceBasis::Bid,
+    }
 }
 
 /// The price MT5 builds a symbol's bars from. It differs per broker and per

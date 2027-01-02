@@ -22,8 +22,8 @@ import {
   watchlistDrawer,
 } from './helpers/watchlistPage';
 
-/** The account the stub's bridge connects to, named on the menu's first line as its login and server. */
-const ACCOUNT_LINE = '50123456, Broker-Demo';
+/** The account the stub's bridge connects to, named on the menu's first line by login, server and holder. */
+const ACCOUNT_LINE = '50123456, Broker-Demo, Demo Trader';
 
 /** The open, switch and close cycles a case runs before it takes its detached-panel baseline. */
 const CYCLES_BEFORE_BASELINE = 2;

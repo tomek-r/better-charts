@@ -3,7 +3,7 @@
 //| MT5 bridge: market data and guarded trading commands.   |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_EXPERT_VERSION "1.031"
+#define BRIDGE_EXPERT_VERSION "1.032"
 #property version BRIDGE_EXPERT_VERSION
 #property description "Better Charts MT5 bridge: market data and trading commands."
 
@@ -32,6 +32,16 @@ input bool InpBridgeTimingLog = false;
 // The most one timer turn spends on the feeds of the charts beside the active
 // one, so a queued order command never waits for all of them.
 #define BRIDGE_FEED_WORK_SLICE_MS 12
+// The watchlist's round period and the most one timer turn spends on it, so the
+// list never delays an order command or the active chart.
+#define BRIDGE_WATCH_POLL_MS 250
+#define BRIDGE_WATCH_WORK_SLICE_MS 4
+// MarketSessionOpen walks the broker's session table, so a watched symbol asks
+// it at most this often.
+#define BRIDGE_WATCH_SESSION_MS 2000
+// The characters one watch_quotes frame may spend on entries; the negotiated
+// half-frame bound may tighten it.
+#define BRIDGE_WATCH_FRAME_CHARS 65536
 // The timing log prints one line per period of this length.
 #define BRIDGE_TIMING_PERIOD_MS 10000
 // The charts the app may follow at once.
@@ -100,6 +110,8 @@ uint g_max_ticks_per_page=5000;
 bool g_partial_close_enabled=false;
 // Negotiated per session in hello_ack; no live tick stream is pushed unless true.
 bool g_tick_stream_enabled=false;
+// Negotiated per session in hello_ack; no watchlist prices are pushed unless true.
+bool g_watch_quotes_enabled=false;
 ulong g_trade_sequence=0;
 string g_session_id="";
 // One followed chart symbol's live quote and the millisecond its next
@@ -245,6 +257,7 @@ void ScheduleReconnect()
 void CloseConnection()
   {
    ResetChartFeeds();
+   ResetWatchedSymbols();
    ClearPendingSymbolSearch();
    ClearPendingSymbolInfo();
    if(g_socket!=INVALID_HANDLE)
@@ -386,7 +399,7 @@ string ControlType(const string json)
    static string types[]=
      {
       "hello_ack","heartbeat_ack","history_request","tick_history_request","chart_feed_request","chart_feeds_request",
-      "symbol_search_request","symbol_info_request","risk_quote_request",
+      "watch_quotes_request","symbol_search_request","symbol_info_request","risk_quote_request",
       "order_check_request","reconcile_request","order_submit_request",
       "order_modify_request","order_close_request","order_cancel_request","error"
      };
@@ -578,7 +591,7 @@ bool SendHello()
    // change is reported against what the app was told.
    g_reported_trading_enabled=TradingEnabled();
    g_broker_link_dropped=(TerminalInfoInteger(TERMINAL_CONNECTED)==0);
-   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"partial_close\":true,\"tick_stream\":true,\"chart_feeds\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,SupportedTimeframesJson(),(g_reported_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
+   string hello=StringFormat("{\"v\":%d,\"type\":\"hello\",\"id\":\"ea-%I64u\",\"session_id\":null,\"sent_at_ms\":%I64u,\"payload\":{\"token\":\"%s\",\"terminal_id\":\"%s\",\"terminal_build\":%s,\"account_login\":\"%s\",\"broker_server\":\"%s\",\"chart_symbol\":\"%s\",\"expert_version\":\"%s\",\"partial_close\":true,\"tick_stream\":true,\"chart_feeds\":true,\"watch_quotes\":true,\"supported_timeframes\":%s,\"trading_enabled\":%s,\"transfer_limits\":{\"max_frame_bytes\":%u,\"max_ticks_per_page\":%u}}}",BRIDGE_PROTOCOL_VERSION,g_message_id,(ulong)TimeGMT()*1000,JsonEscape(InpBridgeToken),terminal_id,terminal_build,account_login,broker_server,JsonEscape(_Symbol),BRIDGE_EXPERT_VERSION,SupportedTimeframesJson(),(g_reported_trading_enabled ? "true" : "false"),InpBridgeMaxFrameMiB*1048576,InpBridgeMaxTicksPerPage);
    return SendFrame(hello);
   }
 
@@ -602,20 +615,21 @@ string MarginAtFillJson(const bool is_buy,const string symbol,const double volum
    return AmountJsonOrNull(margin,false,digits);
   }
 
-// Broker company (ACCOUNT_COMPANY) for display. Trimmed and capped at 128
-// characters so the app's bound always holds; an empty name reports null.
-string AccountCompanyJson()
+// Broker company (ACCOUNT_COMPANY) or account name (ACCOUNT_NAME) for display:
+// trimmed and capped at 128 characters so the app's bound always holds, an
+// empty text reports null.
+string AccountTextJson(const ENUM_ACCOUNT_INFO_STRING property)
   {
-   string company=AccountInfoString(ACCOUNT_COMPANY);
-   StringTrimLeft(company);
-   StringTrimRight(company);
-   if(StringLen(company)>128)
+   string text=AccountInfoString(property);
+   StringTrimLeft(text);
+   StringTrimRight(text);
+   if(StringLen(text)>128)
      {
-      company=StringSubstr(company,0,128);
-      StringTrimRight(company);
+      text=StringSubstr(text,0,128);
+      StringTrimRight(text);
      }
-   if(company=="") return "null";
-   return "\""+JsonEscape(company)+"\"";
+   if(text=="") return "null";
+   return "\""+JsonEscape(text)+"\"";
   }
 
 // Decimal digits of the account currency: the broker's value when it is usable,
@@ -652,11 +666,11 @@ string AccountPayload()
    const string margin_call_level=(levels_known ? AmountJsonOrNull(AccountInfoDouble(ACCOUNT_MARGIN_SO_CALL),false,levels_digits) : "null");
    const string stop_out_level=(levels_known ? AmountJsonOrNull(AccountInfoDouble(ACCOUNT_MARGIN_SO_SO),false,levels_digits) : "null");
    const string levels_mode_json=(levels_known ? IntegerToString(levels_mode) : "null");
-   return StringFormat("{\"account_login\":\"%s\",\"broker_server\":\"%s\",\"currency\":\"%s\",\"currency_digits\":%d,\"balance\":\"%s\",\"equity\":\"%s\",\"margin\":\"%s\",\"free_margin\":\"%s\",\"margin_level\":\"%s\",\"leverage\":%d,\"margin_mode\":%d,\"trade_allowed\":%s,\"expert_allowed\":%s,\"account_trade_mode\":%I64d,\"account_trade_mode_name\":\"%s\",\"margin_call_level\":%s,\"stop_out_level\":%s,\"margin_levels_mode\":%s,\"margin_levels_unit\":\"%s\",\"account_company\":%s}",
+   return StringFormat("{\"account_login\":\"%s\",\"broker_server\":\"%s\",\"currency\":\"%s\",\"currency_digits\":%d,\"balance\":\"%s\",\"equity\":\"%s\",\"margin\":\"%s\",\"free_margin\":\"%s\",\"margin_level\":\"%s\",\"leverage\":%d,\"margin_mode\":%d,\"trade_allowed\":%s,\"expert_allowed\":%s,\"account_trade_mode\":%I64d,\"account_trade_mode_name\":\"%s\",\"margin_call_level\":%s,\"stop_out_level\":%s,\"margin_levels_mode\":%s,\"margin_levels_unit\":\"%s\",\"account_company\":%s,\"account_name\":%s}",
                        JsonEscape(IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN))),JsonEscape(AccountInfoString(ACCOUNT_SERVER)),JsonEscape(AccountInfoString(ACCOUNT_CURRENCY)),amount_digits,
                        DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE),amount_digits),DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY),amount_digits),DoubleToString(margin,amount_digits),DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE),amount_digits),DoubleToString(margin_level,4),
                        AccountInfoInteger(ACCOUNT_LEVERAGE),AccountInfoInteger(ACCOUNT_MARGIN_MODE),(AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)!=0?"true":"false"),(AccountInfoInteger(ACCOUNT_TRADE_EXPERT)!=0?"true":"false"),trade_mode,trade_mode_name,
-                       margin_call_level,stop_out_level,levels_mode_json,levels_unit,AccountCompanyJson());
+                       margin_call_level,stop_out_level,levels_mode_json,levels_unit,AccountTextJson(ACCOUNT_COMPANY),AccountTextJson(ACCOUNT_NAME));
   }
 
 // True when the terminal now reports a different login/server than the one the
@@ -2079,12 +2093,12 @@ int JsonBlockEnd(const string text,const int start,const ushort open_char,const 
    return -1;
   }
 
-// The text of the `feeds` array, delimiters included, or "" when the request
-// holds none: a bracket inside a quoted symbol never ends it.
-bool FeedArrayText(const string json,string &text)
+// The text of the `field` array of a request, delimiters included, or "" when
+// the request holds none: a bracket inside a quoted string never ends it.
+bool JsonArrayText(const string json,const string field,string &text)
   {
    text="";
-   const string marker="\"feeds\"";
+   const string marker="\""+field+"\"";
    const int marker_at=StringFind(json,marker);
    if(marker_at<0) return false;
    int index=JsonNextValueStart(json,marker_at+StringLen(marker));
@@ -2113,7 +2127,7 @@ bool CollectChartFeeds(const string json,string &symbols[],string &timeframe_nam
   {
    count=0;
    string array_text="";
-   if(!FeedArrayText(json,array_text)) return false;
+   if(!JsonArrayText(json,"feeds",array_text)) return false;
    const int length=StringLen(array_text);
    int position=1;
    bool closed=false;
@@ -2306,6 +2320,219 @@ void PollMarketData()
       if(index>=ArraySize(g_symbol_feeds)) index=0;
      }
    g_next_symbol_feed=index;
+  }
+
+//--- watched symbols: the watchlist's prices, polled without delaying orders ---
+
+enum WatchPollResult { WATCH_POLL_UNCHANGED=0, WATCH_POLL_QUOTE=1, WATCH_POLL_UNAVAILABLE=2 };
+
+// One watched symbol's poll state. `selected` turns true once EnsureSymbol put
+// the symbol in Market Watch; `last_tick` (a zeroed tick when the newest entry
+// carried none) and `last_is_open` are the values that entry carries; `sent`
+// marks that an entry reached the host, which is also how a refused symbol is
+// reported once and then skipped; and `last_session_check_ms` bounds
+// MarketSessionOpen to one call per BRIDGE_WATCH_SESSION_MS.
+struct WatchedSymbol
+  {
+   string  symbol;
+   bool    selected;
+   MqlTick last_tick;
+   bool    last_is_open;
+   bool    sent;
+   ulong   last_session_check_ms;
+  };
+WatchedSymbol g_watched_symbols[];
+// The symbol the current round polls next, and the earliest tick the next round
+// may start at.
+int g_watch_next_symbol=0;
+ulong g_watch_next_round_ms=0;
+
+// Empties the watch list and forgets every poll state, so a new request or a
+// new session starts from no symbol at all.
+void ResetWatchedSymbols()
+  {
+   ArrayResize(g_watched_symbols,0);
+   g_watch_next_symbol=0;
+   g_watch_next_round_ms=0;
+  }
+
+// One watched quote tick: decimal price strings and the quote's millisecond,
+// which is positive because an unpriced tick never takes this path.
+string WatchTickJson(const MqlTick &tick,const int digits)
+  {
+   return StringFormat("{\"time_ms\":%I64d,\"bid\":\"%s\",\"ask\":\"%s\",\"last\":\"%s\"}",
+                       tick.time_msc,DoubleToString(tick.bid,digits),DoubleToString(tick.ask,digits),DoubleToString(tick.last,digits));
+  }
+
+// One entry of a watch_quotes frame: the symbol, its tick (null while MT5 has
+// no price, which a zeroed tick says), its chart mode (0 bid, 1 last) and its
+// market session.
+string WatchQuoteEntryJson(const string symbol,const MqlTick &tick,const bool is_open)
+  {
+   const int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
+   const string tick_json=(tick.time_msc>0 ? WatchTickJson(tick,digits) : "null");
+   return StringFormat("{\"symbol\":\"%s\",\"tick\":%s,\"chart_mode\":%I64d,\"is_open\":%s}",
+                       JsonEscape(symbol),tick_json,SymbolInfoInteger(symbol,SYMBOL_CHART_MODE),(is_open?"true":"false"));
+  }
+
+// What one poll of one watched symbol asks the frame to carry. The symbol is
+// ensured on its first poll and a refused one is reported once, never polled
+// again. Only terminal reads belong here: a daily series MT5 still has to build
+// would block the order thread.
+WatchPollResult PollWatchedSymbol(const int index,const ulong now,MqlTick &tick,bool &is_open)
+  {
+   MqlTick empty_tick={};
+   tick=empty_tick;
+   is_open=false;
+   const WatchedSymbol watched=g_watched_symbols[index];
+   if(!watched.selected)
+     {
+      if(watched.sent) return WATCH_POLL_UNCHANGED;
+      if(!EnsureSymbol(watched.symbol)) return WATCH_POLL_UNAVAILABLE;
+      g_watched_symbols[index].selected=true;
+     }
+   MqlTick live;
+   if(SymbolInfoTick(watched.symbol,live) && live.time_msc>0) tick=live;
+   is_open=watched.last_is_open;
+   if(watched.last_session_check_ms==0 || now-watched.last_session_check_ms>=BRIDGE_WATCH_SESSION_MS)
+     {
+      is_open=MarketSessionOpen(watched.symbol);
+      g_watched_symbols[index].last_session_check_ms=now;
+     }
+   const bool tick_changed=(tick.time_msc>0)!=(watched.last_tick.time_msc>0) ||
+                            tick.bid!=watched.last_tick.bid || tick.ask!=watched.last_tick.ask || tick.last!=watched.last_tick.last;
+   if(watched.sent && !tick_changed && is_open==watched.last_is_open) return WATCH_POLL_UNCHANGED;
+   return WATCH_POLL_QUOTE;
+  }
+
+// Publishes the watchlist's prices: at most one watch_quotes frame per turn,
+// carrying only that turn's entries. A round over the list starts at most every
+// BRIDGE_WATCH_POLL_MS and one turn spends at most BRIDGE_WATCH_WORK_SLICE_MS on
+// it, so the next turn goes on where this one stopped and an order command or
+// the active chart never waits for the list.
+void PollWatchedSymbols()
+  {
+   if(g_state!=BRIDGE_READY || !g_watch_quotes_enabled) return;
+   const int total=ArraySize(g_watched_symbols);
+   if(total==0) return;
+   if(g_inflight || g_queue_count>0) return;
+   const ulong now=GetTickCount64();
+   if(g_watch_next_symbol>=total)
+     {
+      if(now<g_watch_next_round_ms) return;
+      g_watch_next_symbol=0;
+      g_watch_next_round_ms=now+BRIDGE_WATCH_POLL_MS;
+     }
+   const int half_frame=(int)(g_max_frame_bytes/2);
+   const int budget=(half_frame<BRIDGE_WATCH_FRAME_CHARS ? half_frame : BRIDGE_WATCH_FRAME_CHARS);
+   const ulong started_us=GetMicrosecondCount();
+   string quotes_json="";
+   string unavailable_json="";
+   int pending[];
+   int pending_count=0;
+   int entry_chars=0;
+   while(g_watch_next_symbol<total)
+     {
+      if(GetMicrosecondCount()-started_us>=(ulong)BRIDGE_WATCH_WORK_SLICE_MS*1000) break;
+      // Checked before the poll so a symbol's session check is never spent on an
+      // entry the frame cannot carry: the frame passes the budget by at most one
+      // entry, which the half-frame bound has room for, and one entry cannot
+      // block the list.
+      if(entry_chars>=budget) break;
+      const int index=g_watch_next_symbol;
+      MqlTick tick;
+      bool is_open=false;
+      const WatchPollResult result=PollWatchedSymbol(index,now,tick,is_open);
+      if(result==WATCH_POLL_UNCHANGED)
+        {
+         g_watch_next_symbol++;
+         continue;
+        }
+      const string symbol=g_watched_symbols[index].symbol;
+      const string entry=(result==WATCH_POLL_UNAVAILABLE ? "\""+JsonEscape(symbol)+"\"" : WatchQuoteEntryJson(symbol,tick,is_open));
+      if(result==WATCH_POLL_UNAVAILABLE)
+        {
+         if(unavailable_json!="") unavailable_json+=",";
+         unavailable_json+=entry;
+        }
+      else
+        {
+         if(quotes_json!="") quotes_json+=",";
+         quotes_json+=entry;
+         g_watched_symbols[index].last_tick=tick;
+         g_watched_symbols[index].last_is_open=is_open;
+        }
+      ArrayResize(pending,pending_count+1);
+      pending[pending_count]=index;
+      pending_count++;
+      entry_chars+=StringLen(entry);
+      g_watch_next_symbol++;
+     }
+   if(pending_count==0) return;
+   const string payload="{\"quotes\":["+quotes_json+"],\"unavailable\":["+unavailable_json+"]}";
+   if(!SendFrame(SessionEnvelope("watch_quotes","ea-watch-",payload)))
+     {
+      DisconnectAndRetry("watch quotes send failed");
+      return;
+     }
+   // Only a frame that left makes its entries the host's copy; a failed send
+   // ends the session and drops the list with it.
+   for(int i=0;i<pending_count;i++) g_watched_symbols[pending[i]].sent=true;
+  }
+
+// Reads the unique non-empty names of the request's "symbols" array, at most
+// 128 bytes each. The list is bounded by the frame that carried it, so no extra
+// cap can silently drop a requested symbol.
+bool CollectWatchSymbols(const string json,string &symbols[])
+  {
+   ArrayResize(symbols,0);
+   string array_text="";
+   if(!JsonArrayText(json,"symbols",array_text)) return false;
+   const int length=StringLen(array_text);
+   int position=1;
+   bool closed=false;
+   while(position<length)
+     {
+      const ushort c=StringGetCharacter(array_text,position);
+      if(c==' ' || c=='\t' || c=='\n' || c=='\r' || c==',') { position++; continue; }
+      if(c==93) { closed=true; break; }
+      if(c!=34) return false;
+      const int end=StringFind(array_text,"\"",position+1);
+      if(end<0) return false;
+      const string symbol=StringSubstr(array_text,position+1,end-position-1);
+      if(symbol=="" || StringLen(symbol)>128 || SymbolListed(symbols,ArraySize(symbols),symbol)) return false;
+      const int count=ArraySize(symbols);
+      ArrayResize(symbols,count+1);
+      symbols[count]=symbol;
+      position=end+1;
+     }
+   return closed;
+  }
+
+// Replaces the watched list with the request's symbols and forgets every state,
+// so each value is sent again; a message it cannot read whole is refused before
+// anything changes.
+void FollowWatchedSymbols(const string json)
+  {
+   string symbols[];
+   if(!CollectWatchSymbols(json,symbols))
+     {
+      SendProtocolError("INVALID_MESSAGE","invalid watch quotes request");
+      return;
+     }
+   ResetWatchedSymbols();
+   const int count=ArraySize(symbols);
+   ArrayResize(g_watched_symbols,count);
+   MqlTick empty_tick={};
+   for(int i=0;i<count;i++)
+     {
+      g_watched_symbols[i].symbol=symbols[i];
+      g_watched_symbols[i].selected=false;
+      g_watched_symbols[i].last_tick=empty_tick;
+      g_watched_symbols[i].last_is_open=false;
+      g_watched_symbols[i].sent=false;
+      g_watched_symbols[i].last_session_check_ms=0;
+     }
   }
 
 //--- command registry, durable journal, and order-command frames -------------
@@ -3177,6 +3404,7 @@ void HandleFrame(const string json)
       g_max_ticks_per_page=(uint)page_ticks;
       g_partial_close_enabled=JsonBooleanIsTrue(json,"partial_close");
       g_tick_stream_enabled=JsonBooleanIsTrue(json,"tick_stream");
+      g_watch_quotes_enabled=JsonBooleanIsTrue(json,"watch_quotes");
       g_session_id=session_id;
       g_state=BRIDGE_READY;
       g_backoff_index=0;
@@ -3212,6 +3440,7 @@ void HandleFrame(const string json)
       ActivateChartFeed(symbol,timeframe);
      }
    else if(type=="chart_feeds_request") FollowChartFeeds(json);
+   else if(type=="watch_quotes_request") FollowWatchedSymbols(json);
    else if(type=="symbol_search_request")
      {
       const string request_id=JsonStringField(json,"id");
@@ -3323,9 +3552,11 @@ void TryConnect()
    g_session_id="";
    g_partial_close_enabled=false;
    g_tick_stream_enabled=false;
+   g_watch_quotes_enabled=false;
    ClearPendingSymbolSearch();
    ClearPendingSymbolInfo();
    ResetChartFeeds();
+   ResetWatchedSymbols();
    g_last_account_poll_ms=0;
    g_last_portfolio_poll_ms=0;
    g_identity_login="";
@@ -3748,6 +3979,7 @@ void RunTimerTurn()
      }
    PollPendingSymbolSearch();
    PollPendingSymbolInfo();
+   PollWatchedSymbols();
   }
 
 void OnTimer()

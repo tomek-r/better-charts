@@ -39,7 +39,7 @@ use bridge::commands::{
     get_reconciliation_status, modify_order, project_risk_preview, release_live_tick_profile,
     request_history, request_history_page, request_indicator_series, request_indicator_ticks,
     request_order_check, request_risk_preview, request_tick_profile, search_symbols, show_charts,
-    start_mt5_backend, stop_mt5_backend, submit_order,
+    start_mt5_backend, stop_mt5_backend, submit_order, watch_quotes,
 };
 use bridge::connection::run_server;
 use bridge::endpoint::BridgeEndpointControl;
@@ -291,6 +291,7 @@ pub fn run() {
             cancel_tick_profile,
             release_live_tick_profile,
             search_symbols,
+            watch_quotes,
             get_mt5_backend_status,
             start_mt5_backend,
             stop_mt5_backend,

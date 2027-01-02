@@ -332,7 +332,7 @@ pub(crate) async fn flush_outbound(
         )
         .await?;
     }
-    Ok(())
+    flush_watch_quotes(stream, state, session_id).await
 }
 
 /// Writes the chart feeds the EA's live feed follows: the active chart's own
@@ -344,7 +344,7 @@ async fn flush_chart_feed(
     state: &BridgeState,
     session_id: &str,
 ) -> Result<(), ()> {
-    flush_chart_feed_slot(
+    flush_unanswered_slot(
         stream,
         state,
         session_id,
@@ -353,7 +353,7 @@ async fn flush_chart_feed(
         "rust-chart-feed",
     )
     .await?;
-    flush_chart_feed_slot(
+    flush_unanswered_slot(
         stream,
         state,
         session_id,
@@ -364,9 +364,27 @@ async fn flush_chart_feed(
     .await
 }
 
-/// Writes one pending chart feed slot and returns after the write, under the
-/// same session claim that claimed it.
-async fn flush_chart_feed_slot<R: serde::Serialize + Clone>(
+/// Writes the watched symbols the frontend last asked the EA to follow; the EA
+/// answers the request with `watch_quotes` frames, so no slot awaits it.
+async fn flush_watch_quotes(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+) -> Result<(), ()> {
+    flush_unanswered_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_watch_quotes,
+        MessageType::WatchQuotesRequest,
+        "rust-watch-quotes",
+    )
+    .await
+}
+
+/// Writes one pending request the EA answers with frames rather than a reply,
+/// and returns after the write, under the same session claim that claimed it.
+async fn flush_unanswered_slot<R: serde::Serialize + Clone>(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,

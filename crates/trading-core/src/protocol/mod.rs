@@ -36,7 +36,8 @@ pub use market::{
     MarketTick, PriceBasis, QuoteSession, QuoteUpdate, SymbolInfoRequest, SymbolInfoResult,
     SymbolSearchRequest, SymbolSearchResult, TickFootprintHistoryRequest,
     TickFootprintHistorySnapshot, TickHistoryRequest, TickHistorySnapshot, TickPriceCount,
-    TickPriceHistoryRequest, TickPriceHistorySnapshot, TickStream, MAX_CHART_FEEDS,
+    TickPriceHistoryRequest, TickPriceHistorySnapshot, TickStream, WatchQuote, WatchQuotes,
+    WatchQuotesRequest, WatchTick, MAX_CHART_FEEDS,
 };
 pub use orders::{
     protective_price, validate_stop_distances, OrderCancelRequest, OrderCheckError,
@@ -104,6 +105,8 @@ pub enum MessageType {
     HistorySnapshot,
     ChartFeedRequest,
     ChartFeedsRequest,
+    WatchQuotesRequest,
+    WatchQuotes,
     BarUpdate,
     SymbolSearchRequest,
     SymbolSearchResult,

@@ -191,6 +191,51 @@ fn validate_level(level: &FootprintLevel, real_volume: bool) -> Result<(), &'sta
     }
 }
 
+fn watch_quotes_request(symbols: &[&str]) -> WatchQuotesRequest {
+    WatchQuotesRequest {
+        symbols: symbols.iter().map(|symbol| (*symbol).to_owned()).collect(),
+    }
+}
+
+fn watch_tick() -> WatchTick {
+    WatchTick {
+        time_ms: 1_700_000_000_000,
+        bid: "1.10000".to_owned(),
+        ask: "1.10010".to_owned(),
+        last: "1.10005".to_owned(),
+    }
+}
+
+fn watch_quote(symbol: &str) -> WatchQuote {
+    WatchQuote {
+        symbol: symbol.to_owned(),
+        tick: Some(watch_tick()),
+        chart_mode: Some(0),
+        is_open: true,
+    }
+}
+
+/// A quote of `EURUSD` whose tick quotes `bid` and `last` on a chart built
+/// from the price `chart_mode` names.
+fn watch_quote_priced(bid: &str, last: &str, chart_mode: u32) -> WatchQuote {
+    WatchQuote {
+        tick: Some(WatchTick {
+            bid: bid.to_owned(),
+            last: last.to_owned(),
+            ..watch_tick()
+        }),
+        chart_mode: Some(chart_mode),
+        ..watch_quote("EURUSD")
+    }
+}
+
+fn watch_quotes() -> WatchQuotes {
+    WatchQuotes {
+        quotes: vec![watch_quote("EURUSD")],
+        unavailable: Vec::new(),
+    }
+}
+
 #[test]
 fn history_request_rejects_invalid_request_fields() {
     assert_each_change_is_rejected(
@@ -796,5 +841,206 @@ fn footprint_level_values_accept_fractional_sides_with_real_volume() {
             level.sell = "0.5".to_owned();
         })],
         |level| validate_level(level, true),
+    );
+}
+
+#[test]
+fn watch_quotes_request_rejects_blank_oversized_and_repeated_symbols() {
+    assert_each_change_is_rejected(
+        &watch_quotes_request(&["EURUSD", "GBPUSD"]),
+        &[
+            ("symbol blank", |request| {
+                request.symbols[0] = " ".to_owned()
+            }),
+            ("symbol oversized", |request| {
+                request.symbols[0] = "x".repeat(129)
+            }),
+            ("symbol repeated", |request| {
+                request.symbols[1] = "EURUSD".to_owned()
+            }),
+        ],
+        WatchQuotesRequest::validate,
+        "invalid watch quotes request",
+    );
+}
+
+#[test]
+fn watch_quotes_request_accepts_an_empty_list_and_the_symbol_bound() {
+    assert_each_change_is_accepted(
+        &watch_quotes_request(&["EURUSD"]),
+        &[
+            ("empty list stops the feed", |request| {
+                request.symbols.clear()
+            }),
+            ("symbol at the byte bound", |request| {
+                request.symbols[0] = "x".repeat(128)
+            }),
+        ],
+        WatchQuotesRequest::validate,
+    );
+}
+
+#[test]
+fn watch_quotes_rejects_a_frame_with_no_entry() {
+    assert_each_change_is_rejected(
+        &watch_quotes(),
+        &[("no quote and no unavailable symbol", |frame| {
+            frame.quotes.clear();
+            frame.unavailable.clear();
+        })],
+        WatchQuotes::validate,
+        "invalid watch quotes",
+    );
+}
+
+#[test]
+fn watch_quotes_rejects_bad_symbols_and_chart_modes() {
+    assert_each_change_is_rejected(
+        &watch_quotes(),
+        &[
+            ("symbol blank", |frame| {
+                frame.quotes[0].symbol = " ".to_owned()
+            }),
+            ("symbol oversized", |frame| {
+                frame.quotes[0].symbol = "x".repeat(129)
+            }),
+            ("unavailable symbol blank", |frame| {
+                frame.unavailable = vec![" ".to_owned()]
+            }),
+            ("unavailable symbol oversized", |frame| {
+                frame.unavailable = vec!["x".repeat(129)]
+            }),
+            ("symbol quoted and unavailable", |frame| {
+                frame.unavailable = vec!["EURUSD".to_owned()]
+            }),
+            ("symbol quoted twice", |frame| {
+                frame.quotes.push(watch_quote("EURUSD"))
+            }),
+            ("chart mode unknown", |frame| {
+                frame.quotes[0].chart_mode = Some(7)
+            }),
+        ],
+        WatchQuotes::validate,
+        "invalid watch quotes",
+    );
+}
+
+#[test]
+fn watch_quotes_rejects_bad_tick_prices_and_times() {
+    assert_each_change_is_rejected(
+        &watch_quotes(),
+        &[
+            ("bid not a decimal", |frame| {
+                frame.quotes[0].tick = Some(WatchTick {
+                    bid: "x".into(),
+                    ..watch_tick()
+                })
+            }),
+            ("ask not a decimal", |frame| {
+                frame.quotes[0].tick = Some(WatchTick {
+                    ask: "x".into(),
+                    ..watch_tick()
+                })
+            }),
+            ("last not a decimal", |frame| {
+                frame.quotes[0].tick = Some(WatchTick {
+                    last: "x".into(),
+                    ..watch_tick()
+                })
+            }),
+            ("time at epoch", |frame| {
+                frame.quotes[0].tick = Some(WatchTick {
+                    time_ms: 0,
+                    ..watch_tick()
+                })
+            }),
+            ("time before epoch", |frame| {
+                frame.quotes[0].tick = Some(WatchTick {
+                    time_ms: -1,
+                    ..watch_tick()
+                })
+            }),
+        ],
+        WatchQuotes::validate,
+        "invalid watch quotes",
+    );
+}
+
+#[test]
+fn watch_quotes_accepts_a_tickless_quote_and_unavailable_names_alone() {
+    assert_each_change_is_accepted(
+        &watch_quotes(),
+        &[
+            ("no price yet", |frame| frame.quotes[0].tick = None),
+            ("chart mode absent", |frame| {
+                frame.quotes[0].chart_mode = None
+            }),
+            ("last chart mode", |frame| {
+                frame.quotes[0].chart_mode = Some(1)
+            }),
+            ("first millisecond", |frame| {
+                frame.quotes[0].tick = Some(WatchTick {
+                    time_ms: 1,
+                    ..watch_tick()
+                })
+            }),
+            ("only unavailable symbols", |frame| {
+                frame.quotes.clear();
+                frame.unavailable = vec!["NOSUCH".to_owned()];
+            }),
+        ],
+        WatchQuotes::validate,
+    );
+}
+
+#[test]
+fn watch_quote_last_price_follows_the_chart_mode() {
+    let quote = |chart_mode: Option<u32>| WatchQuote {
+        chart_mode,
+        ..watch_quote("EURUSD")
+    };
+    assert_eq!(quote(Some(0)).last_price(), Some("1.10000"));
+    assert_eq!(quote(Some(1)).last_price(), Some("1.10005"));
+    assert_eq!(quote(None).last_price(), Some("1.10000"));
+    let tickless = WatchQuote {
+        tick: None,
+        ..watch_quote("EURUSD")
+    };
+    assert_eq!(tickless.last_price(), None);
+}
+
+#[test]
+fn watch_quote_last_price_is_none_for_a_price_mt5_has_not_delivered() {
+    let zero_bid = watch_quote_priced("0.00000", "1.10005", CHART_MODE_BID);
+    assert_eq!(zero_bid.last_price(), None);
+    let zero_last = watch_quote_priced("1.10000", "0.00000", CHART_MODE_LAST);
+    assert_eq!(zero_last.last_price(), None);
+}
+
+#[test]
+fn watch_quote_last_price_keeps_the_bid_of_a_bid_mode_chart_with_no_last() {
+    let zero_last = watch_quote_priced("1.10000", "0.00000", CHART_MODE_BID);
+    assert_eq!(zero_last.last_price(), Some("1.10000"));
+}
+
+#[test]
+fn watch_quotes_accepts_a_quote_whose_price_is_not_yet_delivered() {
+    assert_each_change_is_accepted(
+        &watch_quotes(),
+        &[
+            ("bid not delivered", |frame| {
+                frame.quotes[0].tick = Some(WatchTick {
+                    bid: "0.00000".to_owned(),
+                    ..watch_tick()
+                })
+            }),
+            ("last not delivered", |frame| {
+                frame.quotes[0].tick = Some(WatchTick {
+                    last: "0.00000".to_owned(),
+                    ..watch_tick()
+                })
+            }),
+        ],
+        WatchQuotes::validate,
     );
 }

@@ -302,6 +302,18 @@ test('normalizing a quote keeps the camelCase fields over their snake_case twins
   });
 });
 
+/** Mode, threshold and owner fields that both wire-format tests expect to read unchanged. */
+const SHARED_ACCOUNT_FIELDS = {
+  accountTradeMode: 2,
+  accountTradeModeName: 'real',
+  marginCallLevel: '50.00',
+  stopOutLevel: '20.00',
+  marginLevelsMode: 1,
+  marginLevelsUnit: 'percent',
+  accountCompany: 'Broker Ltd',
+  accountName: 'Jane Trader',
+};
+
 test('normalizing an account reads the snake_case wire fields', () => {
   const account = normalizeAccount({
     account_login: '5001234',
@@ -324,6 +336,7 @@ test('normalizing an account reads the snake_case wire fields', () => {
     margin_levels_mode: 1,
     margin_levels_unit: 'percent',
     account_company: 'Broker Ltd',
+    account_name: 'Jane Trader',
   });
   expect(account).toEqual({
     accountLogin: '5001234',
@@ -339,13 +352,7 @@ test('normalizing an account reads the snake_case wire fields', () => {
     marginMode: 2,
     tradeAllowed: true,
     expertAllowed: true,
-    accountTradeMode: 2,
-    accountTradeModeName: 'real',
-    marginCallLevel: '50.00',
-    stopOutLevel: '20.00',
-    marginLevelsMode: 1,
-    marginLevelsUnit: 'percent',
-    accountCompany: 'Broker Ltd',
+    ...SHARED_ACCOUNT_FIELDS,
   });
 });
 
@@ -371,6 +378,7 @@ test('normalizing an empty account falls back to blank defaults and unknown thre
     marginLevelsMode: null,
     marginLevelsUnit: 'unknown',
     accountCompany: null,
+    accountName: null,
   });
 });
 
@@ -402,6 +410,8 @@ test('normalizing an account keeps the camelCase fields over their snake_case tw
     margin_levels_unit: 'money',
     accountCompany: 'Broker Ltd',
     account_company: 'Other Ltd',
+    accountName: 'Jane Trader',
+    account_name: 'Other Trader',
   });
   expect(account).toEqual({
     accountLogin: '7001234',
@@ -417,13 +427,7 @@ test('normalizing an account keeps the camelCase fields over their snake_case tw
     marginMode: 2,
     tradeAllowed: false,
     expertAllowed: false,
-    accountTradeMode: 2,
-    accountTradeModeName: 'real',
-    marginCallLevel: '50.00',
-    stopOutLevel: '20.00',
-    marginLevelsMode: 1,
-    marginLevelsUnit: 'percent',
-    accountCompany: 'Broker Ltd',
+    ...SHARED_ACCOUNT_FIELDS,
   });
 });
 

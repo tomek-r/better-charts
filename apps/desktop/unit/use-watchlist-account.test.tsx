@@ -18,6 +18,12 @@ const DEMO: WatchlistAccount = { accountKey: '50123456@Broker-Demo', login: '501
 /** The second account as the hook answers it. */
 const OTHER: WatchlistAccount = { accountKey: '50999999@Broker-Demo', login: '50999999', server: 'Broker-Demo' };
 
+/** The demo account as the hook answers it while its snapshot reports the holder's name. */
+const NAMED_DEMO: WatchlistAccount = { ...DEMO, name: 'Jane Trader' };
+
+/** The demo account's snapshot as the bridge reports it with the holder's name. */
+const NAMED_ACCOUNT: AccountSnapshot = { ...TRADED_ACCOUNT, accountName: 'Jane Trader' };
+
 /** Stored text that names no account, every one of which the hook reads as none. */
 const UNREADABLE_STORED_ACCOUNTS = [
   '{"login":"50123456"}',
@@ -104,6 +110,36 @@ test('the account remembered earlier answers while no account is connected', () 
 
   const later = createIsolatedBridgeSession();
   const { result } = renderHook(useWatchlistAccount, { wrapper: bridgeSessionWrapperOf(later) });
+
+  expect(result.current).toEqual(DEMO);
+});
+
+test('the connected account answers the holder name its snapshot reports beside its login and server', () => {
+  const { result } = renderAccount(NAMED_ACCOUNT);
+
+  expect(result.current).toEqual(NAMED_DEMO);
+});
+
+test('a connected account with a holder name remembers only its login and server', () => {
+  renderAccount(NAMED_ACCOUNT);
+
+  expect(rememberedAccount()).toEqual({ login: '50123456', server: 'Broker-Demo' });
+});
+
+test('the account remembered from a session with a holder name answers no name later', () => {
+  const { unmount } = renderAccount(NAMED_ACCOUNT);
+  unmount();
+
+  const { result } = renderHook(useWatchlistAccount, {
+    wrapper: bridgeSessionWrapperOf(createIsolatedBridgeSession()),
+  });
+
+  expect(result.current).toEqual(DEMO);
+  expect(result.current?.name).toBeUndefined();
+});
+
+test('a snapshot that reports no holder name answers no name', () => {
+  const { result } = renderAccount({ ...TRADED_ACCOUNT, accountName: null });
 
   expect(result.current).toEqual(DEMO);
 });
