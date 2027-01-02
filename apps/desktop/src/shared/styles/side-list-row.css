@@ -29,7 +29,7 @@
 .object-tree-row:hover .object-tree-row-action,
 .object-tree-row:focus-within .object-tree-row-action,
 .watchlist-row:hover .watchlist-row-remove,
-.watchlist-row:focus-within .watchlist-row-remove,
+.watchlist-row-remove:focus,
 .watchlist-row:hover .watchlist-section-action,
 .watchlist-row:focus-within .watchlist-section-action {
   opacity: 1;

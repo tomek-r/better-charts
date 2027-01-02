@@ -3,8 +3,21 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useRef, useState, type RefObject } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { movedEntry, withSectionFolded, withSectionTitle } from '../src/features/watchlist/watchlistOrder';
-import { WatchlistRows, type WatchlistSectionActions } from '../src/features/watchlist/WatchlistRows';
+import {
+  WatchlistRows,
+  type WatchlistPrices,
+  type WatchlistSectionActions,
+} from '../src/features/watchlist/WatchlistRows';
+import {
+  WATCHLIST_PRICE_COLUMNS,
+  nextSort,
+  type WatchlistColumn,
+  type WatchlistPriceColumn,
+  type WatchlistSort,
+} from '../src/features/watchlist/watchlistSort';
+import { MISSING_VALUE_TEXT } from '../src/features/watchlist/watchQuoteText';
 import type { WatchlistEntry } from '../src/features/watchlist/watchlists';
+import type { BridgeState, WatchQuote } from '../src/shared/bridge/types';
 import type { DropEdge } from '../src/shared/ui/reorder/rowDropTarget';
 import {
   ABOVE_MIDDLE,
@@ -75,11 +88,12 @@ interface RowsLog {
   renamed: ReportedRename[];
   folded: ReportedFold[];
   moved: ReportedMove[];
+  sorted: WatchlistColumn[];
 }
 
 /** The log of a case that has asked its host for nothing yet. */
 function emptyLog(): RowsLog {
-  return { opened: [], removed: [], removedSections: [], renamed: [], folded: [], moved: [] };
+  return { opened: [], removed: [], removedSections: [], renamed: [], folded: [], moved: [], sorted: [] };
 }
 
 /** The panel in miniature: the add button its header keeps, beside the rows of the one list it shows. */
@@ -88,15 +102,32 @@ interface RowsHostProps {
   readonly activeSymbol: string | undefined;
   readonly connected: boolean;
   readonly log: RowsLog;
+  readonly prices: WatchlistPrices;
+  readonly columns: readonly WatchlistPriceColumn[];
+  readonly initialSort: WatchlistSort | undefined;
   /** Whether the host applies what its rows ask for: a refused change renders the very same rows anew. */
   readonly refuseChanges?: boolean;
 }
 
-function RowsHost({ initialEntries, activeSymbol, connected, log, refuseChanges = false }: RowsHostProps) {
+function RowsHost({
+  initialEntries,
+  activeSymbol,
+  connected,
+  log,
+  prices,
+  columns,
+  initialSort,
+  refuseChanges = false,
+}: RowsHostProps) {
   const [entries, setEntries] = useState(initialEntries);
+  const [sort, setSort] = useState(initialSort);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const apply = (next: readonly WatchlistEntry[]) => {
     setEntries([...(refuseChanges ? entries : next)]);
+  };
+  const changeSort = (column: WatchlistColumn) => {
+    log.sorted.push(column);
+    setSort(nextSort(sort, column));
   };
   return (
     <>
@@ -108,6 +139,10 @@ function RowsHost({ initialEntries, activeSymbol, connected, log, refuseChanges 
         entries={entries}
         activeSymbol={activeSymbol}
         connected={connected}
+        prices={prices}
+        columns={columns}
+        sort={sort}
+        onSort={changeSort}
         addButtonRef={addButtonRef}
         onOpenSymbol={(symbol) => {
           log.opened.push(symbol);
@@ -138,16 +173,36 @@ function RowsHost({ initialEntries, activeSymbol, connected, log, refuseChanges 
   );
 }
 
+/** The prices of a case that passes none: no quotes, no unavailable symbols, connected. */
+const NO_PRICES: WatchlistPrices = {
+  quotes: new Map(),
+  unavailable: new Set(),
+  bridgeState: 'connected',
+  serverTimeMs: undefined,
+};
+
 /** The chart symbol and the connection a case renders its rows with; rows start connected to no symbol. */
 interface RowsOptions {
   readonly activeSymbol?: string;
   readonly connected?: boolean;
   readonly refuseChanges?: boolean;
+  readonly columns?: readonly WatchlistPriceColumn[];
+  readonly quotes?: ReadonlyMap<string, WatchQuote>;
+  readonly unavailable?: ReadonlySet<string>;
+  readonly bridgeState?: BridgeState;
+  readonly serverTimeMs?: number;
+  readonly initialSort?: WatchlistSort;
 }
 
 /** Renders the rows of one list over the case's options and hands back the log the rows wrote to. */
 function renderRows(entries: readonly WatchlistEntry[], options: RowsOptions = {}): RowsLog {
   const log = emptyLog();
+  const prices: WatchlistPrices = {
+    quotes: options.quotes ?? NO_PRICES.quotes,
+    unavailable: options.unavailable ?? NO_PRICES.unavailable,
+    bridgeState: options.bridgeState ?? NO_PRICES.bridgeState,
+    serverTimeMs: options.serverTimeMs,
+  };
   render(
     <RowsHost
       initialEntries={entries}
@@ -155,6 +210,9 @@ function renderRows(entries: readonly WatchlistEntry[], options: RowsOptions = {
       connected={options.connected ?? true}
       log={log}
       refuseChanges={options.refuseChanges ?? false}
+      prices={prices}
+      columns={options.columns ?? WATCHLIST_PRICE_COLUMNS}
+      initialSort={options.initialSort}
     />,
   );
   return log;
@@ -207,7 +265,7 @@ test('a symbol row is a button of its symbol and wears the hidden badge of the s
 
   // The badge stands in the row but out of its name, so the row is known by its symbol alone.
   expect(screen.getByText('E').getAttribute('aria-hidden')).toBe('true');
-  expect(row.textContent).toBe('Eeurusd');
+  expect(row.textContent).toBe(`Eeurusd${MISSING_VALUE_TEXT.repeat(3)}`);
 });
 
 /** One symbol the chart shows and the row it marks as current, if any row of the list carries it. */
@@ -646,6 +704,10 @@ function renderEmptyList(connected: boolean): string[] {
       entries={[]}
       activeSymbol={undefined}
       connected={connected}
+      prices={NO_PRICES}
+      columns={WATCHLIST_PRICE_COLUMNS}
+      sort={undefined}
+      onSort={() => undefined}
       addButtonRef={addButtonRef}
       onOpenSymbol={(symbol) => calls.push(`open:${symbol}`)}
       onRemoveSymbol={(symbol) => calls.push(`remove:${symbol}`)}
@@ -678,4 +740,209 @@ test('a list that holds no rows refuses its add button while the session is not 
   fireEvent.click(addButton);
 
   expect(calls).toEqual([]);
+});
+
+/** A quote of `symbol` at `lastPrice`, positive unless a case changes it. */
+function quoteOf(symbol: string, lastPrice: string, overrides: Partial<WatchQuote> = {}): WatchQuote {
+  return {
+    symbol,
+    lastPrice,
+    timeMs: 1_700_000_000_000,
+    isOpen: true,
+    change: '0.0010',
+    changePercent: '0.10',
+    ...overrides,
+  };
+}
+
+/** The quotes of a case, keyed by symbol as the feed keys them. */
+function quotesOf(...quotes: WatchQuote[]): ReadonlyMap<string, WatchQuote> {
+  return new Map(quotes.map((quote) => [quote.symbol, quote]));
+}
+
+/** What a button's aria-describedby points at, as assistive tech gathers it: each referenced element's label or text. */
+function describedText(button: HTMLElement): string {
+  const ids = (button.getAttribute('aria-describedby') ?? '').split(' ').filter((id) => id !== '');
+  return ids
+    .map((id) => document.getElementById(id))
+    .map((element) => element?.getAttribute('aria-label') ?? element?.textContent ?? '')
+    .join(' ');
+}
+
+/** The arrow a sorted heading shows, which assistive tech does not hear. */
+function headingArrow(name: string): HTMLElement {
+  const arrow = screen.getByRole('button', { name }).querySelector<HTMLElement>('.watchlist-heading-arrow');
+  if (arrow === null) {
+    throw new Error(`the heading ${name} shows no arrow`);
+  }
+  return arrow;
+}
+
+/** Clicks the heading whose accessible name is `name`, as a pointer does. */
+function clickHeading(name: string): void {
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+
+/** Clicks the heading of `column` from ascending past descending back to the column's own order. */
+function clearSortOf(column: string): void {
+  clickHeading(`${column}, sorted ascending`);
+  clickHeading(`${column}, sorted descending`);
+  expect(screen.getByRole('button', { name: column })).not.toBeNull();
+}
+
+test('a symbol row fills its price cells with the quote values and dashes for a missing quote', () => {
+  const quotes = quotesOf(quoteOf('EURUSD', '1.2345', { change: '0.0012', changePercent: '0.10' }));
+  renderRows([symbolRow('EURUSD'), symbolRow('GBPUSD')], { quotes });
+
+  const euro = screen.getByRole('button', { name: 'EURUSD' });
+  expect(within(euro).getByText('1.2345')).not.toBeNull();
+  expect(within(euro).getByText('0.0012')).not.toBeNull();
+  expect(within(euro).getByText('0.10%')).not.toBeNull();
+
+  const pound = screen.getByRole('button', { name: 'GBPUSD' });
+  expect(within(pound).getAllByText(MISSING_VALUE_TEXT)).toHaveLength(3);
+});
+
+test('a symbol row button is named by its symbol and described by its market dot and price cells', () => {
+  const quotes = quotesOf(quoteOf('EURUSD', '1.2345', { change: '0.0012', changePercent: '0.10' }));
+  renderRows([symbolRow('EURUSD')], { quotes });
+
+  const row = screen.getByRole('button', { name: 'EURUSD' });
+  const dot = within(row).getByRole('img', { name: 'Market open' });
+  expect(dot.getAttribute('title')).toBe('Market open');
+  expect(describedText(row)).toBe('Market open 1.2345 0.0012 0.10%');
+});
+
+test('change cells carry the direction of the change while the last price carries none', () => {
+  const quotes = quotesOf(
+    quoteOf('EURUSD', '1.2345', { change: '0.0012', changePercent: '0.10' }),
+    quoteOf('GBPUSD', '1.2000', { change: '-0.0020', changePercent: '-0.17' }),
+    quoteOf('USDJPY', '150.00', { change: '0', changePercent: '0' }),
+  );
+  renderRows([symbolRow('EURUSD'), symbolRow('GBPUSD'), symbolRow('USDJPY')], { quotes });
+
+  const directions = (symbol: string): (string | null)[] =>
+    [...screen.getByRole('button', { name: symbol }).querySelectorAll<HTMLElement>('.watchlist-row-price')].map(
+      (cell) => cell.getAttribute('data-direction'),
+    );
+
+  expect(directions('EURUSD')).toEqual([null, 'up', 'up']);
+  expect(directions('GBPUSD')).toEqual([null, 'down', 'down']);
+  expect(directions('USDJPY')).toEqual([null, 'none', 'none']);
+});
+
+test('a list shows only the price columns it is given', () => {
+  const quotes = quotesOf(quoteOf('EURUSD', '1.2345', { change: '0.0012', changePercent: '0.10' }));
+  renderRows([symbolRow('EURUSD')], { quotes, columns: ['last'] });
+
+  const row = screen.getByRole('button', { name: 'EURUSD' });
+  expect(within(row).getByText('1.2345')).not.toBeNull();
+  expect(within(row).queryByText('0.0012')).toBeNull();
+  expect(within(row).queryByText('0.10%')).toBeNull();
+  expect(row.querySelectorAll('.watchlist-row-price')).toHaveLength(1);
+
+  expect(screen.getByRole('button', { name: 'Symbol' })).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Last' })).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Change %' })).toBeNull();
+});
+
+test('a heading names its sort and a click cycles it to descending and then off', () => {
+  const log = renderRows([symbolRow('EURUSD')], { quotes: quotesOf(quoteOf('EURUSD', '1.2345')) });
+
+  expect(screen.getByRole('group', { name: 'Sort by' })).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Symbol' })).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Last' })).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Change' })).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Change %' })).not.toBeNull();
+
+  clickHeading('Last');
+
+  expect(headingArrow('Last, sorted ascending').textContent).toBe('\u2191');
+  expect(headingArrow('Last, sorted ascending').getAttribute('aria-hidden')).toBe('true');
+
+  clickHeading('Last, sorted ascending');
+
+  expect(headingArrow('Last, sorted descending').textContent).toBe('\u2193');
+
+  clickHeading('Last, sorted descending');
+  expect(screen.getByRole('button', { name: 'Last' })).not.toBeNull();
+  expect(log.sorted).toEqual(['last', 'last', 'last']);
+});
+
+test('sorting reorders each section on screen and leaves the sections where they are', () => {
+  const quotes = quotesOf(
+    quoteOf('GBPUSD', '1.2000'),
+    quoteOf('EURUSD', '1.1000'),
+    quoteOf('USDJPY', '150.00'),
+    quoteOf('AUDUSD', '0.6500'),
+  );
+  renderRows(
+    [
+      sectionRow('Majors'),
+      symbolRow('GBPUSD'),
+      symbolRow('EURUSD'),
+      sectionRow('Minors'),
+      symbolRow('USDJPY'),
+      symbolRow('AUDUSD'),
+    ],
+    { quotes },
+  );
+
+  clickHeading('Last');
+
+  const names = mountedRows().map(
+    (row) =>
+      row.querySelector('.watchlist-row-label')?.textContent ??
+      row.querySelector('.watchlist-section-title')?.textContent,
+  );
+  expect(names).toEqual(['Majors', 'EURUSD', 'GBPUSD', 'Minors', 'AUDUSD', 'USDJPY']);
+});
+
+test('a sorted list drags no row and moves no row by Alt+Arrow until the sort is cleared', () => {
+  const log = renderRows([symbolRow('EURUSD'), symbolRow('GBPUSD')], {
+    quotes: quotesOf(quoteOf('EURUSD', '1.1000'), quoteOf('GBPUSD', '1.2000')),
+  });
+  clickHeading('Last');
+
+  const sortedRows = mountedRows();
+  expect(sortedRows.every((row) => !row.draggable)).toBe(true);
+  bandRows(sortedRows);
+  dragOn(sortedRows[0], 'dragstart', pointerAt(0, ABOVE_MIDDLE));
+  dragOn(sortedRows[1], 'dragover', pointerAt(1, BELOW_MIDDLE));
+  dragOn(sortedRows[1], 'drop', pointerAt(1, BELOW_MIDDLE));
+  expect(sortedRows[0].getAttribute('data-dragging')).toBeNull();
+  expect(log.moved).toEqual([]);
+
+  const pressed = fireEvent.keyDown(screen.getByRole('button', { name: 'EURUSD' }), {
+    key: 'ArrowDown',
+    altKey: true,
+  });
+  expect(pressed).toBe(false);
+  expect(log.moved).toEqual([]);
+
+  clearSortOf('Last');
+
+  const unsortedRows = mountedRows();
+  bandRows(unsortedRows);
+  startDrag(unsortedRows, 0, ABOVE_MIDDLE);
+  dropOnRow(unsortedRows, 1, BELOW_MIDDLE);
+  moveRowByKey('EURUSD', 'ArrowUp');
+
+  expect(log.moved).toEqual([
+    { movedKey: 'symbol:EURUSD', targetKey: 'symbol:GBPUSD', edge: 'after' },
+    { movedKey: 'symbol:EURUSD', targetKey: 'symbol:GBPUSD', edge: 'before' },
+  ]);
+});
+
+test('a removal in a sorted list hands the focus to the row that follows it on screen', () => {
+  const quotes = quotesOf(quoteOf('EURUSD', '1.3000'), quoteOf('GBPUSD', '1.2000'), quoteOf('USDJPY', '1.1000'));
+  renderRows([symbolRow('EURUSD'), symbolRow('GBPUSD'), symbolRow('USDJPY')], {
+    quotes,
+    initialSort: { column: 'last', direction: 'ascending' },
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove USDJPY' }));
+
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'GBPUSD' }));
 });

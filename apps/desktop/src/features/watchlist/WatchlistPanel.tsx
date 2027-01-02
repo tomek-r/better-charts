@@ -1,11 +1,6 @@
-import { useRef, type RefObject } from 'react';
-import { useBridgeChartState, useBridgeConnectionSelector } from '../bridge/bridgeSelectors';
-import { useChartPicks } from '../open-charts/chartPicks';
-import { useSymbolSearchControls } from '../symbol-search/SymbolSearchProvider';
 import { useWatchlistAccount, type WatchlistAccount } from './useWatchlistAccount';
 import { useWatchlists } from './useWatchlists';
-import { WatchlistMenu } from './WatchlistMenu';
-import { ADD_SYMBOL_LABEL, WatchlistRows, addSymbolTitle } from './WatchlistRows';
+import { WatchlistListView } from './WatchlistListView';
 import './watchlist.css';
 
 /** What the panel tells a session that has no account yet: the connection it has still to make. */
@@ -26,44 +21,13 @@ function WatchlistLoadFailure({ message, onRetry }: { readonly message: string; 
   );
 }
 
-interface WatchlistAddButtonProps {
-  readonly buttonRef: RefObject<HTMLButtonElement | null>;
-  /** Whether the session is connected: an unconnected add button says so and opens nothing. */
-  readonly connected: boolean;
-  readonly onAddSymbol: () => void;
-}
-
-/** The header's add button: it opens the symbol search over the active list, once the session is connected. */
-function WatchlistAddButton({ buttonRef, connected, onAddSymbol }: WatchlistAddButtonProps) {
-  return (
-    <button
-      ref={buttonRef}
-      type="button"
-      className="watchlist-add-button"
-      aria-label={ADD_SYMBOL_LABEL}
-      title={addSymbolTitle(connected)}
-      disabled={!connected}
-      onClick={onAddSymbol}
-    >
-      <span aria-hidden="true">+</span>
-    </button>
-  );
-}
-
 /**
- * One account's watchlists: its header, which holds the list menu and the add button, and the rows of the list
- * the account shows. A load that could not answer says so and asks again on demand; until the first answer
- * lands the panel says it is loading.
+ * One account's watchlists: a load that could not answer says so and asks again on demand, a load still on
+ * its way says it is loading, and a loaded answer hands the list the account shows to the view that draws it.
  */
 function WatchlistAccountPanel({ account }: { readonly account: WatchlistAccount }) {
   const watchlists = useWatchlists(account.accountKey);
-  const connected = useBridgeConnectionSelector(({ status }) => status.state === 'connected');
-  const chartSymbol = useBridgeChartState().symbol;
-  const picks = useChartPicks();
-  const { openSearch } = useSymbolSearchControls();
-  const addButtonRef = useRef<HTMLButtonElement>(null);
   const { lists, loadError, reload } = watchlists;
-
   if (loadError !== undefined) {
     return <WatchlistLoadFailure message={loadError} onRetry={reload} />;
   }
@@ -79,49 +43,7 @@ function WatchlistAccountPanel({ account }: { readonly account: WatchlistAccount
   if (activeList === undefined) {
     return null;
   }
-  /** Opens the symbol search over the active list, so a pick of it lands among its rows. */
-  const addSymbolToActiveList = () => {
-    openSearch({
-      accountKey: account.accountKey,
-      addSymbol: (symbol) => watchlists.addSymbol(activeList.watchlistId, symbol),
-    });
-  };
-  return (
-    <div className="watchlist-panel">
-      <div className="watchlist-header">
-        <WatchlistMenu
-          account={account}
-          lists={lists}
-          active={activeList}
-          onActivate={watchlists.activateList}
-          onCreate={watchlists.createList}
-          onRename={watchlists.renameList}
-          onAddSection={watchlists.addSection}
-          onClear={watchlists.clearList}
-          onDelete={watchlists.deleteList}
-        />
-        <WatchlistAddButton buttonRef={addButtonRef} connected={connected} onAddSymbol={addSymbolToActiveList} />
-      </div>
-      <WatchlistRows
-        listName={activeList.name}
-        entries={activeList.entries}
-        activeSymbol={chartSymbol}
-        connected={connected}
-        addButtonRef={addButtonRef}
-        onOpenSymbol={picks.chooseSymbolByName}
-        onRemoveSymbol={(symbol) => watchlists.removeSymbol(activeList.watchlistId, symbol)}
-        onAddSymbol={addSymbolToActiveList}
-        sectionActions={{
-          rename: (title, nextTitle) => watchlists.renameSection(activeList.watchlistId, title, nextTitle),
-          remove: (title) => watchlists.removeSection(activeList.watchlistId, title),
-          fold: (title, isCollapsed) => watchlists.foldSection(activeList.watchlistId, title, isCollapsed),
-        }}
-        onMoveEntry={(movedKey, targetKey, edge) =>
-          watchlists.moveEntry(activeList.watchlistId, movedKey, targetKey, edge)
-        }
-      />
-    </div>
-  );
+  return <WatchlistListView account={account} lists={lists} activeList={activeList} watchlists={watchlists} />;
 }
 
 /**

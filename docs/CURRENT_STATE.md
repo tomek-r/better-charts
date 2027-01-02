@@ -767,13 +767,21 @@ once per list. A click on the heading folds the section, and its buttons rename 
 symbols. Rows are moved by dragging or with Alt+Arrow Up and Down, and the plain arrows walk from row to row. A section
 moves with its symbols, and symbols above the first section stay on top. A folded section that receives a symbol opens.
 
-Not there yet (steps in `docs/specs/watchlists.md`):
+Every row shows the last price, the change and the change in percent since the previous daily close. They are live while
+the panel is open and MT5 is connected; only the shown list is watched. A value MT5 has not delivered is a dash, and a
+disconnect turns every price into a dash. The dot on the symbol's letter follows the chart legend's rule and wording: open,
+closed (also when the last quote is 30 minutes behind the broker's clock) or unknown, and it names a symbol the broker does
+not offer. A click on a heading sorts inside the sections, a second reverses and a third returns to the own order; while
+sorted, rows cannot be moved. Settings in the header shows or hides each price column and is kept on this device. The
+sort itself is not kept.
 
-- Rows show no price, change or market state. EA 1.032, history reader 1.009 and the desktop backend carry watchlist
-  prices and the change since the previous daily close (`watch_quotes`), but the panel does not ask for them yet.
-- Neither program is compiled in this environment. How long MT5's own bar calls take for a symbol whose daily bars it
-  has never loaded is not measured; that time still delays the history reader.
-- Rows cannot be sorted by a column: the price columns come with the prices.
+Open:
+
+- EA 1.032 and history reader 1.009 are not compiled in this environment, and the prices have not been seen with a real
+  terminal yet. How long MT5's own bar calls take for a symbol whose daily bars it has never loaded is not measured; that
+  time still delays the history reader.
+- At the drawer's narrowest width a symbol name longer than about seven letters can end in an ellipsis beside long prices;
+  its full name is in the tooltip.
 
 ## Chart settings
 

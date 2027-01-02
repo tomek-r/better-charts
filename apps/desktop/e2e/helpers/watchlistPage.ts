@@ -242,6 +242,38 @@ export function sectionButton(page: Page, title: string): Locator {
   return sectionRow(page, title).locator('.watchlist-section-button');
 }
 
+/** The heading button of one column, named by the sort it carries: 'Last' or 'Last, sorted ascending'. */
+export function headingButton(page: Page, name: string): Locator {
+  return watchlistDrawer(page).getByRole('button', { name, exact: true });
+}
+
+/** The price cells of the row of `symbol`, in the order the row draws them. */
+export function priceCells(page: Page, symbol: string): Locator {
+  return symbolRow(page, symbol).locator('.watchlist-row-price');
+}
+
+/** The market dot of the row of `symbol`, whose label names the market it reports. */
+export function marketDot(page: Page, symbol: string): Locator {
+  return symbolRow(page, symbol).getByRole('img');
+}
+
+/** The symbols of the newest quote feed request the panel sent, or undefined while it sent none. */
+export async function lastQuotedSymbols(page: Page): Promise<unknown> {
+  const requests = (await stubInvocations(page)).filter((entry) => entry.cmd === 'watch_quotes');
+  return requests.at(-1)?.args.symbols;
+}
+
+/** Turns one price column on or off through the settings menu of the panel's header, closing the menu after. */
+export async function toggleColumn(page: Page, column: string): Promise<void> {
+  const drawer = await openWatchlistDrawer(page);
+  await drawer.getByRole('button', { name: 'Settings', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Columns' });
+  await expect(menu).toBeVisible();
+  await menu.getByRole('menuitemcheckbox', { name: column, exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+}
+
 /** Drags `dragged` so that it lands just above `target`. */
 export async function dragAbove(dragged: Locator, target: Locator): Promise<void> {
   await dragged.dragTo(target, { targetPosition: { x: DROP_X, y: DROP_ABOVE_Y } });

@@ -834,6 +834,8 @@ export async function installTauriStub(
       activate_watchlist: 'reactive',
       delete_watchlist: 'reactive',
       save_watchlist_entries: 'reactive',
+      // The quote feed of the list the panel shows: the stub records the request, the spec pushes its quotes.
+      watch_quotes: null,
       // Event-result commands: resolve the invoke AND push the matching event.
       project_risk_preview: null,
       request_risk_preview: 'reactive',

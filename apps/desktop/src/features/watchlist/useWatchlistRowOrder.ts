@@ -43,13 +43,15 @@ function rowIndexOf(rows: readonly WatchlistEntry[], key: string): number {
  * The order of one list's visible rows: the drag that moves a row onto another, the buttons that take the
  * focus back after a move or a rename, and the keys that move, walk and remove a row. Alt+ArrowUp/Down moves
  * the focused row, plain arrows walk the focus over the visible rows, and Delete or Backspace removes the
- * focused row.
+ * focused row. While `canMove` is false, as it is under an active sort, no row drags and Alt+Arrow moves
+ * nothing, though the key is still consumed.
  */
 export function useWatchlistRowOrder(
   entries: readonly WatchlistEntry[],
   moveEntry: (movedKey: string, targetKey: string, edge: DropEdge) => void,
   removeEntry: (entry: WatchlistEntry) => void,
   addButtonRef: RefObject<HTMLButtonElement | null>,
+  canMove = true,
 ): WatchlistRowOrder {
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
   // The key of the row a change refocuses once the changed entries are rendered.
@@ -115,7 +117,9 @@ export function useWatchlistRowOrder(
       event.preventDefault();
       event.stopPropagation();
       if (event.altKey) {
-        moveRowByKeyboard(entry, step);
+        if (canMove) {
+          moveRowByKeyboard(entry, step);
+        }
         return;
       }
       focusNeighbourRow(entry, step);
@@ -140,7 +144,7 @@ export function useWatchlistRowOrder(
   const rowDrag = useRowDrag(dropRow, (fromIndex, hovered) => landingAt(rows, fromIndex, hovered));
 
   return {
-    rowProps: (entry, index) => ({ ...rowDrag(index), onKeyDown: (event) => onRowKeyDown(event, entry) }),
+    rowProps: (entry, index) => ({ ...rowDrag(index, canMove), onKeyDown: (event) => onRowKeyDown(event, entry) }),
     rowButtonRef,
     focusAfterChange,
     removeRow,

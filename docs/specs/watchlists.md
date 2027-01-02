@@ -31,7 +31,7 @@ list belongs to one trading account: the broker server and the account number. A
 | Columns | Symbol, Last, Chg, Chg%. A click on a heading sorts, a second reverses, a third returns to the own order. |
 | Row | 31 px high, 14 px text, thin line below, numbers right-aligned with equal digit widths. |
 | Colours | The app's own rising and falling tokens, and a minus sign, so colour is not the only cue. |
-| Market dot | The legend's dot and wording: open, closed, unknown. |
+| Market dot | The legend's dot and wording: open, closed, unknown. It sits on the letter badge, so names stay readable. |
 | Icon | A round letter badge. MT5 provides no logos. |
 | Empty list | One sentence and an "Add symbol" button. |
 
@@ -100,8 +100,8 @@ Needs a new EA version, so the setup guide asks for the update as usual.
    mock self-test; the MetaEditor compile is still open.
 6. [x] `watchlist-daily-change`: previous close from the history reader and the change in the backend. Check: full Rust
    gate, mock self-test; the MetaEditor compile is still open.
-7. [ ] `watchlist-prices`: market dot in the rows, the price columns and sorting by a column. Check: unit and E2E tests,
-   then a demo account.
+7. [x] `watchlist-prices`: market dot in the rows, the price columns and sorting by a column. Check: unit and E2E tests,
+   leak test; the check on a demo account is still open.
 
 Each step is one commit that passes the full hook.
 

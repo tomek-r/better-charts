@@ -453,6 +453,28 @@ export interface QuoteSnapshot {
   flags: number;
 }
 
+/**
+ * One listed symbol's live quote as `watch_quotes` and the `watch-quotes` event carry it. Prices stay the
+ * wire's decimal strings; null means MT5 has not delivered the field.
+ */
+export interface WatchQuote {
+  readonly symbol: string;
+  readonly lastPrice: string | null;
+  readonly timeMs: number | null;
+  readonly isOpen: boolean;
+  readonly change: string | null;
+  readonly changePercent: string | null;
+}
+
+/**
+ * Payload of the `watch-quotes` event: after each request the first event holds every listed symbol, later
+ * ones only the symbols that changed; `unavailable` names the symbols the broker does not have.
+ */
+export interface WatchQuotesEvent {
+  readonly quotes: readonly WatchQuote[];
+  readonly unavailable: readonly string[];
+}
+
 export interface AccountSnapshot {
   accountLogin: string;
   brokerServer: string;

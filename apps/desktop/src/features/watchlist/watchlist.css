@@ -1,5 +1,6 @@
-/* The watchlist drawer: the header that holds the list button and the add button, the list menu, the rows of
-   the list the account shows, and the field the naming commands ask for. Every text is the panel's 14px. */
+/* The watchlist drawer: the header that holds the list button, the add button and the settings button, the
+   list menu, the columns menu, the rows of the list the account shows, and the field the naming commands ask
+   for. Every text is the panel's 14px. */
 
 .watchlist-panel {
   display: flex;
@@ -10,8 +11,8 @@
 }
 
 /* The drawer itself scrolls; the header holds still below the 32px companion title bar, so the list button and
-   the add button stay in reach however long the list grows. It wears the drawer's own surface so rows pass under
-   it unseen. */
+   the icon buttons beside it stay in reach however long the list grows. It wears the drawer's own surface so
+   rows pass under it unseen. */
 .watchlist-header {
   position: sticky;
   top: 32px;
@@ -23,9 +24,10 @@
   background: var(--color-overlay);
 }
 
-/* The panel's buttons inherit the panel's font; the list button and the empty list's add and retry buttons
-   also share the app's radius, text colour, 14px and pointer. */
+/* The panel's buttons inherit the panel's font, the header's two icon buttons included; the list button and
+   the empty list's add and retry buttons also share the app's radius, text colour, 14px and pointer. */
 .watchlist-add-button,
+.watchlist-settings-button,
 .watchlist-list-button,
 .watchlist-empty-add,
 .watchlist-retry-button {
@@ -41,8 +43,9 @@
   cursor: pointer;
 }
 
-/* The header's add button and its list button are both 28px tall on the drawer's transparent surface. */
+/* The header's add, settings and list buttons are all 28px tall on the drawer's transparent surface. */
 .watchlist-add-button,
+.watchlist-settings-button,
 .watchlist-list-button {
   height: 28px;
   background: transparent;
@@ -82,20 +85,100 @@
   color: var(--color-muted-strong);
 }
 
-/* The header's add button: the quiet icon button of shared/styles/quiet-icon-button.css, at the size of a row's
-   action button. */
-.watchlist-add-button {
+/* The header's add button and settings button: the quiet icon button of shared/styles/quiet-icon-button.css,
+   at the size of a row's action button. */
+.watchlist-add-button,
+.watchlist-settings-button {
   display: grid;
   flex: none;
   place-items: center;
   width: 28px;
-  font-size: 18px;
   line-height: 1;
+}
+
+/* The add button's glyph is a plus of the panel's own text; the settings button draws a gear instead, kept
+   inside its 28px square. */
+.watchlist-add-button {
+  font-size: 18px;
+}
+
+.watchlist-settings-icon {
+  width: 16px;
+  height: 16px;
 }
 
 .watchlist-add-button:disabled {
   cursor: default;
   opacity: 0.42;
+}
+
+/* A feed that refused the list's symbols says so in a quiet 13px line under the header, wrapped so the whole
+   message reads; the rows stay. */
+.watchlist-feed-error {
+  margin: 0;
+  padding: 0 8px 8px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.watchlist-table {
+  --watchlist-column-gap: 8px;
+  display: grid;
+  column-gap: var(--watchlist-column-gap);
+}
+
+/* The headings and the rows share the table's columns, so every price stands under its own heading however
+   long it grows. The headings hold still directly under the panel header on the drawer's surface. */
+.watchlist-headings,
+.watchlist-rows {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: var(--watchlist-column-gap);
+}
+
+.watchlist-headings {
+  position: sticky;
+  top: 68px;
+  z-index: 1;
+  background: var(--color-overlay);
+}
+
+/* A heading button fills its column: the symbol's text starts it, a price column's ends it. */
+.watchlist-heading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.watchlist-heading:first-child {
+  justify-content: flex-start;
+  padding-left: 8px;
+}
+
+.watchlist-heading:last-child {
+  padding-right: 8px;
+}
+
+.watchlist-heading:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  border-radius: var(--border-radius);
+}
+
+.watchlist-heading-arrow {
+  font-size: 10px;
 }
 
 .watchlist-rows {
@@ -117,6 +200,33 @@
   gap: 2px;
   height: 31px;
   padding-inline: 8px;
+}
+
+/* A symbol row and its button span the table's columns as subgrids, so each price cell lands under its
+   heading; a section row spans the columns too and keeps its flex layout. */
+.watchlist-rows > .watchlist-row {
+  grid-column: 1 / -1;
+}
+
+.watchlist-rows > .watchlist-row:not(.watchlist-section-row) {
+  display: grid;
+  grid-template-columns: subgrid;
+  column-gap: var(--watchlist-column-gap);
+  padding-inline: 0;
+}
+
+/* The button's border would inset its subgrid, so it carries no border and draws its focus ring with an outline. */
+.watchlist-row > .watchlist-row-symbol {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: var(--watchlist-column-gap);
+  border: 0;
+}
+
+.watchlist-row > .watchlist-row-symbol:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
 }
 
 .watchlist-row:hover {
@@ -156,15 +266,71 @@
   font-weight: 600;
 }
 
-/* A long symbol ends in an ellipsis instead of crowding the remove button. */
+/* The badge and its market dot share a relative wrapper, so the dot wears the badge's lower right corner
+   like a presence dot without taking a column of its own. */
+.watchlist-row-market-badge {
+  position: relative;
+  flex: none;
+}
+
+/* The market dot keeps the chart legend's status colour but is 8px and ringed in the surface under it
+   rather than the legend's halo; the ring follows the hovered row. It stands over the badge's edge so the
+   ring leaves the letter whole instead of covering its lower right. */
+.watchlist-row-market-badge .chart-market-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 2px var(--color-overlay);
+}
+
+.watchlist-row:hover .watchlist-row-market-badge .chart-market-dot {
+  box-shadow: 0 0 0 2px var(--color-raised);
+}
+
+/* The badge, the symbol and its market dot share the symbol column, so only the label may shrink. The row's
+   8px edge inset lives here and on the last price cell rather than on the subgrids it spans. */
+.watchlist-row-identity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding-left: 8px;
+}
+
+/* A long symbol ends in an ellipsis instead of crowding the market dot and the prices. */
 .watchlist-row-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* Each price value is one right-aligned line of tabular figures, never wrapped. A rise and a fall wear the
+   app's rising and falling colours; zero and a missing value stay quiet. */
+.watchlist-row-price {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.watchlist-row-price:last-child {
+  padding-right: 8px;
+}
+
+.watchlist-row-price[data-direction='up'] {
+  color: var(--color-up);
+}
+
+.watchlist-row-price[data-direction='down'] {
+  color: var(--color-down);
+}
+
 /* The row's remove button and a section's actions: the quiet icon button of shared/styles/quiet-icon-button.css,
-   out of sight until the row is hovered or holds the focus (shared/styles/side-list-row.css), sized for a row. */
+   out of sight until the row is hovered or, for the remove button, it holds the focus itself
+   (shared/styles/side-list-row.css), sized for a row. */
 .watchlist-row-remove,
 .watchlist-section-action {
   display: grid;
@@ -178,6 +344,16 @@
   line-height: 1;
   opacity: 0;
   transition: opacity 120ms ease-out;
+}
+
+/* The remove button takes no column: it hangs at the row's right end on the hovered row's own background, so
+   a price under it is covered rather than pushed aside. */
+.watchlist-row-remove {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  background: var(--color-raised);
 }
 
 /* A section row gives its heading the row like a symbol row does, and turns the caret when it is folded. */
