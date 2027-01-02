@@ -11,7 +11,7 @@ import {
 } from '../src/features/side-drawers/SideDrawerProvider';
 import { DEFAULT_COMPANION_DOCK, setCompanionDock } from '../src/features/side-drawers/companionDock';
 import { SIDE_DRAWERS } from '../src/features/side-drawers/sideDrawerCatalog';
-import { SIDE_DRAWER_DEFAULT_WIDTH_PX } from '../src/features/side-drawers/sideDrawerWidth';
+import { SIDE_DRAWER_DEFAULT_WIDTH_PX, sideDrawerWidthKey } from '../src/features/side-drawers/sideDrawerWidth';
 import { setPreferredSideDrawerWidth } from '../src/features/side-drawers/sideDrawerWidthStore';
 import { MessageBoundary } from './helpers/messageBoundary';
 
@@ -141,6 +141,30 @@ test('the trade place carries no dock on its panel or its grip', () => {
   expect(grip.getAttribute('data-dock')).toBeNull();
 });
 
+test('an open companion drawer starts with its title bar', () => {
+  renderDrawerEdge('watchlist');
+  fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+
+  const drawer = screen.getByRole('complementary');
+  expect(drawer.firstElementChild?.getAttribute('class')).toBe('companion-title-bar');
+  expect(screen.queryByRole('heading', { name: 'Watchlist' })).not.toBeNull();
+});
+
+test('a closed companion drawer has no title bar', () => {
+  renderDrawerEdge('watchlist');
+
+  expect(screen.getByRole('complementary').firstElementChild?.textContent).toBe('watchlist');
+  expect(document.querySelector('.companion-title-bar')).toBeNull();
+});
+
+test('an open trade panel carries no companion title bar', () => {
+  renderDrawerEdge('tradePanel');
+  fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+
+  expect(screen.getByRole('complementary').firstElementChild?.textContent).toBe('tradePanel');
+  expect(document.querySelector('.companion-title-bar')).toBeNull();
+});
+
 test('docked chartLeft the companion widens as its grip is dragged right', () => {
   setCompanionDock('chartLeft');
 
@@ -174,6 +198,46 @@ test('docked tradeLeft ArrowLeft widens the companion and ArrowRight narrows it 
 
   fireEvent.keyDown(grip, { key: 'ArrowRight' });
   expect(gripWidth()).toBe('340');
+});
+
+test('the trade panel widens leftwards by pointer while the companion stands chartLeft', () => {
+  setCompanionDock('chartLeft');
+  const grip = openGrip('tradePanel');
+
+  dragGrip(grip, 500, 460);
+
+  expect(gripWidth()).toBe('380');
+});
+
+test('the trade panel widens leftwards by ArrowLeft while the companion stands chartLeft', () => {
+  setCompanionDock('chartLeft');
+  const grip = openGrip('tradePanel');
+
+  fireEvent.keyDown(grip, { key: 'ArrowLeft' });
+
+  expect(gripWidth()).toBe('350');
+});
+
+test('the width a drag reaches is stored as the drag releases', () => {
+  const grip = openGrip();
+  const restorePointerCapture = stubPointerCapture();
+
+  fireEvent(grip, pointerEvent('pointerdown', 500));
+  fireEvent(grip, pointerEvent('pointermove', 460));
+  expect(localStorage.getItem(sideDrawerWidthKey('companion'))).toBeNull();
+
+  fireEvent(grip, pointerEvent('pointerup', 460));
+  restorePointerCapture();
+
+  expect(localStorage.getItem(sideDrawerWidthKey('companion'))).toBe('380');
+});
+
+test('the width an arrow key step reaches is stored at once', () => {
+  const grip = openGrip();
+
+  fireEvent.keyDown(grip, { key: 'ArrowLeft' });
+
+  expect(localStorage.getItem(sideDrawerWidthKey('companion'))).toBe('350');
 });
 
 // sideDrawerCatalog.ts
@@ -313,6 +377,34 @@ for (const stored of UNREADABLE_STORED_DRAWERS) {
     const { result } = renderHook(useDrawerState, { wrapper: SideDrawerProvider });
 
     expect(result.current.open).toStrictEqual({ tradePanel: false, objectTree: false });
+  });
+}
+
+/** Every drawer's open state, so a stored entry that opens the wrong drawer is noticed. */
+function useAllDrawerOpen(): Readonly<Record<SideDrawerId, boolean>> {
+  return {
+    tradePanel: useSideDrawerOpen('tradePanel'),
+    watchlist: useSideDrawerOpen('watchlist'),
+    objectTree: useSideDrawerOpen('objectTree'),
+  };
+}
+
+/** Stored drawer entries that must open no drawer at all, in either place. */
+const STORED_ENTRIES_OPENING_NOTHING: readonly { readonly name: string; readonly stored: string }[] = [
+  { name: 'a companion drawer standing in the trade place', stored: JSON.stringify({ trade: 'watchlist' }) },
+  { name: 'a trade drawer standing in the companion place', stored: JSON.stringify({ companion: 'tradePanel' }) },
+  { name: 'a drawer name no drawer carries', stored: JSON.stringify({ trade: 'chart', companion: 'chart' }) },
+  { name: 'a stored null', stored: 'null' },
+  { name: 'stored text that is no drawer entry', stored: '"tradePanel"' },
+];
+
+for (const stored of STORED_ENTRIES_OPENING_NOTHING) {
+  test(`${stored.name} opens no drawer in either place`, () => {
+    localStorage.setItem(STORED_OPEN_DRAWERS_KEY, stored.stored);
+
+    const { result } = renderHook(useAllDrawerOpen, { wrapper: SideDrawerProvider });
+
+    expect(result.current).toStrictEqual({ tradePanel: false, watchlist: false, objectTree: false });
   });
 }
 

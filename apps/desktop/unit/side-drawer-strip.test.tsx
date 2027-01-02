@@ -315,6 +315,21 @@ test('the applied width rewrites one place variable when that preference changes
   expect(appliedWidthPx('companion')).toBe('400px');
 });
 
+test('both panels may overlay the chart at the overlay breakpoint of 900px', () => {
+  const result = renderBothPlacesOpen(900, { trade: SIDE_DRAWER_MAX_WIDTH_PX, companion: SIDE_DRAWER_MAX_WIDTH_PX });
+
+  expect(result.current.trade).toBe(SIDE_DRAWER_MAX_WIDTH_PX);
+  expect(result.current.companion).toBe(SIDE_DRAWER_MAX_WIDTH_PX);
+});
+
+test('at 901px the trade panel leaves the chart the minimum width it may not take', () => {
+  const result = renderBothPlacesOpen(901, { trade: SIDE_DRAWER_MAX_WIDTH_PX, companion: SIDE_DRAWER_MAX_WIDTH_PX });
+
+  /* 901px less the layout's 128px of padding and gaps and the chart's 400px minimum. */
+  expect(result.current.trade).toBe(373);
+  expect(result.current.companion).toBe(460);
+});
+
 // sideDrawerIcons.tsx
 
 function renderIconSvg(icon: ReactElement): Element {

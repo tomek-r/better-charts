@@ -45,8 +45,13 @@ const MALFORMED_LISTS: readonly AnswerCase[] = [
   { name: 'a blank name', answer: listWith('name', '') },
   { name: 'an active flag that is not a boolean', answer: listWith('isActive', 'yes') },
   { name: 'rows that are not a list', answer: listWith('entries', 'EURUSD') },
-  { name: 'a row that is not a record', answer: listWith('entries', ['EURUSD']) },
+  { name: 'a row that is null', answer: listWith('entries', [null]) },
+  { name: 'a row given as a text', answer: listWith('entries', ['EURUSD']) },
   { name: 'a row of no kind this build knows', answer: listWith('entries', [{ kind: 'folder' }]) },
+  {
+    name: 'a row of no kind this build knows, titled and folded like a section',
+    answer: listWith('entries', [{ kind: 'folder', title: 'Tech', isCollapsed: false }]),
+  },
   { name: 'a symbol row with no symbol', answer: listWith('entries', [{ kind: 'symbol' }]) },
   {
     name: 'a symbol row with a blank symbol',
@@ -96,6 +101,11 @@ test('readWatchlists throws on an empty answer', () => {
 
 test('readWatchlists throws when the answer is no list of lists', () => {
   expect(() => readWatchlists(MAJORS)).toThrow(UNREADABLE);
+});
+
+test('readWatchlists throws the unreadable message on a text in place of a list', () => {
+  expect(() => readWatchlists('Majors')).toThrow(UNREADABLE);
+  expect(() => readWatchlists(['Majors'])).toThrow(UNREADABLE);
 });
 
 test('readWatchlists throws when no list is active', () => {

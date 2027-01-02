@@ -341,6 +341,12 @@ const ACTION_CASES: readonly ActionCase[] = [
 
 let watchlists: InMemoryWatchlists;
 
+/** Replaces the case's backend with one whose account starts from `lists`. */
+function startAccountWith(lists: readonly Watchlist[]): void {
+  watchlists.host.restore();
+  watchlists = inMemoryWatchlists(lists);
+}
+
 beforeEach(() => {
   watchlists = inMemoryWatchlists();
 });
@@ -363,8 +369,7 @@ test('the lists the account saved are loaded and shown', async () => {
 for (const actionCase of ACTION_CASES) {
   test(actionCase.name, async () => {
     if (actionCase.start !== undefined) {
-      watchlists.host.restore();
-      watchlists = inMemoryWatchlists(actionCase.start);
+      startAccountWith(actionCase.start);
     }
     const { result } = renderWatchlists();
     await settle();
@@ -428,6 +433,21 @@ test('a symbol the list holds already saves nothing', async () => {
 
   expect(savedRows()).toEqual([]);
   expect(result.current.lists).toEqual(START_LISTS);
+});
+
+test('clearing a list that holds no rows saves nothing', async () => {
+  const emptyList = listOf('list-1', 'Majors', true);
+  startAccountWith([emptyList]);
+  const { result } = renderWatchlists();
+  await settle();
+
+  act(() => {
+    result.current.clearList('list-1');
+  });
+  await settle();
+
+  expect(savedRows()).toEqual([]);
+  expect(result.current.lists).toEqual([emptyList]);
 });
 
 test('a change to a list the account no longer has tells the user it is gone', async () => {

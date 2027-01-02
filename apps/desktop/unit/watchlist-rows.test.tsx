@@ -349,6 +349,36 @@ for (const key of CHART_KEYS) {
   });
 }
 
+/** One arrow step a row takes, and whether Alt turns the walk along the rows into a move of the row. */
+interface ArrowKeyCase {
+  readonly name: string;
+  readonly key: 'ArrowDown' | 'ArrowUp';
+  readonly altKey: boolean;
+}
+
+/** The arrow steps no window listener hears, a plain arrow and an Alt+arrow that moves the row. */
+const ARROW_KEY_CASES: readonly ArrowKeyCase[] = [
+  { name: 'ArrowDown in a row', key: 'ArrowDown', altKey: false },
+  { name: 'Alt+ArrowUp in a row', key: 'ArrowUp', altKey: true },
+];
+
+for (const arrowCase of ARROW_KEY_CASES) {
+  test(`${arrowCase.name} is default-prevented and never reaches a window keydown listener`, () => {
+    renderRows(ROW_SYMBOLS.map(symbolRow));
+    const chartKeys = listenToWindowKeys();
+
+    const pressed = fireEvent.keyDown(screen.getByRole('button', { name: 'EURUSD' }), {
+      key: arrowCase.key,
+      altKey: arrowCase.altKey,
+    });
+
+    chartKeys.stop();
+
+    expect(pressed).toBe(false);
+    expect(chartKeys.heard).toEqual([]);
+  });
+}
+
 test('Backspace typed in the rename dialog removes no row and reaches the window unprevented', () => {
   const log = renderRows([sectionRow('Majors'), symbolRow('EURUSD')]);
   const chartKeys = listenToWindowKeys();

@@ -405,6 +405,18 @@ fn refused_entries_leave_the_old_entries() {
 }
 
 #[test]
+fn the_longest_symbol_is_saved() {
+    let store = store();
+    store.load(ACCOUNT_KEY).expect("the lists load");
+    let entries = [symbol(&"s".repeat(MAX_SYMBOL_BYTES))];
+
+    create_list(&store, ACCOUNT_KEY, "Majors", &entries);
+
+    let lists = store.load(ACCOUNT_KEY).expect("the lists load");
+    assert_eq!(lists[1].entries, entries);
+}
+
+#[test]
 fn the_same_section_title_in_two_lists_is_accepted() {
     let store = store();
     let majors = [section("Majors", false), symbol("EURUSD")];

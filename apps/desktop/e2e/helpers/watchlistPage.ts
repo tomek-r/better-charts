@@ -12,6 +12,9 @@ const ROW_SELECTOR = 'li.watchlist-row';
 /** The label the name field of every dialog that names a list or a section wears. */
 const NAME_FIELD_LABEL = 'Name';
 
+/** The placeholder the field of the open symbol search wears, which no other dialog wears. */
+const SEARCH_FIELD_PLACEHOLDER = 'Search symbol — e.g. NAS100';
+
 /** The pointer a drop lands at: across a row, 4px down it lands above the row and 27px down it lands below. */
 const DROP_X = 40;
 const DROP_ABOVE_Y = 4;
@@ -164,13 +167,15 @@ async function searchCount(page: Page): Promise<number> {
   return (await stubInvocations(page)).filter((entry) => entry.cmd === 'search_symbols').length;
 }
 
-/** Adds `symbol` to the active list through the panel's own add button and its symbol search. */
-export async function addSymbolToActiveList(page: Page, symbol: string): Promise<void> {
-  const drawer = await openWatchlistDrawer(page);
-  await drawer.getByRole('button', { name: 'Add symbol', exact: true }).first().click();
-  const dialog = page.getByRole('dialog');
+/** The symbol search dialog, told apart from the notice an account switch raises beside it. */
+export function symbolSearchDialog(page: Page): Locator {
+  return page.getByRole('dialog').filter({ has: page.getByPlaceholder(SEARCH_FIELD_PLACEHOLDER) });
+}
+
+/** Answers the open search `dialog` with the one result of `symbol` and picks that result. */
+export async function pickFromOpenSearch(page: Page, dialog: Locator, symbol: string): Promise<void> {
+  const input = dialog.getByPlaceholder(SEARCH_FIELD_PLACEHOLDER);
   const expectedSearches = (await searchCount(page)) + 1;
-  const input = dialog.getByPlaceholder('Search symbol — e.g. NAS100');
   await answerSymbolSearch(
     page,
     input,
@@ -179,6 +184,14 @@ export async function addSymbolToActiveList(page: Page, symbol: string): Promise
     expectedSearches,
   );
   await chooseSearchResult(dialog, symbol);
+}
+
+/** Adds `symbol` to the active list through the panel's own add button and its symbol search. */
+export async function addSymbolToActiveList(page: Page, symbol: string): Promise<void> {
+  const drawer = await openWatchlistDrawer(page);
+  await drawer.getByRole('button', { name: 'Add symbol', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await pickFromOpenSearch(page, dialog, symbol);
   // The pick dismisses the search dialog itself, its exit animation included.
   await expect(dialog).toBeHidden();
   await expect(drawer.getByRole('button', { name: symbol, exact: true })).toBeVisible();

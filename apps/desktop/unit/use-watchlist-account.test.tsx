@@ -31,11 +31,16 @@ function rememberedAccount(): unknown {
   return JSON.parse(localStorage.getItem(REMEMBERED_ACCOUNT_KEY) ?? 'null');
 }
 
+/** Renders the hook over a fresh session whose account snapshot is `account`. */
+function renderAccount(account: AccountSnapshot) {
+  const session = createIsolatedBridgeSession();
+  session.stores.account.setField('account', account);
+  return { session, ...renderHook(useWatchlistAccount, { wrapper: bridgeSessionWrapperOf(session) }) };
+}
+
 /** Renders the hook over a fresh session holding the traded account, so a test can switch it later. */
 function renderTradedAccount() {
-  const session = createIsolatedBridgeSession();
-  session.stores.account.setField('account', TRADED_ACCOUNT);
-  return { session, ...renderHook(useWatchlistAccount, { wrapper: bridgeSessionWrapperOf(session) }) };
+  return renderAccount(TRADED_ACCOUNT);
 }
 
 afterEach(() => {
@@ -48,6 +53,49 @@ test('the connected account is the watchlist account and is remembered', () => {
 
   expect(result.current).toEqual(DEMO);
   expect(rememberedAccount()).toEqual({ login: '50123456', server: 'Broker-Demo' });
+});
+
+test('the account whose login and server carry spaces answers and is remembered trimmed', () => {
+  const padded: AccountSnapshot = { ...TRADED_ACCOUNT, accountLogin: ' 50123456 ', brokerServer: ' Broker-Demo ' };
+
+  const { result } = renderAccount(padded);
+
+  expect(result.current).toEqual(DEMO);
+  expect(rememberedAccount()).toEqual({ login: '50123456', server: 'Broker-Demo' });
+});
+
+/** One session whose account snapshot names only half of the identity a watchlist account needs. */
+interface HalfIdentityCase {
+  readonly name: string;
+  readonly account: AccountSnapshot;
+}
+
+/** A blank half falls back to the connection status, which a fresh session leaves without an account. */
+const HALF_IDENTITY_CASES: readonly HalfIdentityCase[] = [
+  { name: 'a session naming only a login', account: { ...TRADED_ACCOUNT, brokerServer: '' } },
+  { name: 'a session naming only a server', account: { ...TRADED_ACCOUNT, accountLogin: '' } },
+];
+
+for (const halfCase of HALF_IDENTITY_CASES) {
+  test(`${halfCase.name} names no watchlist account and remembers none`, () => {
+    const { result } = renderAccount(halfCase.account);
+
+    expect(result.current).toBeUndefined();
+    expect(rememberedAccount()).toBeNull();
+  });
+}
+
+test('a session with no account snapshot yet answers the account its connection status names', () => {
+  const session = createIsolatedBridgeSession();
+  session.stores.connection.setters.setStatus({
+    state: 'connected',
+    account: '50123456',
+    server: 'Broker-Demo',
+  });
+
+  const { result } = renderHook(useWatchlistAccount, { wrapper: bridgeSessionWrapperOf(session) });
+
+  expect(result.current).toEqual(DEMO);
 });
 
 test('the account remembered earlier answers while no account is connected', () => {

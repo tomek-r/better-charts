@@ -15,8 +15,10 @@ import {
   drawerStripButton,
   openListMenu,
   openWatchlistDrawer,
+  pickFromOpenSearch,
   renameActiveList,
   switchToWatchlistAccount,
+  symbolSearchDialog,
   watchlistDrawer,
 } from './helpers/watchlistPage';
 
@@ -46,6 +48,9 @@ const REMOVAL_SYMBOLS: readonly string[] = ['EURUSD', 'GBPUSD', 'USDJPY'];
 
 /** The selector of the heading that names the symbol the live chart shows. */
 const CHART_SYMBOL = '.chart-heading h1';
+
+/** What a pick of the open search answers once its account changed: the symbol stays out of the list. */
+const ACCOUNT_CHANGED_MESSAGE = 'The account changed, so the symbol was not added to the watchlist';
 
 /** The menu's box against the window, which a menu clipped by the drawer or pushed off-screen fails. */
 async function expectMenuInsideWindow(page: Page, menu: Locator): Promise<void> {
@@ -217,6 +222,21 @@ test("an account switch shows the other account's lists and none of the first on
   const menu = await openListMenu(page);
   await expect(menu.getByRole('menuitemradio')).toHaveCount(1);
   await expect(menu.getByRole('menuitemradio', { name: 'Watchlist', exact: true })).toBeVisible();
+});
+
+test('a pick made after the account changed under the open search adds no row', async ({ page }) => {
+  await gotoWithStub(page);
+  const drawer = await openWatchlistDrawer(page);
+  await drawer.getByRole('button', { name: 'Add symbol', exact: true }).first().click();
+  const dialog = symbolSearchDialog(page);
+  await expect(dialog).toBeVisible();
+
+  await switchToWatchlistAccount(page, '70009999', 'Broker-Demo');
+  await pickFromOpenSearch(page, dialog, 'NAS100');
+
+  await expect(page.getByText(ACCOUNT_CHANGED_MESSAGE)).toBeVisible();
+  const switchedDrawer = await openWatchlistDrawer(page);
+  await expect(switchedDrawer.getByRole('button', { name: 'NAS100', exact: true })).toHaveCount(0);
 });
 
 test('offline the lists stay readable and the add buttons stay disabled', async ({ page }) => {

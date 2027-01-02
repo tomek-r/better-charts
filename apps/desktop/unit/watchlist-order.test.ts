@@ -349,6 +349,12 @@ test('movedEntry answers the rows given when the move changes nothing', () => {
   expect(movedEntry(rows, 'section:Majors', 'symbol:EURUSD', 'after')).toBe(rows);
 });
 
+test('movedEntry answers the rows given when a section lands on one of its own symbols', () => {
+  const rows: readonly WatchlistEntry[] = [MAJORS, EURUSD, GBPUSD];
+  expect(movedEntry(rows, 'section:Majors', 'symbol:EURUSD', 'before')).toBe(rows);
+  expect(movedEntry(rows, 'section:Majors', 'symbol:GBPUSD', 'after')).toBe(rows);
+});
+
 test('movedEntry answers the rows given when either key is not in them', () => {
   const rows: readonly WatchlistEntry[] = [MAJORS, EURUSD];
   expect(movedEntry(rows, 'symbol:NOPE', 'symbol:EURUSD', 'before')).toBe(rows);
