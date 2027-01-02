@@ -345,9 +345,26 @@ mod tests {
         let now = Instant::now();
 
         assert!(!daily.is_due(SYMBOL, now));
+        assert!(!daily.any_due(&watched(&[SYMBOL]), now));
 
         daily.store_quotes(&[quote_without_last(SYMBOL)]);
         assert!(!daily.is_due(SYMBOL, now));
+        assert!(!daily.any_due(&watched(&[SYMBOL]), now));
+    }
+
+    #[test]
+    fn a_close_lasts_exactly_twenty_four_hours() {
+        let mut daily = WatchDailyCloses::default();
+        fresh_quote(&mut daily, SYMBOL);
+        let now = Instant::now();
+        answer_two_candles(&mut daily, SYMBOL, "100", now);
+
+        // The literals pin the day-long window, so a changed DAY_MS is caught here.
+        daily.store_quotes(&[quote(SYMBOL, "105.5", NEWEST_OPEN_MS + 86_399_999)]);
+        assert!(!daily.is_due(SYMBOL, now));
+
+        daily.store_quotes(&[quote(SYMBOL, "105.5", NEWEST_OPEN_MS + 86_400_000)]);
+        assert!(daily.is_due(SYMBOL, now));
     }
 
     #[test]

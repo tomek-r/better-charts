@@ -282,6 +282,17 @@ test('a changed list keeps the quotes of the symbols still in it', async () => {
   expect(result.current.quotes.has('GBPUSD')).toBe(false);
 });
 
+test('a changed list keeps the unavailable symbols still in it and drops the others', async () => {
+  const { result, rerender } = await mountQuotedFeed('EURUSD', 'NOPE', 'GONE');
+  emitQuotes({ quotes: [], unavailable: ['NOPE', 'GONE'] });
+
+  rerender({ symbols: ['EURUSD', 'NOPE'], connected: true });
+  await settle();
+
+  expect(result.current.unavailable.has('NOPE')).toBe(true);
+  expect(result.current.unavailable.has('GONE')).toBe(false);
+});
+
 test('a later event replaces the quote of its symbol and keeps the others', async () => {
   const { result } = await mountQuotedFeed('EURUSD', 'GBPUSD');
   const updated = quoteFor('EURUSD', { lastPrice: '1.20000' });

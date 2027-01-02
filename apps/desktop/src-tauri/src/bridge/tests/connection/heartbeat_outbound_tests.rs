@@ -479,6 +479,54 @@ async fn a_watch_quotes_hello_gets_the_ack_flag_back_both_ways() {
 }
 
 #[tokio::test]
+async fn a_price_frame_of_the_ea_reaches_the_window_and_keeps_the_session() {
+    let harness = start_bridge_for_both_peers().await;
+    let mut ea = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the EA");
+    let mut hello = valid_hello(None);
+    hello.payload["watch_quotes"] = serde_json::json!(true);
+    let handshake = complete_handshake_with_hello(&mut ea, hello).await;
+    *harness.state.watched_symbols.lock().unwrap() = vec!["EURUSD".into()];
+
+    ea.send(BridgeClient::envelope(
+        MessageType::WatchQuotes,
+        "watch-eurusd-1",
+        Some(&handshake.session),
+        serde_json::json!({
+            "quotes": [{
+                "symbol": "EURUSD",
+                "tick": {
+                    "time_ms": 1_700_000_000_000i64,
+                    "bid": "1.10000",
+                    "ask": "1.10020",
+                    "last": "1.10010",
+                },
+                "chart_mode": null,
+                "is_open": true,
+            }],
+            "unavailable": [],
+        }),
+    ))
+    .await
+    .unwrap();
+
+    let (_, payload) = tokio::time::timeout(
+        FRAME_DEADLINE,
+        harness
+            .events
+            .first_from(0, |event, _payload| event == "watch-quotes"),
+    )
+    .await
+    .expect("the price frame reaches the window");
+    assert_eq!(payload["quotes"][0]["symbol"], "EURUSD");
+    assert_eq!(
+        *harness.state.current_session.lock().unwrap(),
+        Some(handshake.session)
+    );
+}
+
+#[tokio::test]
 async fn a_new_session_clears_the_previous_watchlist_slots() {
     let harness = start_bridge_for_both_peers().await;
     *harness.state.watched_symbols.lock().unwrap() = vec!["EURUSD".into()];
