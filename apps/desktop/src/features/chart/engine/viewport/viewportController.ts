@@ -218,6 +218,8 @@ export class ViewportController {
    * The library applies `applyOptions` and `setVisibleLogicalRange` at its next
    * paint, not when they are called. The paint callback was registered by that
    * write, so the frame registered here runs after it, once the write has landed.
+   * A scroll that landed with the write was reported while `visibleRange` still
+   * answered the write, so the view is reported again once the write has landed.
    */
   private noteQueuedWrite(to: number, barSpacing: number): void {
     this.queuedWrite = { to, barSpacing };
@@ -225,6 +227,7 @@ export class ViewportController {
       this.queuedWriteFrame = requestAnimationFrame(() => {
         this.queuedWriteFrame = 0;
         this.queuedWrite = null;
+        this.onViewportChanged?.();
       });
     }
   }
