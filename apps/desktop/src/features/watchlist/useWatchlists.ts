@@ -95,32 +95,19 @@ function clearedRows(entries: readonly WatchlistEntry[]): readonly WatchlistEntr
 export function useWatchlists(accountKey: string): WatchlistsView {
   const [lists, setLists] = useState<readonly Watchlist[] | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
-  // One backend, one queue and one mounted flag for the life of the mounted account.
+  // One backend and one queue for the life of the mounted account.
   const [backend] = useState<WatchlistsBackend>(createTauriWatchlistsBackend);
   const turns = useRef<Promise<void>>(Promise.resolve());
-  const mounted = useRef(true);
   const notifyError = useNotifyError();
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   /** Reads the account's lists and shows them, or shows why they could not be read. */
   const load = useEventCallback(async (): Promise<void> => {
     try {
       const loaded = await backend.load(accountKey);
-      if (!mounted.current) {
-        return;
-      }
       setLists(loaded);
       setLoadError(undefined);
     } catch (error: unknown) {
-      if (mounted.current) {
-        setLoadError(errorText(error));
-      }
+      setLoadError(errorText(error));
     }
   });
 
