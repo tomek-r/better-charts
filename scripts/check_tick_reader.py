@@ -244,6 +244,96 @@ class BridgeEaSourceGuards(unittest.TestCase):
             poll,
         )
 
+    def test_watched_symbol_prices_leave_last_in_the_timer_turn(self):
+        # The watchlist's prices go out from the last statement of the turn, after
+        # the order queue, and a round pauses while an order command runs or waits
+        # so it never delays one or the active chart.
+        timer_turn = EA.split("void RunTimerTurn()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertEqual(timer_turn.count("PollWatchedSymbols();"), 1)
+        self.assertTrue(timer_turn.rstrip().endswith("PollWatchedSymbols();"))
+        self.assertLess(
+            timer_turn.index("ProcessCommandQueue();"),
+            timer_turn.index("PollWatchedSymbols();"),
+        )
+        poll = EA.split("void PollWatchedSymbols()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("if(g_inflight || g_queue_count>0) return;", poll)
+        self.assertLess(
+            poll.index("if(g_inflight || g_queue_count>0) return;"),
+            poll.index("GetMicrosecondCount()"),
+        )
+        # Not ready, not negotiated, or no watched symbol asks for nothing.
+        self.assertIn("if(g_state!=BRIDGE_READY || !g_watch_quotes_enabled) return;", poll)
+        self.assertIn("const int total=ArraySize(g_watched_symbols);", poll)
+        self.assertIn("if(total==0) return;", poll)
+
+    def test_watched_symbol_poll_is_sliced_and_reads_no_series(self):
+        # One turn spends at most the watch slice on the list and carries its
+        # entries in one frame, only when it has one; no series read can block the
+        # order thread while MT5 builds a series.
+        self.assertRegex(EA, r"#define\s+BRIDGE_WATCH_POLL_MS\s+250\b")
+        self.assertRegex(EA, r"#define\s+BRIDGE_WATCH_WORK_SLICE_MS\s+4\b")
+        self.assertRegex(EA, r"#define\s+BRIDGE_WATCH_FRAME_CHARS\s+65536\b")
+        poll = EA.split("void PollWatchedSymbols()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn(
+            "if(GetMicrosecondCount()-started_us>=(ulong)BRIDGE_WATCH_WORK_SLICE_MS*1000) break;",
+            poll,
+        )
+        # The round goes on where the last turn stopped, and the entry budget ends
+        # the loop before a symbol is polled, so a frame passes it by at most one
+        # entry and no polled symbol loses its session check.
+        self.assertIn("if(g_watch_next_symbol>=total)", poll)
+        self.assertIn("if(now<g_watch_next_round_ms) return;", poll)
+        self.assertIn("if(entry_chars>=budget) break;", poll)
+        self.assertLess(
+            poll.index("if(entry_chars>=budget) break;"),
+            poll.index("PollWatchedSymbol(index,now,tick,is_open)"),
+        )
+        self.assertNotIn("if(entry_chars+StringLen(entry)>budget) break;", poll)
+        watch = EA.split("//--- watched symbols", 1)[1].split("//--- command registry", 1)[0]
+        for name in ("CopyRates", "SeriesInfoInteger", "iTime"):
+            self.assertNotIn(name, watch)
+        # A frame only leaves with an entry, a failed send ends the session, and
+        # an entry counts as sent only after the send succeeded.
+        self.assertIn("if(pending_count==0) return;", poll)
+        self.assertIn('DisconnectAndRetry("watch quotes send failed")', poll)
+        self.assertLess(poll.index("SendFrame("), poll.index(".sent=true;"))
+
+    def test_a_malformed_watch_request_changes_nothing(self):
+        # A watch_quotes_request replaces the list only when the whole message
+        # reads; the array reader it shares with the chart feeds bounds it by the
+        # frame that carried it.
+        self.assertIn('"watch_quotes_request",', EA)
+        dispatch = EA.split('else if(type=="watch_quotes_request")', 1)
+        self.assertEqual(len(dispatch), 2)
+        self.assertTrue(dispatch[1].lstrip().startswith("FollowWatchedSymbols(json);"))
+        follow = EA.split("void FollowWatchedSymbols(const string json)\n", 1)[1].split("\n  }\n", 1)[0]
+        refused = follow.index('SendProtocolError("INVALID_MESSAGE","invalid watch quotes request")')
+        self.assertLess(refused, follow.index("ResetWatchedSymbols();"))
+        self.assertLess(refused, follow.index("ArrayResize(g_watched_symbols,"))
+        self.assertIn('JsonArrayText(json,"symbols",array_text)', EA)
+        self.assertIn('JsonArrayText(json,"feeds",array_text)', EA)
+        self.assertNotIn("FeedArrayText", EA)
+
+    def test_watched_quotes_are_negotiated_like_the_tick_stream(self):
+        hello = EA.split("bool SendHello()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn(r'\"watch_quotes\":true', hello)
+        ack = EA.split('if(type=="hello_ack")', 1)[1].split("else if(", 1)[0]
+        self.assertIn('g_watch_quotes_enabled=JsonBooleanIsTrue(json,"watch_quotes");', ack)
+        connect = EA.split("void TryConnect()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("g_watch_quotes_enabled=false;", connect)
+        self.assertIn("ResetWatchedSymbols();", connect)
+        close = EA.split("void CloseConnection()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("ResetWatchedSymbols();", close)
+
+    def test_the_account_payload_carries_the_account_name(self):
+        # The account name rides beside the broker company, sharing the trim and
+        # the 128-character bound so the app's limit always holds.
+        payload = EA.split("string AccountPayload()\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn(r'\"account_name\":%s', payload)
+        self.assertIn("AccountTextJson(ACCOUNT_COMPANY)", payload)
+        self.assertIn("AccountTextJson(ACCOUNT_NAME)", payload)
+        self.assertNotIn("AccountCompanyJson", EA)
+
     def test_the_heartbeat_carries_the_market_sessions_of_every_followed_symbol(self):
         # The quote hours of the active symbol ride beside those of every followed
         # feed in the same heartbeat payload.
@@ -256,7 +346,7 @@ class BridgeEaSourceGuards(unittest.TestCase):
         # serves the chart's window and every page, so a history or tick history request
         # that reaches the EA's socket fails closed with a correlated error
         # naming the history reader, and the session stays up.
-        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.031"', EA)
+        self.assertIn('#define BRIDGE_EXPERT_VERSION "1.032"', EA)
         # A symbol record carries the symbol's weekly quote hours (EA 1.025), which
         # the host uses to close an N-tick bar at a trading break.
         self.assertIn('\\"quote_sessions\\":"+QuoteSessionsJson(symbol)', EA)
@@ -509,6 +599,22 @@ class HistoryReaderSourceGuards(unittest.TestCase):
         # A window of one bar is asked for by a chart that draws ticks, so the
         # reader serves MT5's stored bar whatever the synchronized flag says.
         self.assertIn("ready=(synchronized || bars==1);", HISTORY_READER)
+
+    def test_history_request_reads_wait_ms_and_defaults_to_the_full_deadline(self):
+        # A page carries its own wait; absent keeps the full deadline, and a value
+        # outside 0..=that deadline is refused instead of read as absent.
+        self.assertIn("wait_ms=(long)BRIDGE_HISTORY_READ_DEADLINE_MS;", HISTORY_READER)
+        self.assertIn("if(!ParseHistoryWaitMs(json,wait_ms))", HISTORY_READER)
+        self.assertIn('SendProtocolError("INVALID_MESSAGE","unsupported history request")', HISTORY_READER)
+        self.assertLess(HISTORY_READER.index("if(!ParseHistoryWaitMs(json,wait_ms))"),
+                        HISTORY_READER.index("HandleHistoryPageRequest(request_id,symbol,timeframe,requested_timeframe,"
+                                             "bars,before_ms,wait_ms);"))
+
+    def test_page_handler_passes_its_deadline_to_read_bars(self):
+        page = HISTORY_READER.split("void HandleHistoryPageRequest(", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn("const long wait_ms", page)
+        self.assertIn("ReadBars(symbol,timeframe,bars,before_ms,rates,copied,(ulong)wait_ms)", page)
+        self.assertNotIn("BRIDGE_HISTORY_READ_DEADLINE_MS", page)
 
     def test_page_skips_the_anchor_bar_only_when_a_bar_opens_at_the_anchor(self):
         # iBarShift answers the nearest older bar when none opens at the anchor;

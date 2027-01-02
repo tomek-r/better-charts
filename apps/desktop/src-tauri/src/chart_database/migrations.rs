@@ -39,6 +39,10 @@ const DRAWING_PANE_VERSION: u32 = 8;
 /// each account.
 const CHART_LAYOUT_VERSION: u32 = 9;
 
+/// The version that stores the watchlists: the named lists of symbols and section headings each
+/// trading account keeps.
+const WATCHLISTS_VERSION: u32 = 10;
+
 /// The schema of the first version: one drawing, then its ordered points.
 const CREATE_SCHEMA: &str = "\
 CREATE TABLE chart_drawings (
@@ -220,6 +224,32 @@ CREATE TABLE chart_selections (
 UPDATE chart_groups SET is_active = 1
   WHERE position = (SELECT min(position) FROM chart_groups)";
 
+/// The watchlists and the entries they hold: one list belongs to one account, stands at one
+/// position of that account and is the shown one while it carries the flag, which the partial
+/// index keeps to one list per account. An entry is either a symbol, which a list holds once, or a
+/// section heading with its folded flag, never both. The entries go with their list.
+const CREATE_WATCHLIST_TABLES: &str = "\
+CREATE TABLE watchlists (
+  watchlist_id TEXT PRIMARY KEY,
+  account_key  TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  position     INTEGER NOT NULL,
+  is_active    INTEGER NOT NULL CHECK (is_active IN (0,1)),
+  UNIQUE (account_key, position)
+) STRICT;
+CREATE UNIQUE INDEX watchlists_one_active_per_account
+  ON watchlists (account_key) WHERE is_active = 1;
+CREATE TABLE watchlist_entries (
+  watchlist_id  TEXT NOT NULL REFERENCES watchlists(watchlist_id) ON DELETE CASCADE,
+  position      INTEGER NOT NULL,
+  symbol        TEXT,
+  section_title TEXT,
+  is_collapsed  INTEGER NOT NULL CHECK (is_collapsed IN (0,1)),
+  CHECK ((symbol IS NULL) <> (section_title IS NULL)),
+  PRIMARY KEY (watchlist_id, position),
+  UNIQUE (watchlist_id, symbol)
+) STRICT, WITHOUT ROWID;";
+
 /// The migrations of the app database, applied in order and never undone.
 pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -257,6 +287,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         target_version: CHART_LAYOUT_VERSION,
         apply: |transaction| transaction.execute_batch(ADD_CHART_LAYOUT_COLUMNS),
+    },
+    Migration {
+        target_version: WATCHLISTS_VERSION,
+        apply: |transaction| transaction.execute_batch(CREATE_WATCHLIST_TABLES),
     },
 ];
 

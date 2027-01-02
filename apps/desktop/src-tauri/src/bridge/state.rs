@@ -16,7 +16,8 @@ use tokio::sync::watch;
 use trading_core::footprint::FootprintTick;
 use trading_core::protocol::{
     ChartFeedRequest, ChartFeedsRequest, OrderCheckRequest, OrderCheckResult, RiskQuoteRequest,
-    SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot, PROTOCOL_VERSION,
+    SymbolSearchRequest, TickHistoryRequest, TickHistorySnapshot, WatchQuotesRequest,
+    PROTOCOL_VERSION,
 };
 use trading_core::volume_profile::{
     FixedRangeProfileConfig, RowLayout, DEFAULT_VALUE_AREA_PERCENT,
@@ -353,6 +354,9 @@ pub(crate) struct BridgeState {
     /// Whether the EA follows the feed of every open chart listed by `chart_feeds_request`. Both
     /// peers negotiate it in the handshake, so it is off until the connected EA reports it.
     pub(crate) chart_feeds: Arc<Mutex<bool>>,
+    /// Whether the EA sends the prices of the watched symbols as `watch_quotes` frames. Both
+    /// peers negotiate it in the handshake, so it is off until the connected EA reports it.
+    pub(crate) watch_quotes: Arc<Mutex<bool>>,
     /// Every open chart and the active one, shared by all handles.
     pub(crate) charts: Arc<Mutex<super::chart_registry::ChartRegistry>>,
     /// The turn order of the tick reads, shared by every open chart: which one
@@ -374,6 +378,15 @@ pub(crate) struct BridgeState {
     /// The full list of feeds every open chart follows, queued when the EA
     /// negotiated following several and written once on the EA's socket.
     pub(crate) pending_chart_feeds: Arc<Mutex<Option<ChartFeedsRequest>>>,
+    /// The latest watchlist the frontend asked the EA to follow, written once on
+    /// the EA's socket; an empty list stops the feed.
+    pub(crate) pending_watch_quotes: Arc<Mutex<Option<WatchQuotesRequest>>>,
+    /// The watched symbols the latest request sent, so a `watch_quotes` frame
+    /// naming any other symbol belongs to an older list. Cleared with the session.
+    pub(crate) watched_symbols: Arc<Mutex<Vec<String>>>,
+    /// Daily closes of the watched symbols and the one read the history
+    /// connection awaits for them. Cleared with the session.
+    pub(crate) watch_daily: Arc<Mutex<super::watch_daily::WatchDailyCloses>>,
     /// Other symbols this session's broker already answered with no history: the
     /// series route stops asking for them until the session ends, because a
     /// broker that does not list a symbol keeps answering every request for it

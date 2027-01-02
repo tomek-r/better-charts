@@ -1,0 +1,36 @@
+/* The side list's row, shared by the object tree and the watchlist: the button that names the row fills it, and
+   the action beside it waits out of sight until the row is hovered or holds the focus. Each feature keeps its
+   own colour, font size, cursor, sizes and transitions. */
+
+.object-tree-row-name,
+.watchlist-row-symbol,
+.watchlist-section-button {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+}
+
+.object-tree-row-name:focus-visible,
+.watchlist-row-symbol:focus-visible,
+.watchlist-section-button:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+/* Out of sight, still focusable, until the row is hovered or holds the focus. */
+.object-tree-row:hover .object-tree-row-action,
+.object-tree-row:focus-within .object-tree-row-action,
+.watchlist-row:hover .watchlist-row-remove,
+.watchlist-row-remove:focus,
+.watchlist-row:hover .watchlist-section-action,
+.watchlist-row:focus-within .watchlist-section-action {
+  opacity: 1;
+}

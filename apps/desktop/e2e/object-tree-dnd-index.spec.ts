@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dropTargetIndex, type DropEdge } from '../src/features/object-tree/layerDropTarget';
+import { dropTargetIndex, type DropEdge } from '../src/shared/ui/reorder/rowDropTarget';
 
 /**
  * Where a dragged object-tree row lands. The drop names an insertion point (above or below the row

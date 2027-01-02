@@ -23,12 +23,14 @@ pub(crate) use ticks::{
     ticks_snapshot,
 };
 
+use super::watch_daily::{WatchDailyAnswer, WATCH_DAILY_ID_PREFIX};
 use super::{
     accept_account, accept_bar_update, accept_quote_locked, accept_symbol_info,
-    accept_symbol_search_result, bridge_emit, claim_for_session, publish_market_inner,
+    accept_symbol_search_result, bridge_emit, claim_for_session, log_warn, publish_market_inner,
     queue_chart_feed, remember_shown_window, BarUpdateAcceptance, BridgeState, HistoryPageView,
     Inbound, InboundOutcome, MarketSnapshot, PortfolioView, SymbolSearchOutcome,
 };
+use std::time::Instant;
 use trading_core::protocol::{
     AccountSnapshot, BarUpdate, Envelope, ErrorCode, HistoryRequest, HistorySnapshot,
     PortfolioSnapshot, QuoteUpdate, RawEnvelope, SymbolInfoResult, SymbolSearchResult,
@@ -95,6 +97,9 @@ pub(crate) async fn history_snapshot(
     };
     let mut chart_feed_queued = false;
     let outcome = claim_for_session(inbound.state, inbound.session_id, || {
+        if is_watch_daily_request(&snapshot.request_id) {
+            return answer_watch_daily_close(inbound, &snapshot);
+        }
         // The tick profile's own bar requests are claimed first; they carry
         // their own ids and never touch the chart's slots.
         if let Some(outcome) = profile_bars::profile_bar_snapshot(inbound, &snapshot) {
@@ -123,6 +128,50 @@ pub(crate) async fn history_snapshot(
         inbound.state.wake_outbound();
     }
     outcome
+}
+
+/// Whether `request_id` names a watchlist daily-close read.
+pub(super) fn is_watch_daily_request(request_id: &str) -> bool {
+    request_id.starts_with(WATCH_DAILY_ID_PREFIX)
+}
+
+/// Answers one awaited daily-close page and republishes that symbol's quote
+/// when it is still watched. An invalid page ends only this read; the history
+/// connection the charts use stays up.
+fn answer_watch_daily_close(inbound: &Inbound<'_>, snapshot: &HistorySnapshot) -> InboundOutcome {
+    let answer = {
+        let mut daily = inbound
+            .state
+            .watch_daily
+            .lock()
+            .expect("watch daily mutex poisoned");
+        daily.complete_read(snapshot, Instant::now())
+    };
+    match answer {
+        WatchDailyAnswer::Stale | WatchDailyAnswer::Retry { .. } => {}
+        WatchDailyAnswer::Invalid { symbol } => {
+            let line = format!("watch daily close page for {symbol} did not validate");
+            log_warn(line.as_str());
+        }
+        WatchDailyAnswer::Stored { symbol } => {
+            super::watch_quotes::publish_watch_quote(inbound, &symbol);
+        }
+    }
+    InboundOutcome::Continue
+}
+
+/// Routes one correlated history error of a daily-close read to its retry rule;
+/// a stale id is ignored.
+pub(super) fn answer_watch_daily_error(inbound: &Inbound<'_>, request_id: &str) -> InboundOutcome {
+    let _ = claim_for_session(inbound.state, inbound.session_id, || {
+        inbound
+            .state
+            .watch_daily
+            .lock()
+            .expect("watch daily mutex poisoned")
+            .fail_read(request_id, Instant::now());
+    });
+    InboundOutcome::Continue
 }
 
 /// Answers the older-history page of every chart that awaits `snapshot`: each

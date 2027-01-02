@@ -6,15 +6,22 @@ export type MarketStatus = 'open' | 'closed' | 'unknown';
 /** How far behind the broker clock a quote may be before an open schedule displays as closed. */
 export const STALE_MARKET_QUOTE_MS = 30 * 60_000;
 
+/**
+ * What the market status and its staleness read of a broker session: `isOpen` is the one field both need,
+ * the symbol and the broker clock stay optional, and `serverTimeMs` being undefined means the clock is
+ * unknown, when no quote can be stale. Other report fields stay allowed but never decide the status.
+ */
+type SessionFacts = Pick<MarketSessionStatus, 'isOpen'> & Partial<MarketSessionStatus>;
+
 /** What the decision reads: the transport state, the EA's latest report, the symbol on screen and its latest quote time. */
 interface MarketStatusInput {
   bridgeState: BridgeState;
   /** The EA's report for its own active symbol; absent until a heartbeat carries one. */
-  session: MarketSessionStatus | undefined;
+  session: SessionFacts | undefined;
   /** The symbol the chart shows, absent until it has one; only a report naming it describes it. */
   shownSymbol: string | undefined;
   /** Latest quote timestamp in broker server ms for `shownSymbol`, when known. */
-  lastQuoteMs?: number;
+  lastQuoteMs?: number | undefined;
 }
 
 interface MarketStatusLabelInput {
@@ -58,18 +65,20 @@ export function sessionOfSymbol(
  * `STALE_MARKET_QUOTE_MS` behind `session.serverTimeMs` (e.g. bank holidays where MT5's weekly
  * schedule still reports open and `SYMBOL_TRADE_MODE` remains enabled).
  */
-export function isStaleMarketQuote(session: MarketSessionStatus | undefined, lastQuoteMs: number | undefined): boolean {
+export function isStaleMarketQuote(session: SessionFacts | undefined, lastQuoteMs: number | undefined): boolean {
+  const serverTimeMs = session?.serverTimeMs;
   if (
     !session?.isOpen ||
     lastQuoteMs === undefined ||
     !Number.isFinite(lastQuoteMs) ||
     lastQuoteMs <= 0 ||
-    !Number.isFinite(session.serverTimeMs) ||
-    session.serverTimeMs <= 0
+    serverTimeMs === undefined ||
+    !Number.isFinite(serverTimeMs) ||
+    serverTimeMs <= 0
   ) {
     return false;
   }
-  return session.serverTimeMs - lastQuoteMs >= STALE_MARKET_QUOTE_MS;
+  return serverTimeMs - lastQuoteMs >= STALE_MARKET_QUOTE_MS;
 }
 
 /**

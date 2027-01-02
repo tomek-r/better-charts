@@ -138,7 +138,7 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   restarting at a later quote otherwise: the one deliberate exception to the rule
   that the EA reads no ticks itself, since every tick read is the history reader's.
 - History needs the running history reader: the read-only
-  `BetterChartsHistoryReader` (an expert advisor, version 1.008, on a chart of its
+  `BetterChartsHistoryReader` (an expert advisor, version 1.009, on a chart of its
   own because MT5 runs one expert per chart) opens its own connection to the bridge
   port and is the only program that serves history — the chart's window,
   older-history pages for any symbol, indicator series, every tick read (those
@@ -201,7 +201,8 @@ React state ownership follows the 2026-10-08 [domain-store decision](reviews/dom
   program (a call that can block for good while a chart closes: the likely cause of
   a reader that stopped answering right after an MT5 start), has not been compiled in
   MetaEditor or run on a real terminal yet either, and neither has 1.008, which reports in
-  each raw tick page whether MT5 read it without an error. EA 1.029, which waits for a symbol MT5 has not loaded
+  each raw tick page whether MT5 read it without an error, nor 1.009, whose page reads can answer at once when MT5 still
+  builds the series. EA 1.029, which waits for a symbol MT5 has not loaded
   instead of ending the session, has not been compiled in MetaEditor or run on a
   real terminal yet; nor has EA 1.030, which repeats the newest millisecond of
   each live tick frame. The mock's four modes (`smoke`, `reconcile`, `search`,
@@ -430,8 +431,13 @@ Not implemented: break even.
 
 ## Interface decisions
 
-- Chart-first workspace; Panel opens the ticket/portfolio drawer (overlay at
-  ≤900 px). No separate execution-status panel or Commands list. Errors use
+- Chart-first workspace: the right-hand strip opens two drawers that stay open
+  together, each in its own place and at its own width — the trade panel keeps the
+  strip, the companion place left of it holds the watchlist or the object tree, one at a
+  time. From 1216 px up the
+  chart shrinks for both; at 901-1215 px the companion overlays the chart and only the
+  trade panel reserves its width; at 900 px and under both overlay the chart, the
+  companion on top. No separate execution-status panel or Commands list. Errors use
   dismissible bottom-right notifications with bright text, red borders and an error
   icon; messages start with a capital letter. Failed OrderCheck shows one broker
   rejection notice, without a separate last-error-code notice. Negative free margin preserves charts.
@@ -736,11 +742,53 @@ Known gaps:
 - A size limit file that cannot be read counts as no limit, with a warning in the log.
 - The time saved on a real terminal is not measured, and history reader 1.008 is not compiled in this environment.
 
+## Watchlists
+
+The strip's Watchlist button opens the lists of the trading account the session shows. Every list belongs to one
+account, keyed by login and broker server, and is stored in the app database, so it survives a restart. While MT5 is
+not connected the lists of the account shown last stay readable. Another account shows its own lists, and a new
+account starts with one empty list named Watchlist.
+
+The button with the list's name opens a menu that names the account by number, broker server and, while
+it is connected, its holder's name, switches between its lists, and creates, renames, copies, clears and deletes them. Clear and Delete ask first, and the last list cannot be deleted. Add symbol opens the
+symbol search and adds the pick to the shown list, without changing the chart; a list holds a symbol once. If the
+account changes while the search is open, the pick is not added and a notice says so. A click on a row opens its symbol
+on the active chart, whose symbol is highlighted, and the row's × or Delete or Backspace removes it. Without a
+connection Add symbol is disabled and a row opens nothing.
+
+The watchlist and the object tree share one place, so opening one closes the other; the trade panel has its own. The
+shared panel stands left of the chart, left of the trade panel (the default) or right of it. Dragging its title bar
+moves it, a line shows where it will land, and Escape cancels the drag. The title bar's menu offers the same three
+positions. Position, width and the open panels are kept on this device and survive a restart. In a window under
+1216 px the shared panel lies over the chart while the trade panel is open.
+
+Add section in the list menu adds a heading at the end of the list; symbols under it belong to it, and a title is used
+once per list. A click on the heading folds the section, and its buttons rename or remove it; removing it keeps its
+symbols. Rows are moved by dragging or with Alt+Arrow Up and Down, and the plain arrows walk from row to row. A section
+moves with its symbols, and symbols above the first section stay on top. A folded section that receives a symbol opens.
+
+Every row shows the last price, the change and the change in percent since the previous daily close. They are live while
+the panel is open and MT5 is connected; only the shown list is watched. A value MT5 has not delivered is a dash, and a
+disconnect turns every price into a dash. The dot on the symbol's letter follows the chart legend's rule and wording: open,
+closed (also when the last quote is 30 minutes behind the broker's clock) or unknown, and it names a symbol the broker does
+not offer. A click on a heading sorts inside the sections, a second reverses and a third returns to the own order; while
+sorted, rows cannot be moved. Settings in the header shows or hides each price column and is kept on this device. The
+sort itself is not kept.
+
+Open:
+
+- EA 1.032 and history reader 1.009 are not compiled in this environment, and the prices have not been seen with a real
+  terminal yet. How long MT5's own bar calls take for a symbol whose daily bars it has never loaded is not measured; that
+  time still delays the history reader.
+- At the drawer's narrowest width a symbol name longer than about seven letters can end in an ellipsis beside long prices;
+  its full name is in the tooltip.
+
 ## Chart settings
 
 Every chart has a chart id and belongs to a chart group, which is one tab (see
 [Chart layouts and tabs](#chart-layouts-and-tabs)). The charts live in `better-charts.sqlite3`
-and return on every launch. A chart uses a template; today there is one, Default, whose
+and return on every launch. The same file holds the [watchlists](#watchlists) of each
+account (schema 10). A chart uses a template; today there is one, Default, whose
 values are the built-in ones (today's candle colours, the exchange time zone).
 
 What a chart shows is the template, then the chart's own overrides for the account and
@@ -1207,11 +1255,11 @@ they are made (after a short pause) and are saved only on OK; every other way ou
 dialog opened with. A hidden drawing keeps its stored `visible` flag and is neither
 painted nor hit; the toolbar's Hide/Show button sets that flag.
 
-A strip down the chart's right edge holds the Trade panel and Object tree buttons, and the far
-right of the chart header holds a Settings button that opens the chart's settings dialog: one
-drawer is open at a time, and the chart shrinks beside the open drawer instead of sitting
-under it. Dragging the open drawer's left edge (or its focused edge with the Left/Right arrow
-keys) resizes it; the width is shared by every drawer, stays between its 340px default (the drawer
+A strip down the chart's right edge holds the Trade panel, Watchlist and Object tree buttons, and the far
+right of the chart header holds a Settings button that opens the chart's settings dialog. The watchlist and
+the object tree close each other, either of them stands open beside the trade panel, and the chart shrinks
+beside an open drawer instead of sitting under it. Dragging the open drawer's left edge (or its focused edge with the Left/Right arrow
+keys) resizes it; the two places each keep a width of their own, which stays between its 340px default (the drawer
 never narrows below it) and 480px, narrowed further where needed to leave the chart 400px (or to
 88% of a window 900px or narrower, where the drawer overlays the chart), and is remembered across
 restarts; releasing a drag that would leave it narrower than 50px closes the drawer, which

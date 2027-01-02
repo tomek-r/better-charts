@@ -342,6 +342,7 @@ fn account_view_uses_frontend_camel_case_shape_and_identity_is_checked() {
         account_trade_mode: 0,
         account_trade_mode_name: "demo".into(),
         account_company: Some("Raw Trading Ltd".into()),
+        account_name: None,
         margin_call_level: Some("100".into()),
         stop_out_level: Some("50".into()),
         margin_levels_mode: Some(0),

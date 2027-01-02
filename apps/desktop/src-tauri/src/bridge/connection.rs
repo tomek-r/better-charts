@@ -15,8 +15,8 @@ use super::{
     read_one_raw, reconcile_error, reconcile_snapshot, risk_quote_error, risk_quote_result,
     run_handshake, send_error, serve_history_connection, symbol_info, symbol_search, tauri_events,
     tick_history, tick_history_error, tick_price_history, tick_stream, trading_permission,
-    BridgeConnectionState, BridgeEvents, BridgeState, ExecutionAdapterState, FrameSource,
-    HANDSHAKE_TIMEOUT, HEARTBEAT_TIMEOUT,
+    watch_quotes_frame, BridgeConnectionState, BridgeEvents, BridgeState, ExecutionAdapterState,
+    FrameSource, HANDSHAKE_TIMEOUT, HEARTBEAT_TIMEOUT,
 };
 use crate::bridge::endpoint::BridgeEndpoint;
 use std::{net::SocketAddr, sync::Arc};
@@ -316,6 +316,7 @@ async fn answer_value_frame(
         MessageType::AccountSnapshot => account_snapshot(inbound, message).await,
         MessageType::SymbolInfoResult => symbol_info(inbound, message).await,
         MessageType::SymbolSearchResult => symbol_search(inbound, message).await,
+        MessageType::WatchQuotes => watch_quotes_frame(inbound, message).await,
         MessageType::Error => tick_history_error(inbound, message).await,
         // `heartbeat_ack` has no side effect beyond its parse, and the
         // original arm continued on both outcomes.

@@ -49,6 +49,10 @@ pub struct AccountSnapshot {
     /// absent when not reported (older EAs, an empty name).
     #[serde(default)]
     pub account_company: Option<String>,
+    /// `ACCOUNT_NAME`, the account holder's name, for display; `null` or absent
+    /// when not reported (older EAs, an empty name).
+    #[serde(default)]
+    pub account_name: Option<String>,
 }
 
 fn unknown() -> String {
@@ -495,6 +499,15 @@ fn validate_optional_positive(value: &Option<String>) -> Result<(), &'static str
     Ok(())
 }
 
+/// An account text is display-only: present, it is bounded and non-blank, and
+/// absence already means unknown.
+fn validate_account_text(text: &Option<String>, error: &'static str) -> Result<(), &'static str> {
+    match text {
+        Some(text) if !bounded_text(text, 128, false) => Err(error),
+        _ => Ok(()),
+    }
+}
+
 impl AccountSnapshot {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.account_login.trim().is_empty()
@@ -527,11 +540,8 @@ impl AccountSnapshot {
         ) {
             return Err("invalid margin stop-out mode name");
         }
-        if let Some(company) = &self.account_company {
-            if !bounded_text(company, 128, false) {
-                return Err("invalid account company");
-            }
-        }
+        validate_account_text(&self.account_company, "invalid account company")?;
+        validate_account_text(&self.account_name, "invalid account name")?;
         for level in [&self.margin_call_level, &self.stop_out_level]
             .into_iter()
             .flatten()

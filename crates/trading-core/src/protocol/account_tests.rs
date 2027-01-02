@@ -704,6 +704,7 @@ fn account_snapshot() -> AccountSnapshot {
         account_trade_mode: 0,
         account_trade_mode_name: "demo".to_owned(),
         account_company: None,
+        account_name: None,
         margin_call_level: None,
         stop_out_level: None,
         margin_levels_mode: None,
@@ -758,5 +759,48 @@ fn account_snapshot_accepts_boundary_values() {
             ("margin zero", |account| account.margin = "0".to_owned()),
         ],
         AccountSnapshot::validate,
+    );
+}
+
+#[test]
+fn account_name_is_optional_display_text() {
+    let payload = |account_name: Option<serde_json::Value>| {
+        let mut payload = serde_json::to_value(account_snapshot()).expect("snapshot encodes");
+        let fields = payload.as_object_mut().expect("a snapshot object");
+        if let Some(name) = account_name {
+            fields.insert("account_name".to_owned(), name);
+        } else {
+            fields.remove("account_name");
+        }
+        payload
+    };
+    let named = |account_name: serde_json::Value| -> AccountSnapshot {
+        serde_json::from_value(payload(Some(account_name))).expect("snapshot decodes")
+    };
+
+    // An older EA omits the field, and MT5 may report no name at all: absence
+    // and an explicit null both mean unknown.
+    for name in [None, Some(serde_json::Value::Null)] {
+        let parsed: AccountSnapshot =
+            serde_json::from_value(payload(name)).expect("snapshot decodes");
+        assert_eq!(parsed.account_name, None);
+        assert_eq!(parsed.validate(), Ok(()));
+    }
+
+    let reported = named("Jan Kowalski".into());
+    assert_eq!(reported.account_name.as_deref(), Some("Jan Kowalski"));
+    assert_eq!(reported.validate(), Ok(()));
+
+    // A blank or oversized name is no name, refused like the company text.
+    for blank in ["", "   "] {
+        assert_eq!(
+            named(blank.into()).validate(),
+            Err("invalid account name"),
+            "{blank:?} is not an account name"
+        );
+    }
+    assert_eq!(
+        named("x".repeat(129).into()).validate(),
+        Err("invalid account name")
     );
 }

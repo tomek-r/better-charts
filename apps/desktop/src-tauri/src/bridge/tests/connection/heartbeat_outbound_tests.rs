@@ -1,5 +1,5 @@
 use super::*;
-use trading_core::protocol::{ChartFeedRequest, ChartFeedsRequest};
+use trading_core::protocol::{ChartFeedRequest, ChartFeedsRequest, WatchQuotesRequest};
 
 #[tokio::test]
 async fn valid_heartbeat_publishes_status_and_returns_ack() {
@@ -94,6 +94,9 @@ async fn flush_outbound_drains_pending_slots_in_order() {
         symbol: "EURUSD".to_owned(),
         timeframe: "M1".to_owned(),
     });
+    *state.pending_watch_quotes.lock().unwrap() = Some(WatchQuotesRequest {
+        symbols: vec!["EURUSD".to_owned(), "GBPUSD".to_owned()],
+    });
     *state.pending_symbol_info.lock().unwrap() = Some(SymbolInfoRequest {
         symbol: "EURUSD".to_owned(),
     });
@@ -162,7 +165,7 @@ async fn flush_outbound_drains_pending_slots_in_order() {
         .expect("flush");
 
     let mut types = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..8 {
         let message = client.recv(Duration::from_secs(2)).await.expect("frame");
         types.push(message.message_type);
     }
@@ -176,6 +179,7 @@ async fn flush_outbound_drains_pending_slots_in_order() {
             MessageType::OrderCheckRequest,
             MessageType::ReconcileRequest,
             MessageType::OrderSubmitRequest,
+            MessageType::WatchQuotesRequest,
         ]
     );
     // Slots were claimed, not re-queued: the EA's own flush writes the chart feed
@@ -183,6 +187,10 @@ async fn flush_outbound_drains_pending_slots_in_order() {
     assert!(
         state.pending_chart_feed.lock().unwrap().is_none(),
         "the chart feed request was claimed"
+    );
+    assert!(
+        state.pending_watch_quotes.lock().unwrap().is_none(),
+        "the watchlist request was claimed"
     );
     assert!(
         state.pending_history.lock().unwrap().is_some(),
@@ -451,6 +459,126 @@ async fn a_chart_feeds_hello_gets_the_ack_flag_and_one_feeds_request() {
             active_symbol: Some(window.symbol),
         }
     );
+}
+
+#[tokio::test]
+async fn a_watch_quotes_hello_gets_the_ack_flag_back_both_ways() {
+    for offered in [true, false] {
+        let harness = start_bridge_for_both_peers().await;
+        let mut ea = BridgeClient::connect(harness.addr)
+            .await
+            .expect("connect the EA");
+        let mut hello = valid_hello(None);
+        hello.payload["watch_quotes"] = serde_json::json!(offered);
+
+        let (_, ack) = handshake_ea(&mut ea, hello).await;
+
+        assert_eq!(ack.watch_quotes, offered);
+        assert_eq!(*harness.state.watch_quotes.lock().unwrap(), offered);
+    }
+}
+
+#[tokio::test]
+async fn a_price_frame_of_the_ea_reaches_the_window_and_keeps_the_session() {
+    let harness = start_bridge_for_both_peers().await;
+    let mut ea = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the EA");
+    let mut hello = valid_hello(None);
+    hello.payload["watch_quotes"] = serde_json::json!(true);
+    let handshake = complete_handshake_with_hello(&mut ea, hello).await;
+    *harness.state.watched_symbols.lock().unwrap() = vec!["EURUSD".into()];
+
+    ea.send(BridgeClient::envelope(
+        MessageType::WatchQuotes,
+        "watch-eurusd-1",
+        Some(&handshake.session),
+        serde_json::json!({
+            "quotes": [{
+                "symbol": "EURUSD",
+                "tick": {
+                    "time_ms": 1_700_000_000_000i64,
+                    "bid": "1.10000",
+                    "ask": "1.10020",
+                    "last": "1.10010",
+                },
+                "chart_mode": null,
+                "is_open": true,
+            }],
+            "unavailable": [],
+        }),
+    ))
+    .await
+    .unwrap();
+
+    let (_, payload) = tokio::time::timeout(
+        FRAME_DEADLINE,
+        harness
+            .events
+            .first_from(0, |event, _payload| event == "watch-quotes"),
+    )
+    .await
+    .expect("the price frame reaches the window");
+    assert_eq!(payload["quotes"][0]["symbol"], "EURUSD");
+    assert_eq!(
+        *harness.state.current_session.lock().unwrap(),
+        Some(handshake.session)
+    );
+}
+
+#[tokio::test]
+async fn a_new_session_clears_the_previous_watchlist_slots() {
+    let harness = start_bridge_for_both_peers().await;
+    *harness.state.watched_symbols.lock().unwrap() = vec!["EURUSD".into()];
+    *harness.state.pending_watch_quotes.lock().unwrap() = Some(WatchQuotesRequest {
+        symbols: vec!["EURUSD".into()],
+    });
+    let mut ea = BridgeClient::connect(harness.addr)
+        .await
+        .expect("connect the EA");
+
+    let _ = complete_handshake_with_hello(&mut ea, valid_hello(None)).await;
+
+    assert!(harness.state.watched_symbols.lock().unwrap().is_empty());
+    assert!(harness.state.pending_watch_quotes.lock().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn each_watch_quotes_command_writes_one_request_frame() {
+    let (mut client, stream) = direct_socket_pair().await;
+    let stream = stream.into_std().unwrap();
+    let mut stream = tokio::net::TcpStream::from_std(stream).unwrap();
+    let state = BridgeState::default();
+    *state.current_session.lock().unwrap() = Some("session-x".to_owned());
+    *state.watch_quotes.lock().unwrap() = true;
+    let journal = test_journal_path();
+    let adapter = ExecutionAdapterState::new(ExecutionSafetyState::open(&journal));
+    let symbols = vec!["EURUSD".to_owned(), "GBPUSD".to_owned()];
+
+    for _ in 0..2 {
+        watch_quotes_inner(&state, symbols.clone()).unwrap();
+        flush_outbound(&mut stream, &state, &adapter, "session-x")
+            .await
+            .expect("flush");
+        let frame = client
+            .recv(Duration::from_secs(2))
+            .await
+            .expect("watch quotes request");
+        assert_eq!(frame.message_type, MessageType::WatchQuotesRequest);
+        assert!(frame.id.starts_with("rust-watch-quotes-"));
+        let request: WatchQuotesRequest = serde_json::from_value(frame.payload).expect("payload");
+        assert_eq!(
+            request,
+            WatchQuotesRequest {
+                symbols: symbols.clone(),
+            }
+        );
+    }
+    assert!(
+        client.recv(Duration::from_millis(20)).await.is_none(),
+        "each command writes one request frame"
+    );
+    cleanup_journal(&journal);
 }
 
 #[tokio::test]

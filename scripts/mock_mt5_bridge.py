@@ -450,14 +450,17 @@ def synthetic_history_page(request: dict, session_id: str, max_frame: int) -> di
 
 
 def history_page_reply(request: dict, session_id: str, max_frame: int, sync_delay_seconds: float) -> tuple[float, dict]:
-    """Returns (seconds to wait, frame). A series that synchronizes within the
-    deadline is answered after that delay; a slower one never is, and the EA
-    answers an error whose envelope id is the page's own request id (an
-    uncorrelated error would tear the Rust session down)."""
-    if sync_delay_seconds >= PAGE_SYNC_DEADLINE_SECONDS:
+    """Returns (seconds to wait, frame). The request's optional wait_ms bounds the
+    wait, defaulting to the full page deadline; a series that synchronizes within
+    the wait is answered after that delay, and a slower one gets an error whose
+    envelope id is the page's own request id (an uncorrelated error would tear the
+    Rust session down) after the wait."""
+    wait_ms = request.get("wait_ms")
+    wait_seconds = PAGE_SYNC_DEADLINE_SECONDS if wait_ms is None else wait_ms / 1000.0
+    if sync_delay_seconds > wait_seconds:
         error = envelope("error", request["_request_id"], session_id,
                          {"code": "INTERNAL_ERROR", "message": PAGE_SYNC_TIMEOUT_MESSAGE, "retryable": False})
-        return PAGE_SYNC_DEADLINE_SECONDS, error
+        return wait_seconds, error
     return sync_delay_seconds, synthetic_history_page(request, session_id, max_frame)
 
 
@@ -605,6 +608,20 @@ def self_test_history_page() -> int:
     assert wait == PAGE_SYNC_DEADLINE_SECONDS and frame["type"] == "error"
     assert frame["id"] == request["_request_id"]
     assert frame["payload"] == {"code": "INTERNAL_ERROR", "message": PAGE_SYNC_TIMEOUT_MESSAGE, "retryable": False}
+    # A request's wait_ms bounds the wait: zero answers the correlated error at
+    # once, a delay above a nonzero wait answers after it, and a delay within it
+    # still gets its page.
+    zero_wait = {**request, "wait_ms": 0}
+    wait, frame = history_page_reply(zero_wait, "synthetic-session", TRANSFER_LIMITS["max_frame_bytes"], 0.25)
+    assert wait == 0.0 and frame["type"] == "error" and frame["id"] == request["_request_id"]
+    assert frame["payload"] == {"code": "INTERNAL_ERROR", "message": PAGE_SYNC_TIMEOUT_MESSAGE, "retryable": False}
+    short_wait = {**request, "wait_ms": 100}
+    wait, frame = history_page_reply(short_wait, "synthetic-session", TRANSFER_LIMITS["max_frame_bytes"], 0.25)
+    assert wait == 0.1 and frame["type"] == "error" and frame["id"] == request["_request_id"]
+    assert frame["payload"] == {"code": "INTERNAL_ERROR", "message": PAGE_SYNC_TIMEOUT_MESSAGE, "retryable": False}
+    patient = {**request, "wait_ms": 1000}
+    wait, frame = history_page_reply(patient, "synthetic-session", TRANSFER_LIMITS["max_frame_bytes"], 0.25)
+    assert wait == 0.25 and frame["type"] == "history_snapshot" and frame["payload"]["candles"]
     print("mock older-history page self-test passed: strictly-older pages, any timeframe and symbol, sync delay and correlated timeout error")
     return 0
 
@@ -886,9 +903,9 @@ def wait_for(reader: FrameReader, conn: socket.socket, expected_type: str | tupl
             payload = message.get("payload", {})
             assert isinstance(payload, dict), f"{message_type} payload must be an object"
             return {**payload, "_request_id": message.get("id")}
-        # Nobody waits for a chart feed request's answer, so a wait for another
-        # frame records the feed instead of failing on it.
-        if handle_chart_feed(message):
+        # Nobody waits for a chart feed request or a watchlist's answer, so a wait
+        # for another frame handles them instead of failing on it.
+        if handle_background_request(conn, session_id, message):
             continue
         if message_type == "error":
             raise AssertionError(f"Rust server returned protocol error: {message}")
@@ -900,7 +917,7 @@ def next_non_reconcile(reader: FrameReader, conn: socket.socket, session_id: str
         message = reader.next_message(deadline)
         if handle_history_or_reconcile_request(reader, conn, session_id, message):
             continue
-        if handle_chart_feed(message):
+        if handle_background_request(conn, session_id, message):
             continue
         return message
 
@@ -1079,7 +1096,7 @@ def await_reconcile_request(reader: FrameReader, conn: socket.socket, session_id
         if message_type == "heartbeat_ack":
             continue
         assert message.get("session_id") == session_id, message
-        if handle_chart_feed(message):
+        if handle_background_request(conn, session_id, message):
             continue
         if message_type == "symbol_info_request":
             info_request = message.get("payload")
@@ -1227,6 +1244,66 @@ def handle_chart_feed(message: dict) -> bool:
     return True
 
 
+# A watched symbol the mock never quotes: the watch_quotes answer names it in
+# `unavailable`, as the EA does for a symbol its terminal refuses.
+MOCK_UNAVAILABLE_WATCH_PREFIX = "NOSUCH"
+MAX_WATCH_SYMBOL_BYTES = 128
+
+
+def validate_watch_quotes_request(payload: dict) -> None:
+    """A `watch_quotes_request`: unique non-empty symbol names of at most 128 bytes
+    each; an empty list stops the feed."""
+    symbols = payload.get("symbols")
+    assert isinstance(symbols, list), payload
+    seen = set()
+    for symbol in symbols:
+        assert isinstance(symbol, str) and symbol, payload
+        assert len(symbol.encode("utf-8")) <= MAX_WATCH_SYMBOL_BYTES, payload
+        assert symbol not in seen, payload
+        seen.add(symbol)
+
+
+def watch_quote(symbol: str) -> dict:
+    """One watchlist entry: the mock's fixed quote, a bid-built chart and an open session."""
+    return {"symbol": symbol, "chart_mode": 0, "is_open": True,
+            "tick": {"time_ms": MOCK_DATA_START_MS, "bid": "100.0", "ask": "100.1", "last": "0.0"}}
+
+
+def watch_quotes_payload(symbols: list[str]) -> dict:
+    """The `watch_quotes` payload: a quote for every symbol the mock serves, and the
+    names it cannot quote listed as unavailable."""
+    quotes, unavailable = [], []
+    for symbol in symbols:
+        if symbol.startswith(MOCK_UNAVAILABLE_WATCH_PREFIX):
+            unavailable.append(symbol)
+        else:
+            quotes.append(watch_quote(symbol))
+    return {"quotes": quotes, "unavailable": unavailable}
+
+
+def handle_watch_quotes_request(conn: socket.socket, session_id: str | None, message: dict) -> bool:
+    """Answers a watchlist an EA-side wait read: a named list is answered on the
+    connection and session that asked, an empty one only stops the feed."""
+    if message.get("type") != "watch_quotes_request":
+        return False
+    payload = message.get("payload")
+    assert isinstance(payload, dict), "watch_quotes_request payload must be an object"
+    validate_watch_quotes_request(payload)
+    if payload["symbols"]:
+        frame = envelope("watch_quotes", "ea-watch-quotes", message.get("session_id") or session_id,
+                         watch_quotes_payload(payload["symbols"]))
+        send_frame(conn, frame)
+    return True
+
+
+def handle_background_request(conn: socket.socket, session_id: str | None, message: dict) -> bool:
+    """Handles the requests no EA-side wait waits for — a chart feed the mock only
+    records and a watchlist it answers — so a wait goes on instead of failing."""
+    if handle_chart_feed(message):
+        return True
+    return handle_watch_quotes_request(conn, session_id, message)
+
+
 def assert_chart_feed(payload: dict, symbol: str, timeframe: str | None) -> None:
     """A single feed names `symbol` and `timeframe` when given; a feed list's active
     symbol is `symbol` and, when given, one of its feeds of `symbol` has `timeframe`."""
@@ -1306,6 +1383,35 @@ def self_test_chart_feeds() -> int:
     return 0
 
 
+def self_test_watch_quotes() -> int:
+    """A valid watchlist and the empty one, every malformed list refused, and the
+    answer for a symbol the mock quotes and one it cannot."""
+    validate_watch_quotes_request({"symbols": ["TEST.INIT", "US100.TEST"]})
+    validate_watch_quotes_request({"symbols": []})
+    malformed = (
+        {"symbols": "TEST.INIT"},
+        {"symbols": [""]},
+        {"symbols": ["TEST.INIT", "TEST.INIT"]},
+        {"symbols": ["T" * (MAX_WATCH_SYMBOL_BYTES + 1)]},
+        {"symbols": [7]},
+    )
+    for bad in malformed:
+        refused = False
+        try:
+            validate_watch_quotes_request(bad)
+        except AssertionError:
+            refused = True
+        assert refused, bad
+    answer = watch_quotes_payload(["TEST.INIT", "NOSUCH.TEST"])
+    assert answer["unavailable"] == ["NOSUCH.TEST"]
+    assert len(answer["quotes"]) == 1 and answer["quotes"][0]["symbol"] == "TEST.INIT"
+    quote = answer["quotes"][0]
+    assert quote["chart_mode"] == 0 and quote["is_open"] is True
+    assert quote["tick"] == {"time_ms": MOCK_DATA_START_MS, "bid": "100.0", "ask": "100.1", "last": "0.0"}
+    print("mock watch-quotes self-test passed: valid, empty and refused requests, quoted and unavailable symbols")
+    return 0
+
+
 def open_history_reader(connections: contextlib.ExitStack, host: str, port: int, deadline: float, identity: dict,
                         session_id: str, heartbeat_state: dict) -> tuple[socket.socket, FrameReader]:
     """The history reader EA on a second connection: it binds with a history_hello carrying
@@ -1350,13 +1456,14 @@ def main() -> int:
             "transfer_limits": TRANSFER_LIMITS,
             "tick_price_counts": True, "tick_footprint_counts": True,
             "partial_close": True, "other_symbol_series": True, "tick_stream": True,
-            "chart_feeds": True,
+            "chart_feeds": True, "watch_quotes": True,
         }))
         hello_ack = next_non_reconcile(reader, conn, None, deadline)
         hello_payload = expect_type(hello_ack, "hello_ack")
         # The host echoes the advertised capabilities: the live-feed list here and the
         # streamed ticks, which only a host that holds them may be pushed.
         assert hello_payload.get("chart_feeds") is True
+        assert hello_payload.get("watch_quotes") is True
         tick_stream_negotiated = hello_payload.get("tick_stream") is True
         session_id = hello_ack.get("session_id")
         assert isinstance(session_id, str) and session_id
@@ -1408,6 +1515,7 @@ def main() -> int:
                 "account_trade_mode": 0, "account_trade_mode_name": "demo",
                 "margin_call_level": "100.0000", "stop_out_level": "50.0000",
                 "margin_levels_mode": 0, "margin_levels_unit": "percent", "account_company": "Mock Broker Ltd",
+                "account_name": "Mock Trader",
             }))
             send_frame(conn, portfolio_snapshot("ea-portfolio-1", session_id, OPEN_POSITIONS))
             quote_time_ms = MOCK_DATA_START_MS + 120_000
@@ -1479,7 +1587,7 @@ if __name__ == "__main__":
         raise SystemExit(
             self_test_history_page() + self_test_initial_history() + self_test_tick_history() + self_test_tick_stream()
             + self_test_footprint_counts() + self_test_partial_close() + self_test_margin_projection()
-            + self_test_chart_feeds()
+            + self_test_chart_feeds() + self_test_watch_quotes()
             if "--self-test" in sys.argv[1:] or os.environ.get("MT5_MOCK_SELFTEST") == "1"
             else main()
         )

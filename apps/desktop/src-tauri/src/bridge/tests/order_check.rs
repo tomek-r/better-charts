@@ -22,6 +22,7 @@ fn account_snapshot_for_test() -> AccountSnapshot {
         account_trade_mode: 0,
         account_trade_mode_name: "demo".into(),
         account_company: None,
+        account_name: None,
         margin_call_level: None,
         stop_out_level: None,
         margin_levels_mode: None,

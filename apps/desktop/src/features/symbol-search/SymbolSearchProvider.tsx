@@ -2,8 +2,14 @@ import { createContext, useMemo, useState, type ReactNode } from 'react';
 import { createFieldStore, useStoreField, type FieldStore } from '../../shared/store/fieldStore';
 import { useRequiredContext } from '../../shared/context/useRequiredContext';
 
-/** Where a pick goes: to the chart the window shows, or to a new tab beside it. */
-export type SymbolSearchTarget = 'activeChart' | 'newTab';
+/** A watchlist a search is opened for: the account whose list it is, and how a pick lands in it. */
+export interface SymbolReceiver {
+  readonly accountKey: string;
+  readonly addSymbol: (symbol: string) => void;
+}
+
+/** Where a pick goes: to the chart the window shows, to a new tab beside it, or into a watchlist. */
+export type SymbolSearchTarget = 'activeChart' | 'newTab' | SymbolReceiver;
 
 interface SymbolSearchState {
   searchOpen: boolean;
@@ -53,7 +59,7 @@ export function useSymbolSearchOpen(): boolean {
   return searchOpen;
 }
 
-/** Where the open search's pick goes, which the view reads to send its pick to the chart or a new tab. */
+/** Where the open search's pick goes, which the view reads to send its pick to the chart, a tab or a list. */
 export function useSymbolSearchTarget(): SymbolSearchTarget {
   const store = useRequiredContext(
     SearchStoreContext,

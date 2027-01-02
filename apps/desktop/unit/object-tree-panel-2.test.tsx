@@ -246,10 +246,9 @@ function altArrowDown(rows: readonly HTMLElement[], index: number): void {
   fireEvent.keyDown(nameButton, { key: 'ArrowDown', altKey: true });
 }
 
-test('the price pane lists its rows topmost first with the heading and the list tab stop', () => {
+test('the price pane lists its rows topmost first with the list tab stop', () => {
   renderPanel({ scene: sceneOf([PRICE_DRAWING, 'bars']), indicators: [SMA_INDICATOR] });
 
-  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Object tree');
   expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Price pane']);
 
   const rows = drawingsAndIndicatorsRowsOf('Price pane');

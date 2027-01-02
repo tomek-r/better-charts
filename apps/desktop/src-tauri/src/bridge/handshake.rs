@@ -179,6 +179,10 @@ pub(crate) async fn run_handshake(
         .lock()
         .expect("chart feeds capability mutex poisoned") = hello_payload.chart_feeds;
     *state
+        .watch_quotes
+        .lock()
+        .expect("watch quotes capability mutex poisoned") = hello_payload.watch_quotes;
+    *state
         .transfer_limits
         .lock()
         .expect("transfer limits mutex poisoned") = transfer_limits;
@@ -299,6 +303,7 @@ pub(crate) async fn run_handshake(
             tick_footprint_counts: false,
             tick_stream: hello_payload.tick_stream,
             chart_feeds: hello_payload.chart_feeds,
+            watch_quotes: hello_payload.watch_quotes,
         },
     )
     .await

@@ -520,8 +520,8 @@ pub(crate) fn end_current_session(
 
 /// Forgets every request in flight that belongs to the session: the history
 /// window, the symbol metadata and the profile requests of every open chart,
-/// the queued chart feeds, the symbol lookups, and the account, portfolio and
-/// risk snapshots. The caller holds `session_work`.
+/// the queued chart feeds and watchlist, the symbol lookups, and the account,
+/// portfolio and risk snapshots. The caller holds `session_work`.
 pub(crate) fn clear_request_slots(state: &BridgeState) {
     for chart in state.open_charts() {
         *chart
@@ -550,6 +550,20 @@ pub(crate) fn clear_request_slots(state: &BridgeState) {
         .pending_chart_feeds
         .lock()
         .expect("chart feeds mutex poisoned") = None;
+    *state
+        .pending_watch_quotes
+        .lock()
+        .expect("watch quotes mutex poisoned") = None;
+    state
+        .watched_symbols
+        .lock()
+        .expect("watched symbols mutex poisoned")
+        .clear();
+    state
+        .watch_daily
+        .lock()
+        .expect("watch daily mutex poisoned")
+        .clear();
     *state
         .pending_symbol_search
         .lock()

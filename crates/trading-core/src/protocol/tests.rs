@@ -206,6 +206,50 @@ fn chart_feeds_request_takes_one_to_the_cap_and_names_a_listed_active_symbol() {
 }
 
 #[test]
+fn watch_quotes_wire_shape_stays_snake_case_and_keeps_its_optional_fields() {
+    let request: WatchQuotesRequest =
+        serde_json::from_value(serde_json::json!({"symbols": ["EURUSD", "NAS100"]})).unwrap();
+    assert_eq!(request.validate(), Ok(()));
+    assert_eq!(
+        serde_json::to_value(&request).unwrap(),
+        serde_json::json!({"symbols": ["EURUSD", "NAS100"]})
+    );
+
+    // An older EA names no chart mode, and a symbol MT5 has no price for
+    // travels as a null tick.
+    let frame: WatchQuotes = serde_json::from_value(serde_json::json!({
+        "quotes": [
+            {
+                "symbol": "EURUSD", "is_open": true,
+                "tick": {"time_ms": 1, "bid": "1.1", "ask": "1.2", "last": "1.15"},
+            },
+            {"symbol": "NAS100", "tick": null, "chart_mode": 1, "is_open": false},
+        ],
+        "unavailable": ["NOSUCH"],
+    }))
+    .unwrap();
+    assert_eq!(frame.validate(), Ok(()));
+    assert_eq!(frame.quotes[0].chart_mode, None);
+    assert_eq!(frame.quotes[0].last_price(), Some("1.1"));
+    assert_eq!(frame.quotes[1].last_price(), None);
+
+    let encoded = serde_json::to_value(&frame).unwrap();
+    for field in ["quotes", "unavailable"] {
+        assert!(encoded.get(field).is_some(), "{field} must stay snake_case");
+    }
+    assert_eq!(encoded["quotes"][1]["chart_mode"], 1);
+    assert_eq!(
+        serde_json::from_value::<WatchQuotes>(encoded).unwrap(),
+        frame
+    );
+
+    // A frame that names no symbol has nothing to report.
+    let empty: WatchQuotes = serde_json::from_value(serde_json::json!({"quotes": []})).unwrap();
+    assert!(empty.unavailable.is_empty());
+    assert_eq!(empty.validate(), Err("invalid watch quotes"));
+}
+
+#[test]
 fn negotiated_frames_accept_large_fragmented_payloads_and_reject_oversize_headers() {
     let payload = vec![b'a'; 2 * MAX_FRAME_SIZE];
     assert!(encode_frame(&payload).is_err());
@@ -1645,6 +1689,7 @@ fn validates_account_snapshot_values() {
         account_trade_mode: 0,
         account_trade_mode_name: "demo".into(),
         account_company: None,
+        account_name: None,
         margin_call_level: None,
         stop_out_level: None,
         margin_levels_mode: None,
@@ -3759,6 +3804,7 @@ fn other_symbol_series_capability_defaults_to_false_and_round_trips() {
         other_symbol_series: true,
         tick_stream: false,
         chart_feeds: false,
+        watch_quotes: false,
     })
     .unwrap();
     assert_eq!(echoed["other_symbol_series"], true);
@@ -3801,6 +3847,7 @@ fn footprint_counts_capability_defaults_to_false_and_round_trips() {
         other_symbol_series: false,
         tick_stream: false,
         chart_feeds: false,
+        watch_quotes: false,
     })
     .unwrap();
     assert_eq!(echoed["tick_footprint_counts"], true);
@@ -3843,6 +3890,7 @@ fn tick_stream_capability_defaults_to_false_and_round_trips() {
         other_symbol_series: false,
         tick_stream: true,
         chart_feeds: false,
+        watch_quotes: false,
     })
     .unwrap();
     assert_eq!(echoed["tick_stream"], true);
@@ -3881,9 +3929,58 @@ fn chart_feeds_capability_defaults_to_false_and_round_trips() {
         other_symbol_series: false,
         tick_stream: false,
         chart_feeds: true,
+        watch_quotes: false,
     })
     .unwrap();
     assert_eq!(echoed["chart_feeds"], true);
+}
+
+#[test]
+fn watch_quotes_capability_defaults_to_false_and_round_trips() {
+    for (message_type, expected) in [
+        (MessageType::WatchQuotesRequest, "watch_quotes_request"),
+        (MessageType::WatchQuotes, "watch_quotes"),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&message_type).unwrap(),
+            format!("\"{expected}\"")
+        );
+    }
+    let hello = serde_json::json!({
+        "token": "t", "terminal_id": "x", "terminal_build": 1,
+        "account_login": "1", "broker_server": "s", "chart_symbol": "A",
+        "expert_version": "1", "trading_enabled": true,
+        "supported_timeframes": ["M1"],
+    });
+    let legacy: HelloPayload = serde_json::from_value(hello.clone()).unwrap();
+    assert!(!legacy.watch_quotes);
+    let mut capable = hello;
+    capable["watch_quotes"] = true.into();
+    let capable: HelloPayload = serde_json::from_value(capable).unwrap();
+    assert!(capable.watch_quotes);
+
+    let ack: HelloAckPayload = serde_json::from_value(serde_json::json!({
+        "heartbeat_interval_ms": 2000,
+        "heartbeat_timeout_ms": 6000,
+        "trading_enabled": true,
+    }))
+    .unwrap();
+    assert!(!ack.watch_quotes);
+    let echoed = serde_json::to_value(HelloAckPayload {
+        heartbeat_interval_ms: 2000,
+        heartbeat_timeout_ms: 6000,
+        trading_enabled: true,
+        transfer_limits: Default::default(),
+        tick_price_counts: false,
+        tick_footprint_counts: false,
+        partial_close: false,
+        other_symbol_series: false,
+        tick_stream: false,
+        chart_feeds: false,
+        watch_quotes: true,
+    })
+    .unwrap();
+    assert_eq!(echoed["watch_quotes"], true);
 }
 
 /// One tick of `NAS100` at `time_ms`.

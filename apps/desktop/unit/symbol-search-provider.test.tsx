@@ -6,6 +6,7 @@ import {
   useSymbolSearchControls,
   useSymbolSearchOpen,
   useSymbolSearchTarget,
+  type SymbolReceiver,
   type SymbolSearchControls,
   type SymbolSearchTarget,
 } from '../src/features/symbol-search/SymbolSearchProvider';
@@ -34,6 +35,15 @@ function renderSearchRig(): { current(): SearchRig } {
   return { current: () => hook.result.current };
 }
 
+/** Renders the rig with the search already open over `target`. */
+function openSearchOver(target: SymbolSearchTarget): { current(): SearchRig } {
+  const rig = renderSearchRig();
+  act(() => {
+    rig.current().controls.openSearch(target);
+  });
+  return rig;
+}
+
 test('the provider shows the children it wraps', () => {
   render(
     <SymbolSearchProvider>
@@ -52,22 +62,14 @@ test('a fresh provider starts with the search closed over the active chart', () 
 });
 
 test('opening the search shows it over the target the header asked for', () => {
-  const rig = renderSearchRig();
-
-  act(() => {
-    rig.current().controls.openSearch('newTab');
-  });
+  const rig = openSearchOver('newTab');
 
   expect(rig.current().open).toBe(true);
   expect(rig.current().target).toBe('newTab');
 });
 
 test('opening again while the search is open keeps the target it already has', () => {
-  const rig = renderSearchRig();
-  act(() => {
-    rig.current().controls.openSearch('activeChart');
-  });
-
+  const rig = openSearchOver('activeChart');
   act(() => {
     rig.current().controls.openSearch('newTab');
   });
@@ -75,12 +77,19 @@ test('opening again while the search is open keeps the target it already has', (
   expect(rig.current().target).toBe('activeChart');
 });
 
-test('closing the search takes it off the screen', () => {
-  const rig = renderSearchRig();
+test('a receiver target stays the target of its open search', () => {
+  const receiver: SymbolReceiver = { accountKey: '50123456@Broker-Demo', addSymbol: () => undefined };
+  const rig = openSearchOver(receiver);
   act(() => {
     rig.current().controls.openSearch('newTab');
   });
 
+  expect(rig.current().open).toBe(true);
+  expect(rig.current().target).toBe(receiver);
+});
+
+test('closing the search takes it off the screen', () => {
+  const rig = openSearchOver('newTab');
   act(() => {
     rig.current().controls.closeSearch();
   });

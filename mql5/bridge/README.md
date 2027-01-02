@@ -34,6 +34,9 @@ stops before the reader showed there: the template is deleted on stop, so
 that chart would otherwise stay empty in the MT5 profile and a new one
 would be opened on the next start.
 
+History reader version `1.009` takes the longest wait for a page from the request (`wait_ms`), so the app can read a
+watched symbol's daily bars without holding up a chart while MT5 still builds them.
+
 History reader version `1.008` says in every raw tick page whether MT5 read it without
 an error, because MT5 returns only the ticks it has so far when its own wait for the
 history runs out.
@@ -46,6 +49,9 @@ reader for good while a chart was closing.
 History reader version `1.006` keeps the nearest older bar in a page whose anchor
 is not the open of a bar, so the previous day's close is right even before
 today's daily bar exists.
+
+EA version `1.032` sends the prices and market state of the symbols a watchlist shows, last in a timer turn and never
+while an order command runs or waits, and the account's name.
 
 EA version `1.031` follows the live feed of up to eight open charts at once, and runs
 waiting order commands before it reads market data on every timer turn. Its

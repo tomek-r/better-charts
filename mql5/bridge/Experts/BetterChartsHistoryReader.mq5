@@ -3,7 +3,7 @@
 //| MT5 bridge history reader: read-only history pages.              |
 //+------------------------------------------------------------------+
 #property strict
-#define BRIDGE_HISTORY_READER_VERSION "1.008"
+#define BRIDGE_HISTORY_READER_VERSION "1.009"
 #property version BRIDGE_HISTORY_READER_VERSION
 #property description "Better Charts MT5 history reader: read-only history pages for the bridge. It never trades."
 
@@ -235,6 +235,33 @@ long JsonIntegerField(const string json,const string field,const long fallback)
      }
    if(end==value_start) return fallback;
    return StringToInteger(StringSubstr(json,value_start,end-value_start));
+  }
+
+// The optional wait_ms of a history page. Absent keeps the full history read
+// deadline; a present value outside 0..=that deadline fails the request rather
+// than reading as absent, so a bad wait never becomes a full one.
+bool ParseHistoryWaitMs(const string json,long &wait_ms)
+  {
+   wait_ms=(long)BRIDGE_HISTORY_READ_DEADLINE_MS;
+   const string marker="\"wait_ms\"";
+   int index=StringFind(json,marker);
+   if(index<0) return true;
+   index=JsonNextValueStart(json,index+StringLen(marker));
+   if(index>=StringLen(json) || StringGetCharacter(json,index)!=':') return false;
+   index=JsonNextValueStart(json,index+1);
+   const int first_digit=index;
+   while(index<StringLen(json) && StringGetCharacter(json,index)>='0' && StringGetCharacter(json,index)<='9') index++;
+   const int digits=index-first_digit;
+   if(digits<1 || digits>18) return false;
+   if(index<StringLen(json))
+     {
+      const ushort next=StringGetCharacter(json,index);
+      if(next!=',' && next!='}' && next>32) return false;
+     }
+   const long parsed=StringToInteger(StringSubstr(json,first_digit,digits));
+   if(parsed>(long)BRIDGE_HISTORY_READ_DEADLINE_MS) return false;
+   wait_ms=parsed;
+   return true;
   }
 
 // True only for a literal boolean `true` under `name`; an absent field or any
@@ -817,14 +844,15 @@ bool SendHistorySnapshotFrame(const string request_id,const string symbol,const 
 // timeframe of any symbol the terminal has. A page that never becomes readable
 // ends with its own correlated error; every other page ends with its snapshot,
 // empty when the terminal cannot serve it, so a wrong answer never looks like a
-// page the host can page on.
-void HandleHistoryPageRequest(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars,const long before_ms)
+// page the host can page on. The request's wait_ms is the page's read deadline,
+// so zero tries once, starts the build, and reports the error at once.
+void HandleHistoryPageRequest(const string request_id,const string symbol,const string timeframe_name,const ENUM_TIMEFRAMES timeframe,const long bars,const long before_ms,const long wait_ms)
   {
    MqlRates rates[];
    int copied=0;
    if(timeframe!=PERIOD_CURRENT && bars>=1 && bars<=BRIDGE_HISTORY_BARS_MAX && before_ms>0 && EnsureSymbol(symbol))
      {
-      if(!ReadBars(symbol,timeframe,bars,before_ms,rates,copied,BRIDGE_HISTORY_READ_DEADLINE_MS))
+      if(!ReadBars(symbol,timeframe,bars,before_ms,rates,copied,(ulong)wait_ms))
         {
          SendCorrelatedHistoryError(request_id,"history page synchronization timed out");
          return;
@@ -1754,8 +1782,16 @@ void HandleFrame(const string json)
       if(before_ms>0)
         {
          // Lazy loading: this reads older candles only.
-         ParseTimeframe(timeframe,requested_timeframe);
-         HandleHistoryPageRequest(request_id,symbol,timeframe,requested_timeframe,bars,before_ms);
+         long wait_ms=0;
+         if(!ParseHistoryWaitMs(json,wait_ms))
+           {
+            SendProtocolError("INVALID_MESSAGE","unsupported history request");
+           }
+         else
+           {
+            ParseTimeframe(timeframe,requested_timeframe);
+            HandleHistoryPageRequest(request_id,symbol,timeframe,requested_timeframe,bars,before_ms,wait_ms);
+           }
         }
       else if(!ParseTimeframe(timeframe,requested_timeframe)) SendProtocolError("INVALID_MESSAGE","unsupported timeframe");
       else HandleHistoryWindowRequest(request_id,symbol,timeframe,requested_timeframe,bars);

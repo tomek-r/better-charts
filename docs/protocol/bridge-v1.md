@@ -55,11 +55,12 @@ token is required outside development builds.
 {
   "token": "example-token", "terminal_id": "installation-instance-id", "terminal_build": 5000,
   "account_login": "12345678", "broker_server": "Broker-Demo", "chart_symbol": "NAS100",
-  "expert_version": "1.031", "trading_enabled": false,
+  "expert_version": "1.032", "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "partial_close": true,
   "tick_stream": true,
   "chart_feeds": true,
+  "watch_quotes": true,
   "supported_timeframes": ["M1", "M2", "M3", "M4", "M5", "M6", "M10", "M12", "M15", "M20", "M30",
     "H1", "H2", "H3", "H4", "H6", "H8", "H12", "D1", "W1", "MN1"]
 }
@@ -72,7 +73,8 @@ token is required outside development builds.
   "heartbeat_interval_ms": 2000, "heartbeat_timeout_ms": 6000, "trading_enabled": false,
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": false, "tick_footprint_counts": false, "partial_close": true,
-  "other_symbol_series": false, "tick_stream": true, "chart_feeds": true
+  "other_symbol_series": false, "tick_stream": true, "chart_feeds": true,
+  "watch_quotes": true
 }
 ```
 
@@ -117,7 +119,7 @@ reconnects (`trading permission changed`) when the terminal lost its broker
 connection since the hello, because the new session's window refills the bars the
 chart missed, and when the frame cannot be sent.
 
-The app requires an exact EA `expert_version` match (`1.031` for this build).
+The app requires an exact EA `expert_version` match (`1.032` for this build).
 Since EA 1.023 the EA serves no history at all: every `history_request` and
 every `tick_history_request` that reaches its socket is answered with the
 correlated error `history is served by the history reader` (see "History
@@ -167,6 +169,7 @@ also clears a refusal that belonged to the terminal it just stopped and reports
 | `other_symbol_series` | Negotiated on the history connection, not the EA: the history reader's `history_hello` advertises it, the host echoes the offered value in `history_hello_ack`, publishes it as `otherSymbolSeries` on the bridge status and clears it when the binding or the session ends. A reader without it serves older-history pages for the chart symbol only, so the desktop's `request_indicator_series` rejects every other symbol unless it is `true`. EA 1.022+ no longer sends the `hello` field; an older EA's field is ignored and acked `false`. A stray other-symbol `history_request` page reaching the EA is answered with the correlated error `history is served by the history reader`. |
 | `tick_stream` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. The capability is internal: it is not published on the bridge status and reaches no frontend type. When it is `true` the EA pushes the chart symbol's ticks as `tick_stream` frames (see "Live tick stream" under "Tick history"), and a frame a session did not negotiate is refused. |
 | `chart_feeds` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. When it is `true` the host sends `chart_feeds_request`, the feeds of every open chart (see "Chart feed"); otherwise it sends `chart_feed_request` for the active chart alone, and the other charts stand still. |
+| `watch_quotes` | Defaults to `false` when absent from `hello`. Rust echoes the negotiated value in `hello_ack` and resets it when the session ends. When it is `true` the host may send `watch_quotes_request` (see "Watchlist prices"); a `watch_quotes` frame a session did not negotiate is refused. |
 | `hello.supported_timeframes` | Required list of the EA's supported MT5 period codes. Must be a nonempty, unique subset of the standard periods and include `M1`. Missing, `null` or invalid advertisements reject the handshake. Published as `supportedTimeframes` on the Tauri bridge status; history commands reject periods the connected EA did not advertise. |
 
 Rust frame configuration uses Settings or the `MT5_BRIDGE_MAX_FRAME_BYTES`
@@ -227,7 +230,7 @@ like the EA's `hello`.
 {
   "token": "example-token", "terminal_id": "installation-instance-id",
   "terminal_build": 5000, "account_login": "12345678",
-  "broker_server": "Broker-Demo", "history_reader_version": "1.008",
+  "broker_server": "Broker-Demo", "history_reader_version": "1.009",
   "transfer_limits": {"max_frame_bytes": 8388608, "max_ticks_per_page": 262144},
   "tick_price_counts": true, "tick_footprint_counts": true,
   "other_symbol_series": true
@@ -379,6 +382,49 @@ not have is left out with a journal line and never stops the others.
 On every timer turn the EA runs waiting order commands before market data,
 polls the active symbol first and gives the other symbols at most 12 ms between
 them, going on the next turn with the symbol it stopped at.
+
+### Watchlist prices
+
+With the `watch_quotes` capability (EA 1.032+) the host names the symbols a watchlist shows (envelope id
+`rust-watch-quotes-<n>`):
+
+```json
+{"symbols": ["EURUSD", "NAS100", "NOSUCH"]}
+```
+
+The latest list replaces the one before, an empty list stops the feed, and a session reset clears it. Names are
+unique, not blank and at most 128 bytes. A malformed list is refused whole with `INVALID_MESSAGE`
+(`invalid watch quotes request`) and changes nothing. The EA answers with `watch_quotes` frames:
+
+```json
+{"quotes": [
+  {"symbol": "EURUSD", "tick": {"time_ms": 1767312000123, "bid": "1.10250", "ask": "1.10262", "last": "0.00000"},
+   "chart_mode": 0, "is_open": true},
+  {"symbol": "NAS100", "tick": null, "chart_mode": 1, "is_open": false}],
+ "unavailable": ["NOSUCH"]}
+```
+
+- Each symbol is sent once after a request, then only when its bid, ask, last or `is_open` changed. Sending the same
+  list again therefore asks for every value again.
+- `tick` is `null` while MT5 has no price. `chart_mode` is the raw `ENUM_SYMBOL_CHART_MODE`. `is_open` follows the
+  rules of "Market session" below and is checked at most every 2 seconds per symbol.
+- `unavailable` names a symbol the terminal does not have, once. A frame holds at least one entry and names a symbol
+  once. The host drops entries of symbols outside its latest list.
+- A watched symbol is added to Market Watch, because MT5 gives no prices otherwise. It is not removed again.
+- The EA polls the list last in a timer turn, in rounds at least 250 ms apart and at most 4 ms per turn, and not at all
+  while an order command runs or waits.
+- The prices are display only. The order ticket, risk preview and dispatch gates never read them.
+
+The desktop command `watch_quotes(symbols)` sends the list. The event `watch-quotes` carries
+`{quotes: [{symbol, lastPrice, timeMs, isOpen, change, changePercent}], unavailable: [symbol]}`. `lastPrice` is the last
+price for a symbol MT5 charts by last price and the bid for every other, and `null` while there is none.
+
+`change` and `changePercent` are decimal strings against the previous daily close, computed by the desktop backend. They
+are `null` while that close is unknown, never zero. The backend reads the close itself, as a two-bar `D1` page under the
+id `rust-watch-daily-<n>` with `wait_ms: 0`: one symbol at a time, only for a symbol with a price, and only while no other
+history request is awaited, so a chart never queues behind a daily series MT5 still has to build. A read that fails is
+asked again after at least 10 seconds, and a symbol's close is read again once its tick is a day past its newest daily
+bar. An answer publishes that symbol's quote again. The EA never reads daily bars.
 
 ### Market session
 
@@ -579,6 +625,10 @@ When the deadline passes it sends an `error` frame (`INTERNAL_ERROR`,
 **envelope `id` equals the page's request id**. That correlated id is what lets
 the bridge fail just that request; an error with any other id is a session-level
 error.
+
+A page request may carry `wait_ms` (reader 1.009+, additive, `0..=60000`; absent means the full 60 s): how long the reader
+may wait for that series. `0` tries once, which starts the build in MT5, and answers the same correlated error at once
+when the series is not ready. A value outside the range is refused with `INVALID_MESSAGE`. The window request ignores it.
 
 The chart's window and the pages share the reader's one request at a time: a
 page queued while the window is being read is written once the window was
@@ -792,7 +842,8 @@ different identity.
   "margin_level": "1996.00", "leverage": 100, "margin_mode": 0, "trade_allowed": true,
   "expert_allowed": true, "account_trade_mode": 0, "account_trade_mode_name": "demo",
   "margin_call_level": "100.00", "stop_out_level": "50.00", "margin_levels_mode": 0,
-  "margin_levels_unit": "percent", "account_company": "Broker Ltd"
+  "margin_levels_unit": "percent", "account_company": "Broker Ltd",
+  "account_name": "Jane Trader"
 }
 ```
 
@@ -812,6 +863,8 @@ company name, trimmed and at most 128 characters; `null` or absent means not
 reported (older EAs, an empty name). Rust rejects an untrimmed, empty or longer
 value like any invalid account snapshot. The app shows it in the order-ticket
 account badge after the account number.
+`account_name` (EA 1.032+, additive) is `ACCOUNT_NAME`, the account holder's name, under the same rules. The app shows
+it in the watchlist menu.
 `currency_digits` is the optional MT5 monetary precision (`0..=8`); absent defaults
 to 2 for older EAs. Money inputs, budget rounding, account and chart labels use
 the account currency and precision. Monetary displays use `amount CODE`, including

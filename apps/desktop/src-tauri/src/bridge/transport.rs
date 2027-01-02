@@ -1,7 +1,8 @@
 use super::{
-    claim_next_tick_request, mark_order_check_sent, series_slots, stored_answer,
+    claim_next_tick_request, mark_order_check_sent, series_anchor_ms, series_slots, stored_answer,
     stored_priced_answer, stored_priced_rule, tick_read_awaited, ticks_priced_snapshot,
     ticks_slots, ticks_snapshot, BridgeEvents, BridgeState, ExpectedReconciliation,
+    WATCH_DAILY_ID_PREFIX,
 };
 use crate::execution_adapter::{ExecutionAdapterError, ExecutionAdapterState};
 use crate::tick_store::PricedTickPage;
@@ -16,8 +17,9 @@ use tokio::{
     time,
 };
 use trading_core::protocol::{
-    decode_json, encode_json, Envelope, ErrorCode, ErrorPayload, FrameDecoder, MessageType,
-    RawEnvelope, TickHistorySnapshot, TickPriceHistoryRequest, MAX_FRAME_SIZE, PROTOCOL_VERSION,
+    decode_json, encode_json, Envelope, ErrorCode, ErrorPayload, FrameDecoder, HistoryRequest,
+    MessageType, PromptHistoryPage, RawEnvelope, TickHistorySnapshot, TickPriceHistoryRequest,
+    MAX_FRAME_SIZE, PROTOCOL_VERSION,
 };
 
 /// The bytes one socket read may fill: large enough that a page frame's chunks are delivered in a
@@ -332,7 +334,7 @@ pub(crate) async fn flush_outbound(
         )
         .await?;
     }
-    Ok(())
+    flush_watch_quotes(stream, state, session_id).await
 }
 
 /// Writes the chart feeds the EA's live feed follows: the active chart's own
@@ -344,7 +346,7 @@ async fn flush_chart_feed(
     state: &BridgeState,
     session_id: &str,
 ) -> Result<(), ()> {
-    flush_chart_feed_slot(
+    flush_unanswered_slot(
         stream,
         state,
         session_id,
@@ -353,7 +355,7 @@ async fn flush_chart_feed(
         "rust-chart-feed",
     )
     .await?;
-    flush_chart_feed_slot(
+    flush_unanswered_slot(
         stream,
         state,
         session_id,
@@ -364,9 +366,27 @@ async fn flush_chart_feed(
     .await
 }
 
-/// Writes one pending chart feed slot and returns after the write, under the
-/// same session claim that claimed it.
-async fn flush_chart_feed_slot<R: serde::Serialize + Clone>(
+/// Writes the watched symbols the frontend last asked the EA to follow; the EA
+/// answers the request with `watch_quotes` frames, so no slot awaits it.
+async fn flush_watch_quotes(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+) -> Result<(), ()> {
+    flush_unanswered_slot(
+        stream,
+        state,
+        session_id,
+        &state.pending_watch_quotes,
+        MessageType::WatchQuotesRequest,
+        "rust-watch-quotes",
+    )
+    .await
+}
+
+/// Writes one pending request the EA answers with frames rather than a reply,
+/// and returns after the write, under the same session claim that claimed it.
+async fn flush_unanswered_slot<R: serde::Serialize + Clone>(
     stream: &mut TcpStream,
     state: &BridgeState,
     session_id: &str,
@@ -747,12 +767,70 @@ fn take_tick_profile_page(
     None
 }
 
+/// Writes the one daily-close read the history reader awaits while it has no
+/// other history request in flight, under a fresh `rust-watch-daily` id.
+pub(crate) async fn flush_watch_daily_close(
+    stream: &mut TcpStream,
+    state: &BridgeState,
+    session_id: &str,
+) -> Result<Option<String>, ()> {
+    let claimed = claim_for_session(state, session_id, || {
+        let watched = state
+            .watched_symbols
+            .lock()
+            .expect("watched symbols mutex poisoned")
+            .clone();
+        state
+            .watch_daily
+            .lock()
+            .expect("watch daily mutex poisoned")
+            .claim_next(
+                &watched,
+                Instant::now(),
+                || format!("{WATCH_DAILY_ID_PREFIX}{}", state.next_id()),
+                |symbol| HistoryRequest {
+                    symbol: symbol.to_owned(),
+                    timeframe: "D1".to_owned(),
+                    bars: 2,
+                    before_ms: Some(series_anchor_ms(None, now_ms())),
+                },
+            )
+    })?;
+    let Some((request_id, request)) = claimed else {
+        return Ok(None);
+    };
+    let page = PromptHistoryPage {
+        page: request,
+        wait_ms: 0,
+    };
+    if send(
+        stream,
+        MessageType::HistoryRequest,
+        request_id.clone(),
+        Some(session_id.to_owned()),
+        page,
+    )
+    .await
+    .is_err()
+    {
+        let _ = claim_for_session(state, session_id, || {
+            state
+                .watch_daily
+                .lock()
+                .expect("watch daily mutex poisoned")
+                .hand_back(&request_id);
+        });
+        return Err(());
+    }
+    Ok(Some(request_id))
+}
+
 /// Hands every request the history connection wrote and still awaits back to
 /// waiting, so the next service connection to bind writes it again. The window,
-/// the older page, the series, the tick reads and the profile's own requests are
-/// handed back to the slots of every open chart that awaits them. Nothing is
-/// handed back once `session_id` is no longer live: the session reset already
-/// cleared every slot.
+/// the older page, the series, the tick reads, the daily close and the profile's
+/// own requests are handed back to the slots of every open chart that awaits
+/// them. Nothing is handed back once `session_id` is no longer live: the session
+/// reset already cleared every slot.
 pub(crate) fn hand_back_history_requests(
     state: &BridgeState,
     session_id: &str,
@@ -766,6 +844,11 @@ pub(crate) fn hand_back_history_requests(
     };
     let charts = state.open_charts();
     for request_id in written {
+        state
+            .watch_daily
+            .lock()
+            .expect("watch daily mutex poisoned")
+            .hand_back(request_id);
         for chart in &charts {
             hand_back_history_window(chart, request_id);
             hand_back_history_page(chart, request_id);
@@ -903,6 +986,14 @@ pub(crate) fn prune_written_history_ids(state: &BridgeState, written: &mut HashS
 
 /// Whether any slot of the session still awaits `request_id`.
 fn request_is_awaited(state: &BridgeState, request_id: &str) -> bool {
+    let watch_daily_awaits = state
+        .watch_daily
+        .lock()
+        .expect("watch daily mutex poisoned")
+        .awaits(request_id);
+    if watch_daily_awaits {
+        return true;
+    }
     state.open_charts().iter().any(|chart| {
         chart_awaits_history(chart, request_id)
             || series_slots(chart).awaits(request_id)

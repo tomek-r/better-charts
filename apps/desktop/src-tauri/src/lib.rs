@@ -24,6 +24,7 @@ mod runtime_config;
 #[cfg(test)]
 mod test_clock;
 mod tick_store;
+mod watchlists;
 
 use app_settings::{get_app_settings, save_app_settings, AppSettingsState};
 use bar_cache::{load_cached_bars, save_cached_bars, BarCacheState};
@@ -38,7 +39,7 @@ use bridge::commands::{
     get_reconciliation_status, modify_order, project_risk_preview, release_live_tick_profile,
     request_history, request_history_page, request_indicator_series, request_indicator_ticks,
     request_order_check, request_risk_preview, request_tick_profile, search_symbols, show_charts,
-    start_mt5_backend, stop_mt5_backend, submit_order,
+    start_mt5_backend, stop_mt5_backend, submit_order, watch_quotes,
 };
 use bridge::connection::run_server;
 use bridge::endpoint::BridgeEndpointControl;
@@ -69,6 +70,10 @@ use tauri::{Manager, Runtime, WebviewWindow};
 use tick_store::{
     clear_broker_ticks, clear_tick_store, get_tick_store_brokers, get_tick_store_limit,
     set_tick_store_limit, TickStoreState,
+};
+use watchlists::{
+    activate_watchlist, create_watchlist, delete_watchlist, load_watchlists, rename_watchlist,
+    save_watchlist_entries, WatchlistState,
 };
 
 /// Label of the window declared in `tauri.conf.json`; the config creates it hidden.
@@ -191,13 +196,14 @@ pub fn run() {
         .map(|error| format!("{error}; fix or remove the runtime .env file and restart"));
     let app_settings = AppSettingsState::load(runtime_error);
     let trading_enabled = app_settings.trading_enabled();
-    // Saved drawings, chart groups and chart settings share one database under the same app data
-    // folder as the journal; without one their stores refuse every call instead of losing what
-    // the user drew or picked.
+    // Saved drawings, chart groups, chart settings and watchlists share one database under the
+    // same app data folder as the journal; without one their stores refuse every call instead of
+    // losing what the user drew, picked or listed.
     let chart_database = open_chart_database(app_data_dir());
     let chart_drawings = ChartDrawingsState::from_database(chart_database.clone());
     let chart_groups = ChartGroupState::from_database(chart_database.clone());
-    let chart_settings = ChartSettingsState::from_database(chart_database);
+    let chart_settings = ChartSettingsState::from_database(chart_database.clone());
+    let watchlists = WatchlistState::from_database(chart_database);
     let bar_cache = BarCacheState::open(app_data_dir());
     bar_cache.keep_open_charts(chart_groups.open_chart_ids());
     let tick_store = TickStoreState::open(app_data_dir());
@@ -221,6 +227,7 @@ pub fn run() {
         .manage(bar_cache)
         .manage(tick_store)
         .manage(chart_settings)
+        .manage(watchlists)
         .manage(ChosenInstallation::default())
         .manage(bridge_state.clone())
         .manage(mt5_backend.clone())
@@ -239,6 +246,12 @@ pub fn run() {
             close_chart_group,
             close_chart,
             take_over_closed_chart_work,
+            load_watchlists,
+            create_watchlist,
+            rename_watchlist,
+            activate_watchlist,
+            delete_watchlist,
+            save_watchlist_entries,
             load_cached_bars,
             save_cached_bars,
             get_tick_store_brokers,
@@ -278,6 +291,7 @@ pub fn run() {
             cancel_tick_profile,
             release_live_tick_profile,
             search_symbols,
+            watch_quotes,
             get_mt5_backend_status,
             start_mt5_backend,
             stop_mt5_backend,

@@ -371,6 +371,8 @@ pub(crate) struct AccountView {
     pub(crate) margin_levels_unit: String,
     /// Broker company name (`ACCOUNT_COMPANY`); `null` when not reported.
     pub(crate) account_company: Option<String>,
+    /// Account holder name (`ACCOUNT_NAME`); `null` when not reported.
+    pub(crate) account_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -672,6 +674,7 @@ impl From<AccountSnapshot> for AccountView {
             margin_levels_mode: value.margin_levels_mode,
             margin_levels_unit: value.margin_levels_unit,
             account_company: value.account_company,
+            account_name: value.account_name,
         }
     }
 }

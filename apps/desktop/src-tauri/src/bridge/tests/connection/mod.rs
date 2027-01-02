@@ -938,3 +938,118 @@ async fn ack_history_heartbeat(attached: &mut Attached, heartbeat_id: &str, sequ
         .expect("still connected");
     assert_eq!(ack.message_type, MessageType::HeartbeatAck);
 }
+
+#[tokio::test]
+async fn a_watch_daily_close_waits_for_the_window_and_its_failure_keeps_the_session_up() {
+    use trading_core::protocol::{WatchQuote, WatchTick};
+
+    const DAY_MS: i64 = 86_400_000;
+    let mut attached = attach_history_reader().await;
+    let state = attached.harness.state.clone();
+    *state.watched_symbols.lock().unwrap() = vec!["EURUSD".into()];
+    let newest_open_ms = 1_699_996_800_000;
+    let quote_tick_ms = newest_open_ms + 3_600_000;
+    let daily_quote = |time_ms: i64| WatchQuote {
+        symbol: "EURUSD".into(),
+        tick: Some(WatchTick {
+            time_ms,
+            bid: "105.4".into(),
+            ask: "105.6".into(),
+            last: "105.5".into(),
+        }),
+        chart_mode: None,
+        is_open: true,
+    };
+    {
+        let mut daily = state.watch_daily.lock().unwrap();
+        daily.store_quotes(&[daily_quote(quote_tick_ms)]);
+    }
+    state.wake_history();
+    assert!(
+        attached
+            .service
+            .recv(std::time::Duration::from_millis(100))
+            .await
+            .is_none(),
+        "the daily read waits while the chart's window is awaited"
+    );
+
+    answer_window_history(&mut attached).await;
+    let daily_request = attached
+        .service
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("daily history request");
+    assert_eq!(daily_request.message_type, MessageType::HistoryRequest);
+    assert!(daily_request.id.starts_with("rust-watch-daily-"));
+    // `PromptHistoryPage` is host-only and serialize-only, so it is asserted as JSON.
+    let page = &daily_request.payload;
+    assert_eq!(page["wait_ms"], 0);
+    assert_eq!(page["symbol"], "EURUSD");
+    assert_eq!(page["timeframe"], "D1");
+    assert_eq!(page["bars"], 2);
+    assert!(page["before_ms"].is_i64());
+
+    let session = attached.handshake.session.clone();
+    let daily_id = daily_request.id;
+    let snapshot = BridgeClient::envelope(
+        MessageType::HistorySnapshot,
+        "snap-watch-daily",
+        Some(&session),
+        serde_json::json!({
+            "request_id": daily_id,
+            "symbol": "EURUSD",
+            "timeframe": "D1",
+            "complete": true,
+            "candles": [
+                {
+                    "time_ms": newest_open_ms - DAY_MS, "open": "100", "high": "100",
+                    "low": "100", "close": "100", "tick_volume": 0, "spread": 0,
+                    "real_volume": 0
+                },
+                {
+                    "time_ms": newest_open_ms, "open": "110", "high": "110",
+                    "low": "110", "close": "110", "tick_volume": 0, "spread": 0,
+                    "real_volume": 0
+                }
+            ],
+        }),
+    );
+    attached.service.send(snapshot).await.unwrap();
+    assert!(
+        wait_until(FRAME_DEADLINE, || attached
+            .harness
+            .events
+            .events()
+            .iter()
+            .any(|(name, _)| name == "watch-quotes"))
+        .await,
+        "the daily answer publishes the quote with its change"
+    );
+    let quotes = emitted(&attached.harness, "watch-quotes");
+    assert_eq!(quotes["quotes"][0]["change"], "5.4");
+    assert_eq!(quotes["quotes"][0]["changePercent"], "5.40");
+
+    {
+        let mut daily = state.watch_daily.lock().unwrap();
+        daily.store_quotes(&[daily_quote(newest_open_ms + DAY_MS)]);
+    }
+    state.wake_history();
+    let failed_request = attached
+        .service
+        .recv(FRAME_DEADLINE)
+        .await
+        .expect("second daily history request");
+    assert_eq!(failed_request.message_type, MessageType::HistoryRequest);
+    assert!(failed_request.id.starts_with("rust-watch-daily-"));
+    send_history_error(
+        &mut attached,
+        &failed_request.id,
+        &session,
+        "daily history not built yet",
+    )
+    .await;
+
+    assert_ea_session_alive(&mut attached, "hb-watch-daily", 21).await;
+    ack_history_heartbeat(&mut attached, "hb-watch-daily-history", 22).await;
+}

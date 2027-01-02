@@ -13,8 +13,8 @@ const LOW_WINDOWS = [
 /** The height the drawer strip's buttons keep outside the rail, whose buttons shrink in low windows. */
 const DRAWER_STRIP_BUTTON_HEIGHT_PX = 40;
 
-/** The buttons the right side's drawer strip carries. */
-const DRAWER_STRIP_BUTTON_COUNT = 2;
+/** The Trade panel, Watchlist and Object tree buttons the right side's drawer strip carries. */
+const DRAWER_STRIP_BUTTON_COUNT = 3;
 
 /** The low window whose height must leave the drawer strip's buttons at their full height. */
 const DRAWER_STRIP_WINDOW = LOW_WINDOWS[0];

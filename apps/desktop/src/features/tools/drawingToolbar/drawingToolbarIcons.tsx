@@ -42,15 +42,6 @@ const FILL_COLOR_GLYPH = (
 /** A capital T: the colour of a drawing's text. */
 const TEXT_COLOR_GLYPH = <path d="M5.5 6.5h13M12 6.5V19.5" />;
 
-/** Three dots in a row, for the menu of the commands left over. */
-const MORE_GLYPH = (
-  <>
-    <circle cx="6" cy="12" r="1.2" fill="currentColor" stroke="none" />
-    <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
-    <circle cx="18" cy="12" r="1.2" fill="currentColor" stroke="none" />
-  </>
-);
-
 /** The quick-style glyphs: they sit over the colour bar their button paints. */
 export function LineColorIcon() {
   return <OutlineIcon className={TOOLBAR_ICON_CLASS}>{LINE_COLOR_GLYPH}</OutlineIcon>;
@@ -62,9 +53,4 @@ export function FillColorIcon() {
 
 export function TextColorIcon() {
   return <OutlineIcon className={TOOLBAR_ICON_CLASS}>{TEXT_COLOR_GLYPH}</OutlineIcon>;
-}
-
-/** The menu of the drawing's remaining commands. */
-export function MoreIcon() {
-  return <OutlineIcon className={TOOLBAR_ICON_CLASS}>{MORE_GLYPH}</OutlineIcon>;
 }

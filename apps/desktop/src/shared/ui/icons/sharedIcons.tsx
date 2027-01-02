@@ -6,7 +6,7 @@ import './canvas-icon.css';
 import './scales-icon.css';
 import './status-line-icon.css';
 
-const CANVAS_GLYPH: ReactNode = (
+const PENCIL_GLYPH: ReactNode = (
   <>
     <path d="M4.5 19.5 5.7 15 16.4 4.3a2.4 2.4 0 0 1 3.3 3.3L9 18.3l-4.5 1.2Z" />
     <path d="M14.6 6.1l3.3 3.3" />
@@ -15,7 +15,12 @@ const CANVAS_GLYPH: ReactNode = (
 
 /** A pencil: the mark-making tool, the glyph the Canvas tab of the chart settings draws. */
 export function CanvasIcon() {
-  return <OutlineIcon className="canvas-icon">{CANVAS_GLYPH}</OutlineIcon>;
+  return <OutlineIcon className="canvas-icon">{PENCIL_GLYPH}</OutlineIcon>;
+}
+
+/** The same pencil in the colour its class names: the rename action of a watchlist section. */
+export function PencilIcon({ className }: { className: string }) {
+  return <OutlineIcon className={className}>{PENCIL_GLYPH}</OutlineIcon>;
 }
 
 const CHECK_GLYPH: ReactNode = <path d="M5 12.5 9.5 17 19 7.5" />;
@@ -23,6 +28,19 @@ const CHECK_GLYPH: ReactNode = <path d="M5 12.5 9.5 17 19 7.5" />;
 /** A tick: the mark a menu row carries beside the value it holds, and a ticked box in a dialog. */
 export function CheckIcon({ className }: { className: string }) {
   return <OutlineIcon className={className}>{CHECK_GLYPH}</OutlineIcon>;
+}
+
+const MORE_GLYPH: ReactNode = (
+  <>
+    <circle cx="6" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="18" cy="12" r="1.2" fill="currentColor" stroke="none" />
+  </>
+);
+
+/** Three dots in a row: the menu of the commands left over, and the companion's position menu. */
+export function MoreIcon({ className }: { className: string }) {
+  return <OutlineIcon className={className}>{MORE_GLYPH}</OutlineIcon>;
 }
 
 const UNDO_GLYPH: ReactNode = (

@@ -1,6 +1,11 @@
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ModalDialog, ModalDialogButton, ModalDialogCloseButton } from '../../shared/ui/dialog/ModalDialog';
+import {
+  ModalDialog,
+  ModalDialogButton,
+  ModalDialogCancelButton,
+  ModalDialogCloseButton,
+} from '../../shared/ui/dialog/ModalDialog';
 import { useModalExit } from '../../shared/ui/dialog/useModalExit';
 
 export type ConfirmModalDialogProps = {
@@ -41,9 +46,7 @@ export function ConfirmModalDialog({
       headerActions={<ModalDialogCloseButton label="Close confirmation" onClick={close} />}
       actions={
         <>
-          <ModalDialogButton variant="secondary" type="button" onClick={close}>
-            Cancel
-          </ModalDialogButton>
+          <ModalDialogCancelButton onClick={close} />
           <ModalDialogButton variant="primary" type="button" onClick={confirm}>
             {confirmLabel}
           </ModalDialogButton>
